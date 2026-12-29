@@ -6,6 +6,7 @@
   window.__tsHaAdminInit = true;
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const READONLY_RE = /^(sensor|binary_sensor|weather|person)\./;
 
   function showToast(msg) {
     if (typeof window.toast === 'function') window.toast(msg);
@@ -77,6 +78,12 @@
 
   let cardEl = null;
   let loadSeq = 0;
+  let editSeq = 0;
+
+  function markDirty() {
+    state.dirty = true;
+    editSeq++;
+  }
 
   function renderSelected() {
     if (!cardEl) return;
@@ -92,7 +99,7 @@
       const stTxt = live ? `${live.state_text}${live.extra && live.domain !== 'sensor' ? ' · ' + live.extra : ''}` : '';
       const defName = (live && live.friendly_name) || '';
       const aliasVal = state.aliases[eid] || '';
-      const canCtrl = !live || live.controllable !== false;
+      const canCtrl = !READONLY_RE.test(eid) && (!live || live.controllable !== false);
       const isSaved = state.savedEntities.has(eid);
       return `<div class="ha-sel-item" data-eid="${esc(eid)}">
         <div class="ha-sel-meta">
@@ -166,9 +173,11 @@
     if (!cardEl) return;
     if (silent && state.dirty) return;
     const seq = ++loadSeq;
+    const startEdit = editSeq;
     try {
       const j = await haApi('api/ha');
-      if (seq !== loadSeq || (silent && state.dirty)) return;
+      if (seq !== loadSeq || (silent && (state.dirty || editSeq !== startEdit))) return;
+      const prevUrl = state.url;
       state.loaded = true;
       state.dirty = false;
       state.enabled = !!j.enabled;
@@ -179,7 +188,7 @@
       state.entities = Array.isArray(j.entities) ? j.entities.slice() : [];
       state.savedEntities = new Set(state.entities);
       state.aliases = (j.aliases && typeof j.aliases === 'object') ? { ...j.aliases } : {};
-      state.liveById = {};
+      if (state.url !== prevUrl || !state.tokenSet) state.liveById = {};
       if (j.status && Array.isArray(j.status.entities)) {
         for (const e of j.status.entities) state.liveById[e.entity_id] = e;
       }
@@ -197,6 +206,8 @@
     const btn = cardEl.querySelector('#btnHaSave');
     btn.disabled = true;
     const seq = ++loadSeq;
+    const startEdit = editSeq;
+    const prevUrl = state.url;
     try {
       const urlVal = cardEl.querySelector('#haUrlInp').value.trim();
       const tokVal = cardEl.querySelector('#haTokInp').value.trim();
@@ -210,20 +221,26 @@
       const j = await haApi('api/ha', { method: 'POST', json: body });
       if (seq !== loadSeq) return;
       state.loaded = true;
-      state.dirty = false;
       state.enabled = !!j.enabled;
       state.url = j.url || '';
       state.tokenSet = !!j.token_set;
       state.tokenHint = j.token_hint || '';
       state.clearToken = false;
-      state.entities = Array.isArray(j.entities) ? j.entities.slice() : [];
-      state.savedEntities = new Set(state.entities);
-      state.aliases = (j.aliases && typeof j.aliases === 'object') ? { ...j.aliases } : {};
-      state.liveById = {};
+      state.savedEntities = new Set(Array.isArray(j.entities) ? j.entities : []);
+      if (state.url !== prevUrl || !state.tokenSet) {
+        state.liveById = {};
+        state.discovered = [];
+      }
       if (j.status && Array.isArray(j.status.entities)) {
         for (const e of j.status.entities) state.liveById[e.entity_id] = e;
       }
-      cardEl.querySelector('#haTokInp').value = '';
+      if (editSeq === startEdit) {
+        state.dirty = false;
+        state.entities = Array.isArray(j.entities) ? j.entities.slice() : [];
+        state.aliases = (j.aliases && typeof j.aliases === 'object') ? { ...j.aliases } : {};
+        cardEl.querySelector('#haUrlInp').value = state.url;
+        cardEl.querySelector('#haTokInp').value = '';
+      }
       syncHeader();
       renderSelected();
       renderDiscovered();
@@ -254,7 +271,7 @@
       for (const e of state.discovered) state.liveById[e.entity_id] = e;
       renderDiscovered();
       renderSelected();
-      showToast(`连接成功，发现 ${j.total || state.discovered.length} 个可用设备`);
+      showToast(j.truncated ? (j.message || '连接成功，实体过多请手动填写') : `连接成功，发现 ${j.total || state.discovered.length} 个可用设备`);
     } catch (err) {
       showToast(err.message || '连接 Home Assistant 失败');
     } finally {
@@ -309,9 +326,9 @@
     `;
     featPage.appendChild(cardEl);
 
-    cardEl.querySelector('#haUrlInp').addEventListener('input', () => { state.dirty = true; });
+    cardEl.querySelector('#haUrlInp').addEventListener('input', markDirty);
     cardEl.querySelector('#haTokInp').addEventListener('input', e => {
-      state.dirty = true;
+      markDirty();
       if (state.clearToken && (e.target.value || '').trim()) {
         state.clearToken = false;
         syncHeader();
@@ -321,7 +338,7 @@
     cardEl.querySelector('#btnHaDiscover').addEventListener('click', discoverDevices);
     cardEl.querySelector('#btnHaClearTok').addEventListener('click', () => {
       state.clearToken = true;
-      state.dirty = true;
+      markDirty();
       cardEl.querySelector('#haTokInp').value = '';
       syncHeader();
     });
@@ -345,7 +362,7 @@
       } else {
         state.entities = state.entities.filter(x => x !== eid);
       }
-      state.dirty = true;
+      markDirty();
       renderSelected();
     });
     cardEl.querySelector('#haSelList').addEventListener('input', e => {
@@ -355,7 +372,7 @@
       const val = inp.value.trim();
       if (val) state.aliases[eid] = val;
       else delete state.aliases[eid];
-      state.dirty = true;
+      markDirty();
     });
     cardEl.querySelector('#haSelList').addEventListener('click', async e => {
       const delBtn = e.target.closest('[data-ha-del]');
@@ -363,7 +380,7 @@
         const eid = delBtn.dataset.haDel;
         state.entities = state.entities.filter(x => x !== eid);
         delete state.aliases[eid];
-        state.dirty = true;
+        markDirty();
         renderSelected();
         renderDiscovered();
         return;
@@ -375,7 +392,7 @@
           const tmp = state.entities[i - 1];
           state.entities[i - 1] = state.entities[i];
           state.entities[i] = tmp;
-          state.dirty = true;
+          markDirty();
           renderSelected();
         }
         return;
@@ -403,8 +420,12 @@
       for (const id of ids) {
         if (!dedup.includes(id) && dedup.length < 32) dedup.push(id);
       }
+      const keepSet = new Set(dedup);
+      for (const k of Object.keys(state.aliases)) {
+        if (!keepSet.has(k)) delete state.aliases[k];
+      }
       state.entities = dedup;
-      state.dirty = true;
+      markDirty();
       renderSelected();
       renderDiscovered();
       showToast(`已载入 ${dedup.length} 个实体，请点「保存配置」生效`);

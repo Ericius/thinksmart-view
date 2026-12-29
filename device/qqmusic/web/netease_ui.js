@@ -15,11 +15,21 @@
     return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
   };
 
+  // Top-level let/const declarations in index.html live in the Global Lexical Environment, not on window.
+  const getDefaultCover = () => (typeof DEFAULT_COVER === 'string' ? DEFAULT_COVER : '');
+  const getCurMid = () => ((typeof state === 'object' && state && state.track && state.track.mid) || '');
+  const getEqHtml = () => (typeof EQ_HTML === 'string' ? EQ_HTML : '<span class="eq"><b></b><b></b><b></b></span>');
+  const learnTracks = items => {
+    if (typeof kbLearn === 'function' && Array.isArray(items) && items.length) {
+      try { kbLearn(items); } catch (_) {}
+    }
+  };
+
   function showToast(msg, ok = true) {
     if (typeof window.favHud === 'function') {
       window.favHud(String(msg || ''), ok, 2200, false);
-    } else if (typeof window.tsBubble === 'function') {
-      window.tsBubble(String(msg || ''));
+    } else if (typeof tsBubble === 'function') {
+      tsBubble(String(msg || ''));
     }
   }
 
@@ -73,11 +83,14 @@
     const st = document.createElement('style');
     st.id = 'neUiStyle';
     st.textContent = `
-#viewNetease .ne-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
-#viewNetease .ne-sub-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
-#viewNetease .ne-search-row{display:flex;gap:8px;margin:8px 0}
+#viewNetease .ne-top{display:block;flex-shrink:0;min-width:0;max-width:100%;margin-bottom:10px}
+#viewNetease .ne-top>.chip-scroll{max-width:100%;min-width:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#viewNetease .ne-top>.chip-scroll::-webkit-scrollbar{display:none}
+#viewNetease .ne-sub-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0;flex-shrink:0}
+#viewNetease .ne-search-row{display:flex;gap:8px;margin:8px 0;flex-shrink:0}
 #viewNetease .ne-search-inp{flex:1 1 0;min-width:0;height:48px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);font-size:16px;font-weight:400}
-#viewNetease .ne-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding-bottom:18px}
+#viewNetease #nePlRow{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;contain:layout paint}
+#viewNetease .ne-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding-bottom:18px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;contain:layout paint}
 html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
 #viewNetease .ne-acc-box{display:flex;flex-direction:column;gap:14px;padding:18px;border-radius:18px;background:var(--panel);border:1px solid var(--line)}
 #viewNetease .ne-qr-wrap{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
@@ -89,6 +102,14 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
 #viewNetease .ne-seg{display:flex;flex-wrap:wrap;gap:6px}
 #viewNetease .ne-seg-btn{min-height:44px;padding:0 13px;border-radius:10px;background:var(--panel-2);border:1px solid var(--line);color:var(--text);font-size:15px;font-weight:700;cursor:pointer}
 #viewNetease .ne-seg-btn.active{background:var(--green);border-color:var(--green);color:var(--green-ink)}
+@media (orientation: landscape){
+  nav.rail{gap:2px;padding:6px 0;overflow-y:auto;scrollbar-width:none}
+  nav.rail::-webkit-scrollbar{display:none}
+  nav.rail>.home-btn:first-child{margin-bottom:2px}
+  nav.rail .tab-btn,nav.rail .home-btn{min-height:50px;padding:4px 0;gap:2px;font-size:15px;line-height:18px}
+  nav.rail .tab-btn svg.i,nav.rail .home-btn svg.i{width:22px;height:22px}
+  nav.rail .rail-clock{font-size:18px;line-height:22px;margin-bottom:0}
+}
 `;
     document.head.appendChild(st);
   }
@@ -102,6 +123,7 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
 
   const neState = {
     active: false,
+    loadedOnce: false,
     sub: 'daily',
     status: { logged_in: false, user: null, quality: 'exhigh', skip_trial: false },
     tracks: [],
@@ -137,10 +159,10 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
       box.innerHTML = `<div class="ne-msg">${esc(emptyText || '暂无歌曲')}</div>`;
       return;
     }
-    const defCov = typeof window.DEFAULT_COVER === 'string' ? window.DEFAULT_COVER : '';
+    const defCov = getDefaultCover();
     const safeImgFn = typeof window.safeImg === 'function' ? window.safeImg : (u => u || '');
-    const curMid = (window.state && window.state.track && window.state.track.mid) || '';
-    const eqHtml = typeof window.EQ_HTML === 'string' ? window.EQ_HTML : '<span class="eq"><b></b><b></b><b></b></span>';
+    const curMid = getCurMid();
+    const eqHtml = getEqHtml();
     const rowsHtml = tracks.map((t, i) => {
       const cov = safeImgFn(t.thumb || t.cover || '');
       const sub = `${esc(t.artist || '未知歌手')}${t.album ? ' · ' + esc(t.album) : ''}`;
@@ -158,6 +180,7 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
     const moreHtml = moreBtn ? '<button type="button" class="list-more" id="neLoadMoreBtn">加载更多歌曲</button>' : '';
     box.innerHTML = rowsHtml + moreHtml;
     if (typeof window.syncEqState === 'function') window.syncEqState();
+    learnTracks(tracks);
   }
 
   async function playTracks(tracks, idx) {
@@ -279,7 +302,7 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
           return;
         }
         const safeImgFn = typeof window.safeImg === 'function' ? window.safeImg : (u => u || '');
-        const defCov = typeof window.DEFAULT_COVER === 'string' ? window.DEFAULT_COVER : '';
+        const defCov = getDefaultCover();
         plRow.innerHTML = neState.playlists.map((p, idx) => {
           const cov = safeImgFn(p.cover || '');
           return `<div class="pl-card${idx === 0 ? ' active' : ''}" data-ne-pid="${esc(p.id)}">
@@ -351,6 +374,7 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
   }
 
   function renderAccountPane(box) {
+    stopQrPoll();
     const st = neState.status;
     const u = st.user;
     const qualBtns = QUAL_OPTS.map(o =>
@@ -462,12 +486,14 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
           txt.textContent = chk.message || '等待扫码';
           if (chk.code === 800) {
             stopQrPoll();
-          } else if (chk.code === 803 && chk.logged_in) {
+          } else if (chk.code === 803) {
             stopQrPoll();
-            await loadStatus();
-            showToast('网易云音乐登录成功');
-            neState.sub = 'daily';
-            renderSubView();
+            if (chk.logged_in) {
+              await loadStatus();
+              showToast('网易云音乐登录成功');
+              neState.sub = 'daily';
+              renderSubView();
+            }
           }
         } catch (_) {
         } finally {
@@ -479,25 +505,45 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
     }
   }
 
-  function activateNeteaseTab() {
+  function activateNeteaseTab(forceSub = '') {
+    // Delegate cleanup & currentTab update to index.html's original switchTab first (stops QQ QR & saverHold).
+    if (typeof window.__tsOrigSwitchTab === 'function') {
+      try { window.__tsOrigSwitchTab('netease'); } catch (_) {}
+    } else {
+      for (const id of ['tabBtnMine', 'tabBtnQueue', 'tabBtnToplist', 'tabBtnRadio', 'tabBtnLibrary', 'tabBtnSearch', 'tabBtnAccount']) {
+        const b = document.getElementById(id);
+        if (b) b.classList.remove('active');
+      }
+      for (const id of ['viewMine', 'viewQueue', 'viewToplist', 'viewRadio', 'viewLibrary', 'viewSearch', 'viewAccount']) {
+        const v = document.getElementById(id);
+        if (v) v.classList.remove('active');
+      }
+    }
     neState.active = true;
-    for (const id of ['tabBtnMine', 'tabBtnQueue', 'tabBtnToplist', 'tabBtnRadio', 'tabBtnLibrary', 'tabBtnSearch', 'tabBtnAccount']) {
-      const b = document.getElementById(id);
-      if (b) b.classList.remove('active');
-    }
-    for (const id of ['viewMine', 'viewQueue', 'viewToplist', 'viewRadio', 'viewLibrary', 'viewSearch', 'viewAccount']) {
-      const v = document.getElementById(id);
-      if (v) v.classList.remove('active');
-    }
     if (tabBtn) tabBtn.classList.add('active');
     if (viewEl) viewEl.classList.add('active');
     const pt = document.getElementById('pageTitle');
     if (pt) pt.textContent = '网易云音乐';
     hideTouchKeyboard();
+
+    const prevLogged = neState.status.logged_in;
+    const enterSubSeq = subReqSeq;
+    const firstEnter = !neState.loadedOnce;
+    if (forceSub) neState.sub = forceSub;
     loadStatus().then(() => {
-      if (!neState.active) return;
-      if (!neState.status.logged_in && neState.sub === 'daily') neState.sub = 'top';
-      renderSubView();
+      if (!neState.active || subReqSeq !== enterSubSeq) return;
+      neState.loadedOnce = true;
+      if (forceSub) {
+        renderSubView();
+        return;
+      }
+      if (firstEnter) {
+        if (!neState.status.logged_in && neState.sub === 'daily') neState.sub = 'top';
+        renderSubView();
+      } else if (neState.status.logged_in !== prevLogged) {
+        if (!neState.status.logged_in && (neState.sub === 'daily' || neState.sub === 'fm' || neState.sub === 'mine')) neState.sub = 'top';
+        renderSubView();
+      }
     });
   }
 
@@ -521,7 +567,10 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
     tabBtn.className = 'tab-btn';
     tabBtn.id = 'tabBtnNetease';
     tabBtn.innerHTML = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>网易云';
-    tabBtn.addEventListener('click', activateNeteaseTab);
+    tabBtn.addEventListener('click', () => {
+      if (typeof window.switchTab === 'function') window.switchTab('netease');
+      else activateNeteaseTab();
+    });
     if (searchBtn) rail.insertBefore(tabBtn, searchBtn);
     else rail.appendChild(tabBtn);
 
@@ -551,6 +600,7 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
 
     const searchGo = viewEl.querySelector('#neSearchGo');
     searchGo.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       submitSearch();
     });
@@ -587,7 +637,7 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
         return;
       }
       if (t.closest('#neSearchGo')) {
-        submitSearch();
+        if (!e.detail) submitSearch();
       }
     });
     const neInp = viewEl.querySelector('#neSearchInp');
@@ -601,6 +651,18 @@ html.tskb-open #viewNetease .ne-list{padding-bottom:var(--tskb-height,316px)}
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) stopQrPoll();
     });
+    window.addEventListener('message', e => {
+      if (e.source !== window.parent) return;
+      if (e.origin !== 'http://127.0.0.1:8090' && e.origin !== 'http://localhost:8090') return;
+      const d = e.data;
+      if (!d || typeof d !== 'object') return;
+      if (d.ts === 'sub' && !d.visible) {
+        stopQrPoll();
+        hideTouchKeyboard();
+      }
+    });
+
+    window.openNeteaseMine = () => activateNeteaseTab('mine');
 
     if (typeof window.switchTab === 'function' && !window.__tsOrigSwitchTab) {
       window.__tsOrigSwitchTab = window.switchTab;

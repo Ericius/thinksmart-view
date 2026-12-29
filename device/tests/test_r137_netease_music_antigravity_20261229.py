@@ -190,13 +190,68 @@ class TestNetEaseCore(unittest.TestCase):
 
         with mock.patch.object(self.ne, '_post_weapi', side_effect=fake_like):
             lk = cli.like_track('ne:777', True)
-            self.assertEqual(lk, {'ok': True, 'mid': 'ne:777', 'liked': True})
+            self.assertTrue(lk['ok'] and lk['liked'] and lk['mid'] == 'ne:777')
+            self.assertIn('网易云', lk['message'])
             self.assertTrue(cli.is_liked('ne:777'))
 
         env_clean = self.ne.ffmpeg_env({'http_proxy': 'http://127.0.0.1:7890', 'HTTPS_PROXY': 'http://127.0.0.1:7890', 'PATH': '/usr/bin'}, True)
         self.assertNotIn('http_proxy', env_clean)
         self.assertNotIn('HTTPS_PROXY', env_clean)
         self.assertEqual(env_clean['PATH'], '/usr/bin')
+
+    def test_04_round2_voice_isolation_risk_control_and_backup_validation(self):
+        self.ne.save_state({
+            'cookies': {'MUSIC_U': 'tok123'},
+            'user': {'user_id': 1001, 'nickname': 'Test', 'avatar': '', 'vip_type': 0},
+            'quality': 'lossless',
+            'skip_trial': True,
+        })
+        cli = self.ne.NetEaseClient()
+
+        # 1. should_route_voice must NEVER hijack explicit QQ / Local / NAS
+        self.assertFalse(self.ne.should_route_voice('qq', '每日推荐'))
+        self.assertFalse(self.ne.should_route_voice('auto', '用qq音乐播放每日推荐'))
+        self.assertFalse(self.ne.should_route_voice('auto', '播放本地的私人fm'))
+        self.assertTrue(self.ne.should_route_voice('auto', '每日推荐'))
+        self.assertTrue(self.ne.should_route_voice('auto', '用网易云放晴天'))
+
+        # 2. "关闭网易云" pauses instead of searching song "关闭"
+        class _FakeEng:
+            def control(self, act):
+                return {'ok': True, 'action': act}
+
+        self.assertEqual(cli.voice_play_query(_FakeEng(), '关闭网易云', '关闭网易云'), {'ok': True, 'action': 'pause'})
+
+        # 3. -460 risk control fails fast (1 call, song_only=False); skip_trial breaks on first trial (1 call, song_only=True)
+        calls = {'n': 0}
+
+        def fake_460(path, payload, *, cookies=None, timeout=8.0):
+            calls['n'] += 1
+            return {'code': -460, 'message': 'Cheating'}, {}
+
+        with mock.patch.object(self.ne, '_post_weapi', side_effect=fake_460):
+            vk, err, so = cli.resolve_track_url('ne:999')
+            self.assertIsNone(vk)
+            self.assertFalse(so)
+            self.assertIn('风控', err)
+            self.assertEqual(calls['n'], 1)
+            self.assertIsNone(cli.is_liked('ne:999'))
+
+        calls['n'] = 0
+
+        def fake_trial_once(path, payload, *, cookies=None, timeout=8.0):
+            calls['n'] += 1
+            return {'code': 200, 'data': [{'url': 'https://m7.music.126.net/t.mp3', 'level': 'exhigh', 'freeTrialInfo': {'start': 0, 'end': 30}}]}, {}
+
+        with mock.patch.object(self.ne, '_post_weapi', side_effect=fake_trial_once):
+            vk, err, so = cli.resolve_track_url('ne:999')
+            self.assertIsNone(vk)
+            self.assertTrue(so)
+            self.assertEqual(calls['n'], 1)
+
+        # 4. restore_backup_state rejects non-dict cookies cleanly
+        with self.assertRaises(ValueError):
+            self.ne.restore_backup_state({'cookies': 'bad'}, None, preserve_secrets=False)
 
 
 class TestNetEaseRoutesAndWiring(unittest.IsolatedAsyncioTestCase):
@@ -273,7 +328,11 @@ class TestNetEaseRoutesAndWiring(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('#0b1410', ui_js)
         self.assertNotIn('window.toast(', ui_js)
         self.assertNotIn('window.poll(', ui_js)
+        self.assertNotIn('window.state', ui_js)
+        self.assertNotIn('window.DEFAULT_COVER', ui_js)
         self.assertNotIn('<select', ui_js)
+        self.assertIn('__tsOrigSwitchTab(\'netease\')', ui_js)
+        self.assertIn('display:block;flex-shrink:0;min-width:0;max-width:100%', ui_js)
         self.assertIsNone(re.search(r'\d+\.\d+px', adm_js))
         self.assertIn('json: {}', adm_js)
         self.assertIn('rChk.status === 401', adm_js)

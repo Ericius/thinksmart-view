@@ -32,6 +32,14 @@
   let qrDeadline = 0;
   let qrFailStreak = 0;
 
+  function isCardVisible() {
+    const musicPage = document.getElementById('cfgPage-music');
+    const cfgView = document.querySelector('[data-view="cfg"]');
+    if (!musicPage || musicPage.hidden) return false;
+    if (cfgView && cfgView.hidden) return false;
+    return !document.hidden;
+  }
+
   function stopQr() {
     qrSeq++;
     if (qrTimer) {
@@ -100,6 +108,7 @@
           stopQr();
           return;
         }
+        if (!isCardVisible()) return;
         if (Date.now() > qrDeadline) {
           stopQr();
           txt.textContent = '二维码已过期，请重新点击扫码登录';
@@ -135,11 +144,13 @@
           txt.textContent = chk.message || '等待扫码';
           if (chk.code === 800) {
             stopQr();
-          } else if (chk.code === 803 && chk.logged_in) {
+          } else if (chk.code === 803) {
             stopQr();
-            box.hidden = true;
-            showToast('网易云音乐登录成功');
-            loadStatus(true);
+            if (chk.logged_in) {
+              box.hidden = true;
+              showToast('网易云音乐登录成功');
+              loadStatus(true);
+            }
           }
         } catch (_) {
           qrFailStreak++;
@@ -224,6 +235,7 @@
         showToast('网易云音质设置已保存');
       } catch (err) {
         showToast(err.message || '保存失败');
+        loadStatus(true);
       }
     });
     card.querySelector('#neAdmSkipTrial').addEventListener('change', async e => {
@@ -233,20 +245,24 @@
         showToast(e.target.checked ? '已开启跳过 30 秒试听' : '已关闭跳过试听');
       } catch (err) {
         showToast(err.message || '保存失败');
+        loadStatus(true);
       }
     });
 
-    const mo = new MutationObserver(() => {
-      if (!musicPage.hidden) {
+    const syncVisibility = () => {
+      if (isCardVisible()) {
         loadStatus(true);
       } else {
         stopQr();
         const box = card.querySelector('#neAdmQrBox');
         if (box) box.hidden = true;
       }
-    });
+    };
+    const mo = new MutationObserver(syncVisibility);
     mo.observe(musicPage, { attributes: true, attributeFilter: ['hidden'] });
-    if (!musicPage.hidden) loadStatus(true);
+    const cfgView = document.querySelector('[data-view="cfg"]');
+    if (cfgView) mo.observe(cfgView, { attributes: true, attributeFilter: ['hidden'] });
+    if (isCardVisible()) loadStatus(true);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);

@@ -8479,7 +8479,7 @@ class QQMusicEngine:
                     'is_local': bool(t.get('is_local')),
                     'cover': t.get('thumb') or t.get('cover', ''),
                     'is_live': bool(t.get('is_live')),
-                    'is_subsonic': bool(t.get('is_subsonic')),
+                    'is_subsonic': bool(t.get('is_subsonic')), 'is_netease': bool(t.get('is_netease')), 'netease_id': str(t.get('netease_id') or ''),
                     'nas_source': _track_nas_source(t) if t.get('is_subsonic') else '',
                     'radio_id': t.get('radio_id', ''),
                     'desc': t.get('desc', ''),
@@ -8542,7 +8542,7 @@ class QQMusicEngine:
                                 'url': x.get('url') if x.get('is_local') else None,
                                 'is_local': bool(x.get('is_local')),
                                 'is_live': bool(x.get('is_live')),
-                                'is_subsonic': bool(x.get('is_subsonic')),
+                                'is_subsonic': bool(x.get('is_subsonic')), 'is_netease': bool(x.get('is_netease')), 'netease_id': str(x.get('netease_id') or ''),
                                 'subsonic_id': str(x.get('subsonic_id') or ''),
                                 **({'nas_source': _track_nas_source(x)} if x.get('is_subsonic') else {}),
                                 **({'is_cue': True} if x.get('is_cue') else {}),
@@ -8603,7 +8603,7 @@ class QQMusicEngine:
                 ),
                 'duration': dur,
                 'is_live': bool(t.get('is_live')),
-                'is_subsonic': bool(t.get('is_subsonic')),
+                'is_subsonic': bool(t.get('is_subsonic')), 'is_netease': bool(t.get('is_netease')), 'netease_id': str(t.get('netease_id') or ''),
                 'nas_source': _track_nas_source(t) if t.get('is_subsonic') else '',
                 **({'is_cue': True} if t.get('is_cue') else {}),
                 **({'album_id': str(t.get('album_id') or '')[:64]} if t.get('album_id') else {}),
@@ -9297,7 +9297,7 @@ class QQMusicEngine:
                     return {'ok': True, 'mode_only': True, 'favorited': True, 'track': self._public_track(cur_trk), 'message': f'已把《{cur_title}》收藏到{nas_pubs[cur_src]["name"]}'}
                 return dict(fav_res, mode_only=True) if isinstance(fav_res, dict) else {'ok': False, 'mode_only': True, 'error': '收藏失败'}
             if cur_trk.get('is_netease') and _ts_ne is not None:
-                return _ts_ne.voice_like_track(cur_trk, True, self._public_track)
+                return _ts_ne.voice_like_track(cur_trk, True, self._public_track, _bump_fav_seq)
             if re.fullmatch(r'[0-9A-Za-z]{6,24}', cur_mid):
                 fav_res = qq_fav_set(cur_mid, True)
                 if isinstance(fav_res, dict) and fav_res.get('ok'):
@@ -10366,10 +10366,10 @@ class QQMusicEngine:
 
     def _note_no_sound(self, gen: int, track: dict, text: str) -> None:
         """An address was there, but nothing came from it: is it the network, or only this song?"""
-        if track.get('is_netease') or _qq_online():
+        if (_ts_ne.is_online() if (track.get('is_netease') and _ts_ne is not None) else _qq_online()):
             self._note_play_problem(gen, track, text, not track.get('is_live'))
         else:
-            self._note_play_problem(gen, track, _NET_AWAY_TEXT if track.get('radio_id') else _QQ_AWAY_TEXT, False)
+            self._note_play_problem(gen, track, _NET_AWAY_TEXT if (track.get('radio_id') or track.get('is_netease')) else _QQ_AWAY_TEXT, False)
 
     def _record_nas_duration(self, gen: int, song_id: str, nas_c, dur_i: int) -> bool:
         if dur_i <= 0 or dur_i >= 86400:
@@ -10687,10 +10687,10 @@ class QQMusicEngine:
                 _sp_blk = urllib.parse.urlsplit(url)
                 _safe_blk = _sp_blk._replace(query='***' if _sp_blk.query else '', fragment='').geturl()
                 log.warning('Blocked/unreachable stream URL in decoder: %r', _safe_blk)
+                if track.get('is_netease') and not track.get('_retried') and _ts_ne is not None and _ts_ne.retry_fresh_url(self, gen, track, seek_sec): return
                 if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic and not track.get('is_netease'):
                     with self._lock:
-                        if gen != self._gen or not self.playing or self.paused:
-                            return
+                        if gen != self._gen or not self.playing or self.paused: return
                     track['_retried'] = True
                     q = f"{track.get('artist', '')} {track.get('title', '')}".strip()
                     fb = resolve_hires_fallback(q, title_hint=track.get('title', ''), artist_hint=track.get('artist', ''),
@@ -11123,10 +11123,10 @@ class QQMusicEngine:
                     if gen == self._gen and 0 <= self.index < len(self.queue):
                         self.queue[self.index]['url'] = None
                         self.queue[self.index]['_url_ts'] = None
+            if track.get('is_netease') and not track.get('_retried') and _ts_ne is not None and _ts_ne.retry_fresh_url(self, gen, track, seek_sec): return
             if not track.get('_retried') and not track.get('is_local') and not track.get('radio_id') and not is_subsonic and not track.get('is_netease'):
                 with self._lock:
-                    if gen != self._gen or not self.playing or self.paused:
-                        return
+                    if gen != self._gen or not self.playing or self.paused: return
                     q_seq_fb = getattr(self, '_quality_seq', 0)
                 had_drop_retries = int(track.get('_drop_retries') or 0) > 0
                 track['_retried'] = True
@@ -12652,7 +12652,7 @@ def make_app(ctrl_pool=None) -> web.Application:
                 _bump_fav_seq()
             return web.json_response(res, status=200 if res.get('ok') else 400)
         if mid.startswith('ne:') and _ts_ne is not None:
-            res, st_c = await loop.run_in_executor(None, _ts_ne.handle_fav_api, req.method, mid, body.get('on') if req.method == 'POST' else None)
+            res, st_c = await loop.run_in_executor(None, _ts_ne.handle_fav_api, req.method, mid, body.get('on') if req.method == 'POST' else None, _bump_fav_seq)
             return web.json_response(res, status=st_c)
         if not _FAV_MID_RE.fullmatch(mid):
             return web.json_response({'ok': False, 'error': '不是 QQ 音乐的歌，没法收藏'}, status=400)

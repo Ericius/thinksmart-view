@@ -1088,6 +1088,45 @@ _UNIT_MOD['thinksmart-admin.socket'] = 'admin'
 _UNIT_MOD['thinksmart-tutor.socket'] = 'tutor'
 
 
+_OBSOLETE_ETC_PATHS = (
+    '/etc/ssh/sshd_config.d/99-thinksmart-ipqos.conf',
+    '/etc/sysctl.d/99-thinksmart-quiet-console.conf',
+)
+_MIGRATE_ENABLE_UNITS = (
+    'thinksmart-wifi-watchdog.timer',
+)
+
+
+def _reconcile_new_units(root_prefix: str, *, start_now: bool = True) -> None:
+    """One-shot idempotent enablement for newly introduced always-on timers/units after OTA upgrades
+    from older releases whose in-memory ota-ctl did not know about them yet. Respects later manual disable."""
+    if _no_systemd() or root_prefix:
+        return
+    rec_path = ota.ota_state_dir() / 'migrated-units.json'
+    done: set[str] = set()
+    try:
+        raw = json.loads(rec_path.read_text(encoding='utf-8'))
+        if isinstance(raw, list):
+            done = {str(x) for x in raw if isinstance(x, str)}
+    except Exception:
+        done = set()
+    changed = False
+    for unit in _MIGRATE_ENABLE_UNITS:
+        if unit in done or not os.path.isfile(f'/etc/systemd/system/{unit}'):
+            continue
+        _, st_en, _ = _run_cmd(['systemctl', 'is-enabled', unit], timeout=5)
+        if st_en.strip() != 'masked':
+            cmd = ['systemctl', 'enable', '--now', unit] if start_now else ['systemctl', 'enable', unit]
+            rc, _, _ = _run_cmd(cmd, timeout=10)
+            if rc != 0:
+                continue
+        done.add(unit)
+        changed = True
+    if changed:
+        with contextlib.suppress(OSError):
+            ota.atomic_write_json(rec_path, sorted(done), mode=0o644)
+
+
 def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_prefix: str, *, is_rollback: bool = False) -> set[str]:
     if _no_systemd():
         return set()
@@ -1182,17 +1221,20 @@ def _restart_modules(touched_mods: set[str], touched_paths: list[str], root_pref
         if any(p.startswith('/etc/NetworkManager/conf.d/') for p in touched_paths):
             _run_cmd(['nmcli', 'general', 'reload', 'conf'], timeout=10)
         if any(p.startswith('/etc/ssh/sshd_config.d/') for p in touched_paths):
-            sshd_bin = shutil.which('sshd') or ('/usr/sbin/sshd' if os.path.exists('/usr/sbin/sshd') else 'sshd')
-            with contextlib.suppress(OSError):
-                os.makedirs('/run/sshd', mode=0o755, exist_ok=True)
-            rc_ssh, _, err_ssh = _run_cmd([sshd_bin, '-t'], timeout=10)
-            if rc_ssh != 0:
-                if not is_rollback:
-                    raise RuntimeError(f'sshd 配置校验失败: {(err_ssh or rc_ssh)}'[:200])
-            else:
-                rc_rel, _, _ = _run_cmd(['systemctl', 'reload', 'ssh'], timeout=10)
-                if rc_rel != 0:
-                    _run_cmd(['systemctl', 'reload', 'sshd'], timeout=10)
+            sshd_bin = shutil.which('sshd') or ('/usr/sbin/sshd' if os.path.exists('/usr/sbin/sshd') else '')
+            if sshd_bin:
+                with contextlib.suppress(OSError):
+                    os.makedirs('/run/sshd', mode=0o755, exist_ok=True)
+                rc_ssh, _, err_ssh = _run_cmd([sshd_bin, '-t'], timeout=10)
+                if rc_ssh != 0:
+                    if not is_rollback:
+                        raise RuntimeError(f'sshd 配置校验失败: {(err_ssh or rc_ssh)}'[:200])
+                else:
+                    rc_rel, _, _ = _run_cmd(['systemctl', 'reload', 'ssh'], timeout=10)
+                    if rc_rel != 0:
+                        _run_cmd(['systemctl', 'reload', 'sshd'], timeout=10)
+        if not is_rollback:
+            _reconcile_new_units(root_prefix, start_now=True)
 
     extra_mods = set()
     for p in touched_paths:
@@ -1624,7 +1666,13 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
         ota.check_av_compatibility(str(it['remote_path']), Path(it['local_path']), root_prefix)
         changed.append(it)
 
-    if not changed:
+    obsolete_present: list[tuple[str, Path]] = []
+    for rp_obs in _OBSOLETE_ETC_PATHS:
+        dp_obs = ota.resolve_disk_path(rp_obs, root_prefix)
+        if dp_obs.is_file() and not dp_obs.is_symlink():
+            obsolete_present.append((rp_obs, dp_obs))
+
+    if not changed and not obsolete_present:
         inst_now = {
             'version': target_meta.get('version') or '1.0.0',
             'commit': target_meta.get('commit') or '',
@@ -1680,6 +1728,17 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
                 _atomic_copy_in(dp, dst_snap, 0o600, 'root')
                 item['sha256'] = hashlib.sha256(dst_snap.read_bytes()).hexdigest()
             bk_items.append(item)
+        for rp_obs, dp_obs in obsolete_present:
+            touched_mods.add('configs')
+            touched_paths.append(rp_obs)
+            dst_snap = bk_dir / 'files' / Path(*PurePosixPath(rp_obs.lstrip('/')).parts)
+            info = dp_obs.stat()
+            _atomic_copy_in(dp_obs, dst_snap, 0o600, 'root')
+            bk_items.append({
+                'module': 'configs', 'remote_path': rp_obs, 'owner': 'root',
+                'mode': stat.S_IMODE(info.st_mode), 'uid': info.st_uid, 'gid': info.st_gid,
+                'existed': True, 'sha256': hashlib.sha256(dst_snap.read_bytes()).hexdigest(),
+            })
 
         ota.atomic_write_json(bk_dir / 'meta.json', {
             'created_at': int(time.time()),
@@ -1703,6 +1762,10 @@ def apply_from_dev_dir(dev_dir: Path, target_meta: dict, root_prefix: str = '', 
         _save_state(busy=True, state='installing', progress=68, append_log=f'已备份 {len(bk_items)} 项，正在写入更新文件…')
         for it in changed:
             _atomic_copy_in(Path(it['local_path']), Path(it['disk_path']), int(it['mode']), str(it['owner']))
+        for _rp_obs, dp_obs in obsolete_present:
+            if dp_obs.is_file() and not dp_obs.is_symlink():
+                dp_obs.unlink()
+                ota.sync_directory(dp_obs.parent)
         _clean_pycache(root_prefix)
         if not root_prefix and Path(deps.WAKE_ASR_VERIFY_CODE_FILE).is_file():
             wa_dir = Path(deps.WAKE_ASR_VERIFY_DIR)
@@ -2522,6 +2585,8 @@ def main(argv: list[str] | None = None) -> int:
                 _recover_pending(_root_prefix(), restart=not is_boot)
             elif ota.load_ota_state().get('busy') and not other_active:
                 _save_state(busy=False, state='error', progress=0, last_error='上次更新意外中断（已自动解锁）', message='上次更新意外中断（已自动解锁）')
+            if is_boot:
+                _reconcile_new_units(_root_prefix(), start_now=False)
         finally:
             _release_lock(fd)
         return 0

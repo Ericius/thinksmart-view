@@ -11248,7 +11248,7 @@ def _read_spec_export_bytes(spec: dict) -> bytes | None:
         data = read_json(p, None)
         if data is None:
             return None
-        clean = _sanitize_obj(data)
+        clean = _ts_ha.sanitize_for_backup(data) if (spec.get('arc') == 'home/ha.json' and _ts_ha is not None and isinstance(data, dict)) else _sanitize_obj(data)
         if spec.get('arc') == 'home/market.json' and isinstance(clean, dict):
             clean = dict(clean)
             clean.pop('key', None)
@@ -11582,7 +11582,7 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                     elif arc == 'home/ha.json' and _ts_ha is not None:
                         parsed = _ts_ha.restore_backup_config(parsed, old_obj, preserve_secrets=True, api_error_cls=ApiError)
                     elif arc == 'qqmusic/netease.json' and _ts_ne is not None:
-                        parsed = _ts_ne.restore_backup_state(parsed, old_obj, preserve_secrets=True)
+                        parsed = _ts_ne.restore_backup_state(parsed, old_obj, preserve_secrets=True, api_error_cls=ApiError)
                     elif arc == 'home/market.json':
                         if (old_key := str(old_obj.get('key') or '').strip()) and not str(parsed.get('key') or '').strip():
                             parsed['key'] = old_key
@@ -11613,6 +11613,8 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                     json_dirty = True
             if arc == 'home/ha.json' and isinstance(parsed, dict) and _ts_ha is not None:
                 _ts_ha.restore_backup_config(parsed, None, preserve_secrets=False, api_error_cls=ApiError); json_dirty = True
+            if arc == 'qqmusic/netease.json' and isinstance(parsed, dict) and _ts_ne is not None:
+                parsed = _ts_ne.restore_backup_state(parsed, None, preserve_secrets=False, api_error_cls=ApiError); json_dirty = True
             if arc == 'home/market.json' and isinstance(parsed, dict):
                 if parsed.get('source') == 'ths' and not str(parsed.get('key') or '').strip():
                     parsed['source'] = 'auto'
@@ -12161,12 +12163,9 @@ async def _backup_import_ep(self, request):
                         await swr.read()
                 if isinstance(qslp.get('sleep_volume'), (int, float)) and not isinstance(qslp.get('sleep_volume'), bool):
                     sv_i = max(5, min(60, int(qslp['sleep_volume'])))
-                    async with self.sess.post(
-                        QQ_API + '/api/music/sleep_session',
-                        json={'action': 'default_volume', 'volume': sv_i},
-                        timeout=aiohttp.ClientTimeout(total=2.0),
-                    ) as svr:
+                    async with self.sess.post(QQ_API + '/api/music/sleep_session', json={'action': 'default_volume', 'volume': sv_i}, timeout=aiohttp.ClientTimeout(total=2.0)) as svr:
                         await svr.read()
+            if _ts_ne is not None: await _ts_ne.notify_restored_settings(self.sess, QQ_API, QQ_CFG_DIR)
     restart_needed = bool(set(res.get('modules') or ()) & {'home', 'client', 'monitor', 'tutor', 'hub', 'study', 'qqmusic'})
     log.info('backup restored: mode=%s count=%d modules=%s', res['mode'], res['restored_count'], ','.join(res['modules']))
     note = f"恢复了 {res['restored_count']} 项，原来的设置也留了一份"

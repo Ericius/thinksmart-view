@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -13,7 +14,8 @@ from . import plugins as _plugins
 HOME_HA_VOICE_URL = 'http://127.0.0.1:8095/api/home/ha/voice'
 HA_CONFIG_PATH = Path(os.environ.get('THINKSMART_HA_CONFIG', '/var/lib/thinksmart-home/ha.json'))
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-_NAMES_CACHE: dict[str, object] = {'path': '', 'sig': None, 'names': ()}
+_NAMES_CACHE: dict[str, object] = {'path': '', 'sig': None, 'names': (), 'total': 0}
+_LABEL_STRIP_RE = re.compile(r'[\x00-\x1f\x7f【】\[\]<>#`]+')
 
 HA_TOOLS = [
     {
@@ -28,17 +30,17 @@ HA_TOOLS = [
     },
     {
         'name': 'self.home_assistant.control',
-        'description': '控制 Home Assistant 已配置的智能家居设备（灯、插座、风扇、空调、窗帘、扫地机、场景、按钮等）。',
+        'description': '控制 Home Assistant 已配置的智能家居设备（灯、插座、风扇、空调、窗帘、扫地机、场景、按钮、自动化等）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'target': {'type': 'string', 'description': '必填：设备名称或 entity_id，如 客厅灯、书桌台灯、回家场景'},
                 'action': {
                     'type': 'string',
-                    'enum': ['turn_on', 'turn_off', 'toggle', 'set_temperature', 'set_brightness', 'set_hvac_mode', 'activate', 'press', 'stop', 'pause'],
-                    'description': '控制动作：turn_on打开/turn_off关闭/toggle切换/set_temperature调温/set_brightness调亮度/set_hvac_mode切模式/activate启动场景/press按下按钮/stop停止/pause暂停',
+                    'enum': ['turn_on', 'turn_off', 'toggle', 'set_temperature', 'set_brightness', 'set_hvac_mode', 'activate', 'press', 'trigger', 'stop', 'pause'],
+                    'description': '控制动作：turn_on打开/turn_off关闭/toggle切换/set_temperature调温/set_brightness调亮度/set_hvac_mode切模式/activate启动场景/press按下按钮/trigger触发自动化/stop停止/pause暂停',
                 },
-                'temperature': {'type': 'number', 'minimum': 10, 'maximum': 65, 'description': '可选：空调/热水器目标温度（摄氏度）'},
+                'temperature': {'type': 'number', 'minimum': 5, 'maximum': 65, 'description': '可选：空调/热水器目标温度（摄氏度）'},
                 'brightness_pct': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'description': '可选：灯光亮度百分比（1-100）'},
                 'hvac_mode': {
                     'type': 'string',
@@ -54,46 +56,54 @@ HA_TOOLS = [
 HA_TOOL_NAMES = frozenset(t['name'] for t in HA_TOOLS)
 
 
-def _configured_entity_labels(path: Path | None = None) -> tuple[str, ...]:
-    """Read configured entity labels from local ha.json (mtime-cached, zero network I/O)."""
+def _clean_label(raw: object) -> str:
+    s = _LABEL_STRIP_RE.sub(' ', str(raw or ''))
+    return ' '.join(s.split())[:24]
+
+
+def _configured_entity_labels(path: Path | None = None) -> tuple[tuple[str, ...], int]:
+    """Read sanitized configured entity labels from local ha.json (inode+mtime cached, zero network I/O)."""
     p = path or HA_CONFIG_PATH
     p_str = str(p)
     try:
-        st = p.stat()
-        sig = (st.st_mtime_ns, st.st_size)
+        st = p.lstat()
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
-        _NAMES_CACHE.update({'path': p_str, 'sig': None, 'names': ()})
-        return ()
+        _NAMES_CACHE.update({'path': p_str, 'sig': None, 'names': (), 'total': 0})
+        return (), 0
     if _NAMES_CACHE['path'] == p_str and _NAMES_CACHE['sig'] == sig:
-        return tuple(_NAMES_CACHE['names'])  # type: ignore[arg-type]
+        return tuple(_NAMES_CACHE['names']), int(_NAMES_CACHE['total'])  # type: ignore[arg-type]
     names: list[str] = []
+    total = 0
     try:
         if not p.is_symlink():
             raw = json.loads(p.read_text(encoding='utf-8'))
-            if isinstance(raw, dict):
+            if isinstance(raw, dict) and str(raw.get('url') or '').strip() and str(raw.get('token') or '').strip():
                 aliases = raw.get('aliases') if isinstance(raw.get('aliases'), dict) else {}
-                for eid in (raw.get('entities') or [])[:16]:
-                    s_eid = str(eid or '').strip().lower()
-                    if not s_eid:
-                        continue
-                    label = str(aliases.get(s_eid) or '').strip()
-                    names.append(label or s_eid)
+                ents = raw.get('entities') if isinstance(raw.get('entities'), list) else []
+                valid_eids = [str(e or '').strip().lower() for e in ents if str(e or '').strip()]
+                total = len(valid_eids)
+                for s_eid in valid_eids[:16]:
+                    label = _clean_label(aliases.get(s_eid) or '') or _clean_label(s_eid)
+                    if label:
+                        names.append(label)
     except Exception:
-        names = []
+        names, total = [], 0
     res = tuple(names)
-    _NAMES_CACHE.update({'path': p_str, 'sig': sig, 'names': res})
-    return res
+    _NAMES_CACHE.update({'path': p_str, 'sig': sig, 'names': res, 'total': total})
+    return res, total
 
 
 def with_ha_entities(tool: dict, path: Path | None = None) -> dict:
     """Annotate HA MCP tool descriptions with configured entity names so the LLM picks exact targets."""
     if not isinstance(tool, dict) or tool.get('name') not in HA_TOOL_NAMES:
         return tool
-    labels = _configured_entity_labels(path)
+    labels, total = _configured_entity_labels(path)
     if not labels:
         return tool
+    suffix = f'等共 {total} 个设备' if total > len(labels) else ''
     out = dict(tool)
-    out['description'] = f"{out.get('description', '')} 当前已配置设备：{'、'.join(labels)}。"
+    out['description'] = f"{out.get('description', '')} 当前已配置设备：{'、'.join(labels)}{suffix}。"
     return out
 
 
@@ -106,7 +116,7 @@ def _call_home_voice(payload: dict) -> str:
         method='POST',
     )
     try:
-        with _NO_PROXY_OPENER.open(req, timeout=8.0) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=18.0) as resp:
             body = json.loads(resp.read(65536).decode('utf-8'))
             if isinstance(body, dict) and body.get('text'):
                 return str(body['text'])

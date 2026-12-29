@@ -5205,7 +5205,7 @@ function previewTrackOptimistic(t, idx) {
   const npArt = document.getElementById('npArtist');
   npArt.classList.remove('problem');
   npArt.textContent = artistText;
-  document.getElementById('npQuality').textContent = t.quality || (t.is_live ? '在线直播' : 'SQ 无损');
+  document.getElementById('npQuality').textContent = t.quality || (t.is_live ? '在线直播' : (t.is_netease ? '网易云音乐' : 'SQ 无损'));
   const pCov = safeImg(t.cover || t.thumb || '');
   lastCoverUrl = pCov;
   document.getElementById('coverImg').src = pCov || DEFAULT_COVER;
@@ -6271,7 +6271,7 @@ async function toggleFav() {
           const btn = document.querySelector(`#libSubChips .chip[data-subid="${starKey}"]`) || null;
           selectLibNasView(starKey, btn, true);
         }
-      } else {
+      } else if (!String(mid).startsWith('ne:')) {
         plTracksCache.delete('dir_201');
         const p = myPlaylists.find(x => String(x.id) === 'dir_201');
         if (p && typeof p.count === 'number' && prevLiked !== null && prevLiked !== !!r.liked) {
@@ -6312,7 +6312,7 @@ async function toggleFav() {
 
 // ===== Round 109: local favorite & sleep timer =====
 function openFavPlaylist() {
-  const t = state && state.track;
+  const t = state && state.track; if (t && String(t.mid || '').startsWith('ne:') && typeof window.openNeteaseMine === 'function') return window.openNeteaseMine();
   const tSrc = trackNasSource(t);
   const srcActive = !!(
     t && t.is_subsonic && !isSmbTrack(t) && (

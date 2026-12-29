@@ -389,6 +389,57 @@ class WifiWatchdogBehaviorTests(unittest.TestCase):
         self.assertEqual(self._run_cycle(delay_run), ('ok', 'neigh_reachable'))
         self.assertEqual(neigh_calls['n'], 2)
 
+    def test_09_round2_metric_fail_closed_backoff_and_transition_preserve(self):
+        import socket, struct
+        # Lowest metric default route wins
+        gw_hi = f'{struct.unpack("=I", socket.inet_aton("192.168.1.1"))[0]:08X}'
+        gw_lo = f'{struct.unpack("=I", socket.inet_aton("192.168.50.1"))[0]:08X}'
+        self.proc_route.write_text(
+            f'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n'
+            f'wlan0\t00000000\t{gw_hi}\t0003\t0\t0\t700\t00000000\n'
+            f'wlan0\t00000000\t{gw_lo}\t0003\t0\t0\t600\t00000000\n',
+            encoding='utf-8',
+        )
+        self.assertEqual(self.wd.read_proc_gateway('wlan0', self.proc_route), '192.168.50.1')
+        self.proc_route.unlink()
+
+        # is_client_wifi_profile fails closed on nmcli error
+        self.assertFalse(self.wd.is_client_wifi_profile(self.uuid, run_fn=lambda cmd, timeout=6.0: (1, '', 'timeout')))
+
+        # NM autoconnect ('connecting') during heal preserves pending_uuid instead of wiping it
+        st_box = {'post': 'connecting (prepare)'}
+
+        def connecting_run(cmd, timeout=10.0):
+            if cmd[:4] == ['nmcli', '-t', '-f', 'DEVICE,STATE']:
+                return 0, f"wlan0:{st_box['cur']}\n", ''
+            if cmd[:4] == ['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE']:
+                return 0, (f'{self.uuid}:802-11-wireless:wlan0\n' if st_box['cur'] == 'connected' else ''), ''
+            if cmd[:4] == ['nmcli', '-t', '-f', '802-11-wireless.mode,ipv4.method']:
+                return 0, '802-11-wireless.mode:infrastructure\nipv4.method:auto\n', ''
+            if cmd[:3] == ['ip', '-4', 'route']:
+                return 0, 'default via 192.168.50.1\n', ''
+            if cmd[0] == 'ping':
+                return 1, '', ''
+            if cmd[:3] == ['ip', '-4', 'neigh']:
+                return 0, '192.168.50.1 FAILED\n', ''
+            if cmd[:3] == ['nmcli', 'con', 'down']:
+                st_box['cur'] = st_box['post']
+                return 0, '', ''
+            raise AssertionError(cmd)
+
+        st_box['cur'] = 'connected'
+        act, _ = self._run_cycle(connecting_run, now=30000.0)
+        self.assertEqual(act, 'heal_in_progress')
+        _, p_uuid, _, _, _ = self.wd._load_state(self.state_file, 30005.0)
+        self.assertEqual(p_uuid, self.uuid)
+
+        # Expired pending_uuid clears itself and stops retrying
+        self.wd._save_state(self.state_file, [], pending_uuid=self.uuid, pending_at=1000.0, pending_tries=1, pending_next_at=1090.0)
+        st_box['cur'] = 'disconnected'
+        self.assertEqual(self._run_cycle(connecting_run, now=3500.0), ('skip', 'pending_expired'))
+        _, p_after, _, _, _ = self.wd._load_state(self.state_file, 3505.0)
+        self.assertEqual(p_after, '')
+
 
 if __name__ == '__main__':
     unittest.main()

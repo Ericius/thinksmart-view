@@ -7,8 +7,8 @@ links (`failed to install key -110`, where NetworkManager reports `connected`
 while zero packets pass).
 
 Safety guardrails tailored for ThinkSmart View:
-  - Healthy ticks read `/proc/net/route` and run only one numeric `ping -n`
-    (no reverse-DNS stalls, no nmcli D-Bus overhead on healthy cycles).
+  - Healthy ticks read `/proc/net/route` (lowest metric) and run only one numeric
+    `ping -n` (no reverse-DNS stalls, no nmcli D-Bus overhead on healthy cycles).
   - Only heals `802-11-wireless` infrastructure `connected` zombie states;
     never overrides user manual disconnect, radio-off, or AP/hotspot modes.
   - Yields while intercom video calls, AirPlay mirroring/audio, OTA updates,
@@ -16,8 +16,8 @@ Safety guardrails tailored for ThinkSmart View:
   - Verifies L2/traffic liveness (`arping`, `ip neigh REACHABLE` with settle
     wait on `DELAY`/`PROBE`, and `rx_bytes` delta) so ICMP-blocking routers
     never trigger false disconnects.
-  - Uses monotonic timestamps, exponential backoff for own pending recovery,
-    atomic `0600` state writes, and a singleton flock to prevent races.
+  - Uses monotonic timestamps, bounded exponential backoff for own pending
+    recovery, atomic `0600` state writes, and a singleton flock to prevent races.
 
 Adapted in part from ThinkSmart HomeView (`deploy/scripts/wifi-watchdog.sh`),
 licensed under the MIT License:
@@ -69,6 +69,8 @@ RECONNECT_SETTLE_SEC = 2.0
 RX_ALIVE_DELTA_BYTES = 2048
 HEAL_COOLDOWN_SEC = 300.0
 MAX_HEALS_PER_HOUR = 6
+PENDING_MAX_AGE_SEC = 1800.0
+MAX_PENDING_TRIES = 6
 PENDING_BACKOFF_SCHEDULE = (90.0, 180.0, 360.0, 600.0)
 
 _REACHABLE_RE = re.compile(r'(?:^|\s)REACHABLE(?:\s|$)')
@@ -144,7 +146,7 @@ def get_active_uuid(iface: str, run_fn: Callable = _default_run) -> str:
 
 
 def is_client_wifi_profile(uuid: str, run_fn: Callable = _default_run) -> bool:
-    """Return False for AP/hotspot/adhoc/mesh/shared profiles that must not be bounced."""
+    """Return False for AP/hotspot/adhoc/mesh/shared profiles (fails closed on nmcli errors)."""
     if not _UUID_RE.fullmatch(uuid):
         return False
     rc, out, _ = run_fn(
@@ -152,7 +154,7 @@ def is_client_wifi_profile(uuid: str, run_fn: Callable = _default_run) -> bool:
         timeout=6.0,
     )
     if rc != 0:
-        return True
+        return False
     for line in out.splitlines():
         parts = _split_nmcli_line(line)
         if len(parts) < 2:
@@ -174,11 +176,12 @@ def profile_exists(uuid: str, run_fn: Callable = _default_run) -> bool:
 
 
 def read_proc_gateway(iface: str, proc_route_file: Path = PROC_ROUTE_FILE) -> str:
-    """Zero-fork default gateway lookup from `/proc/net/route` for healthy fast-path ticks."""
+    """Zero-fork default gateway lookup from `/proc/net/route` (lowest metric wins)."""
     try:
         lines = proc_route_file.read_text(encoding='utf-8').splitlines()
     except OSError:
         return ''
+    candidates: list[tuple[int, str]] = []
     for line in lines[1:]:
         cols = line.split()
         if len(cols) < 8 or cols[0] != iface:
@@ -192,10 +195,11 @@ def read_proc_gateway(iface: str, proc_route_file: Path = PROC_ROUTE_FILE) -> st
             gw_val = int(cols[2], 16)
             if gw_val == 0:
                 continue
-            return socket.inet_ntoa(struct.pack('=I', gw_val))
+            metric = int(cols[6])
+            candidates.append((metric, socket.inet_ntoa(struct.pack('=I', gw_val))))
         except (ValueError, OSError):
             continue
-    return ''
+    return min(candidates, key=lambda item: item[0])[1] if candidates else ''
 
 
 def get_default_gateway(
@@ -388,6 +392,9 @@ def check_and_heal(
                 return 'skip', f'radio_off:{state}'
             if state.startswith('connecting') or state == 'disconnecting':
                 return 'skip', f'in_transition:{state}'
+            if (pending_at > 0.0 and (now - pending_at) >= PENDING_MAX_AGE_SEC) or pending_tries >= MAX_PENDING_TRIES:
+                _save_state(state_file, heals)
+                return 'skip', 'pending_expired'
             if state == 'disconnected':
                 cur_active = get_active_uuid(iface, run_fn=run_fn)
                 if cur_active and cur_active != pending_uuid:
@@ -415,14 +422,14 @@ def check_and_heal(
                     if rc_retry == 0:
                         _save_state(state_file, heals)
                         return 'recovered_pending', pending_uuid
-                    next_tries = pending_tries + 1
+                    now_after = now_fn()
                     _save_state(
                         state_file,
                         heals,
                         pending_uuid=pending_uuid,
-                        pending_at=pending_at or now,
-                        pending_tries=next_tries,
-                        pending_next_at=now + _pending_backoff(next_tries),
+                        pending_at=pending_at or now_after,
+                        pending_tries=pending_tries + 1,
+                        pending_next_at=now_after + _pending_backoff(pending_tries),
                     )
                     return 'pending_up_failed', pending_uuid
         return 'skip', f'not_connected:{state or "unknown"}'
@@ -431,13 +438,16 @@ def check_and_heal(
         _save_state(state_file, heals)
 
     active_uuid = get_active_uuid(iface, run_fn=run_fn)
-    gw = fast_gw or get_default_gateway(iface, run_fn=run_fn, proc_route_file=proc_route_file)
+    gw = get_default_gateway(iface, run_fn=run_fn, proc_route_file=proc_route_file)
     if not active_uuid or not gw:
         return 'skip', 'no_active_uuid_or_gateway'
     if not is_client_wifi_profile(active_uuid, run_fn=run_fn):
         return 'skip', 'non_client_wifi_mode'
 
-    if rx_before is None:
+    if fast_ping_failed and gw != fast_gw:
+        fast_ping_failed = False
+        rx_before = read_rx_bytes(iface, sys_net_dir=sys_net_dir)
+    elif rx_before is None:
         rx_before = read_rx_bytes(iface, sys_net_dir=sys_net_dir)
 
     # 1. Gateway ping keepalive & reachability probe
@@ -516,26 +526,35 @@ def check_and_heal(
     rc_down, _, _ = run_fn(['nmcli', 'con', 'down', 'uuid', active_uuid], timeout=15.0)
     if rc_down != 0:
         cur_state = get_device_state(iface, run_fn=run_fn)
-        if cur_state != 'disconnected':
+        if (cur_state == 'connected' and get_active_uuid(iface, run_fn=run_fn) == active_uuid) or cur_state in ('unavailable', 'unmanaged'):
             _save_state(state_file, heals)
-            return 'heal_abort', f'con_down_failed:{cur_state or "unknown"}'
+            return 'heal_abort', f'con_down_failed:{cur_state}'
+        if cur_state in ('disconnecting', '') or cur_state.startswith('connecting'):
+            return 'heal_in_progress', cur_state or 'unknown'
     sleep_fn(RECONNECT_SETTLE_SEC)
 
-    if get_device_state(iface, run_fn=run_fn) == 'disconnected' and not get_active_uuid(iface, run_fn=run_fn):
+    post_state = get_device_state(iface, run_fn=run_fn)
+    post_uuid = get_active_uuid(iface, run_fn=run_fn)
+    if post_state == 'disconnected' and not post_uuid:
         rc_up, _, _ = run_fn(['nmcli', '--wait', '20', 'con', 'up', 'uuid', active_uuid, 'ifname', iface], timeout=28.0)
         if rc_up == 0:
             _save_state(state_file, heals)
             return 'healed', active_uuid
+        now_after = now_fn()
         _save_state(
             state_file,
             heals,
             pending_uuid=active_uuid,
-            pending_at=now,
+            pending_at=now_after,
             pending_tries=1,
-            pending_next_at=now + _pending_backoff(0),
+            pending_next_at=now_after + _pending_backoff(0),
         )
         return 'heal_up_failed', active_uuid
+    if post_state in ('disconnecting', '') or post_state.startswith('connecting'):
+        return 'heal_in_progress', post_state or 'unknown'
     _save_state(state_file, heals)
+    if post_state == 'connected' and post_uuid == active_uuid:
+        return 'healed', active_uuid
     return 'skip', 'reconnected_externally'
 
 
@@ -558,7 +577,7 @@ def main() -> int:
             pass
     try:
         action, detail = check_and_heal()
-        if action in ('healed', 'recovered_pending', 'pending_up_failed', 'heal_up_failed', 'heal_abort'):
+        if action in ('healed', 'recovered_pending', 'pending_up_failed', 'heal_up_failed', 'heal_abort', 'heal_in_progress'):
             print(f'thinksmart-wifi-watchdog: {action} ({detail})', file=sys.stderr)
         return 0
     finally:

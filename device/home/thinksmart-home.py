@@ -6900,7 +6900,7 @@ def make_app(inbox=None, countdowns=None):
     app = web.Application(client_max_size=2100 * 1024, middlewares=[guard])
 
     def internal(request):
-        if request.headers.get('Origin') is not None or request.headers.get('X-TS-Internal') != '1':
+        if request.headers.get('X-TS-Internal') != '1' or any(request.headers.get(h) is not None for h in ('Origin', 'Referer', 'Sec-Fetch-Site', 'Sec-Fetch-Mode')):
             raise web.HTTPForbidden()
 
     async def body_of(request, max_bytes=16384):

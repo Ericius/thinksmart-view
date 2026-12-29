@@ -368,7 +368,7 @@ if av_policy is not None and os.path.isfile('/etc/thinksmart-display/preserve-av
 
 def cmd_diff(host: str, key: str, items: list[dict], prune_mods=None, port: int = 0) -> tuple[list[dict], list[dict]]:
     if prune_mods is None:
-        prune_mods = {'client', 'hub', 'monitor'}
+        prune_mods = {'client', 'hub', 'monitor', 'configs'}
     req_map = {it["remote_path"]: it["sha256"] for it in items}
     client_keep = [it["remote_path"] for it in items if it["remote_path"].startswith("/opt/thinksmart/client/1.0.0-self/")]
     hub_keep = [it["remote_path"] for it in items if it["remote_path"].startswith("/home/ubuntu/xiaozhi-hub-server/")]
@@ -380,6 +380,7 @@ def cmd_diff(host: str, key: str, items: list[dict], prune_mods=None, port: int 
         f"prune_client = {'client' in prune_mods}\n"
         f"prune_hub = {'hub' in prune_mods}\n"
         f"prune_monitor = {'monitor' in prune_mods}\n"
+        f"prune_configs = {'configs' in prune_mods}\n"
         f"client_keep = set({json.dumps(client_keep)})\n"
         f"hub_keep = set({json.dumps(hub_keep)})\n"
         f"monitor_keep = set({json.dumps(monitor_keep)})\n"
@@ -426,6 +427,10 @@ def cmd_diff(host: str, key: str, items: list[dict], prune_mods=None, port: int 
         "                fp = os.path.join(dp, fn).replace('\\\\', '/')\n"
         "                if fp not in monitor_keep and not os.path.islink(fp):\n"
         "                    stale.append({'module': 'monitor', 'remote_path': fp})\n"
+        "if prune_configs:\n"
+        "    for obs_p in ('/etc/ssh/sshd_config.d/99-thinksmart-ipqos.conf', '/etc/sysctl.d/99-thinksmart-quiet-console.conf'):\n"
+        "        if os.path.isfile(obs_p) and not os.path.islink(obs_p):\n"
+        "            stale.append({'module': 'configs', 'remote_path': obs_p})\n"
         "print(json.dumps({'hashes': res, 'local_av': sorted(local_av), 'stale': sorted(stale, key=lambda x: x['remote_path'])}))\n"
     )
     r = ssh_python(host, key, remote_sc, timeout=60, port=port, sudo=_needs_sudo(host))
@@ -1617,6 +1622,7 @@ if MANIFEST or STALE:
         parent = os.path.dirname(rp)
         while parent not in (
             '/',
+            '/etc', '/etc/ssh', '/etc/ssh/sshd_config.d', '/etc/ssh/ssh_config.d', '/etc/sysctl.d',
             '/opt/thinksmart/client/1.0.0-self',
             '/usr/local/share/thinksmart-monitor',
             '/home/ubuntu/xiaozhi-hub-server',
@@ -1736,22 +1742,33 @@ if MANIFEST or STALE:
     if need_udev_reload:
         run(['udevadm', 'control', '--reload-rules'], check=False)
         run(['udevadm', 'trigger', '--subsystem-match=iio'], check=False)
-    if any(m['remote_path'].startswith('/etc/sysctl.d/') for m in MANIFEST):
+    _all_touched = MANIFEST + STALE
+    if any(m['remote_path'].startswith('/etc/sysctl.d/') for m in _all_touched):
         sc_bin = next((c for c in ('/lib/systemd/systemd-sysctl', '/usr/lib/systemd/systemd-sysctl', shutil.which('systemd-sysctl') or '') if c and os.path.isfile(c)), '')
         if sc_bin:
             run([sc_bin], check=False)
         else:
             run(['sysctl', '--system'], check=False)
-    if any(m['remote_path'].startswith('/etc/NetworkManager/conf.d/') for m in MANIFEST):
+    if any(m['remote_path'].startswith('/etc/NetworkManager/conf.d/') for m in _all_touched):
         run(['nmcli', 'general', 'reload', 'conf'], check=False)
-    if any(m['remote_path'].startswith('/etc/ssh/sshd_config.d/') for m in MANIFEST):
-        sshd_bin = shutil.which('sshd') or ('/usr/sbin/sshd' if os.path.exists('/usr/sbin/sshd') else 'sshd')
-        os.makedirs('/run/sshd', mode=0o755, exist_ok=True)
-        r_ssh = run([sshd_bin, '-t'], check=False)
-        if r_ssh.returncode != 0:
-            raise RuntimeError(f'sshd -t failed: {{(r_ssh.stderr or r_ssh.stdout or r_ssh.returncode)}}'[:240])
-        if run(['systemctl', 'reload', 'ssh'], check=False).returncode != 0:
-            run(['systemctl', 'reload', 'sshd'], check=False)
+    if any(m['remote_path'].startswith('/etc/ssh/sshd_config.d/') for m in _all_touched):
+        sshd_bin = shutil.which('sshd') or ('/usr/sbin/sshd' if os.path.exists('/usr/sbin/sshd') else '')
+        if sshd_bin:
+            os.makedirs('/run/sshd', mode=0o755, exist_ok=True)
+            r_ssh = run([sshd_bin, '-t'], check=False)
+            if r_ssh.returncode != 0:
+                for m_ssh in _all_touched:
+                    rp_ssh = m_ssh['remote_path']
+                    if not rp_ssh.startswith('/etc/ssh/sshd_config.d/'):
+                        continue
+                    bk_ssh = os.path.join(bk, 'files', rp_ssh.lstrip('/'))
+                    if os.path.isfile(bk_ssh):
+                        shutil.copy2(bk_ssh, rp_ssh)
+                    elif os.path.isfile(rp_ssh) and not os.path.islink(rp_ssh):
+                        os.unlink(rp_ssh)
+                raise RuntimeError(f'sshd -t failed (rolled back sshd_config.d): {{(r_ssh.stderr or r_ssh.stdout or r_ssh.returncode)}}'[:240])
+            if run(['systemctl', 'reload', 'ssh'], check=False).returncode != 0:
+                run(['systemctl', 'reload', 'sshd'], check=False)
 
     # Selective safe service restarts (NEVER mic / pipewire / tunnel!)
     FORBIDDEN = set({json.dumps(sorted(FORBIDDEN_RESTART_UNITS))})
@@ -1987,7 +2004,7 @@ def main():
     hw_model = detect_remote_hardware_model(args.host, args.key, port=args.port) if hw_arg == "auto" else hw_arg
     items = collect_module_files(mods, hardware_model=hw_model)
 
-    diffs, stale = cmd_diff(args.host, args.key, items, prune_mods=(mods if mods is not None else {"client", "hub", "monitor"}), port=args.port)
+    diffs, stale = cmd_diff(args.host, args.key, items, prune_mods=(mods if mods is not None else {"client", "hub", "monitor", "configs"}), port=args.port)
 
     if args.diff or not args.apply:
         print(f"Checked {len(items)} tracked files against {args.host}: {len(diffs)} modified/missing, {len(stale)} obsolete remote file(s).")

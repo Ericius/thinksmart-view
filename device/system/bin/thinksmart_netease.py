@@ -64,6 +64,7 @@ _MAX_RESP_BYTES = 4 * 1024 * 1024
 _ID_RE = re.compile(r'^\d{1,20}$')
 _LRC_TIME_RE = re.compile(r'\[(\d{1,3}):(\d{1,2})(?:\.(\d{1,3}))?\]')
 _COOKIE_BAD_RE = re.compile(r'[\r\n;\x00-\x1f]')
+_OTHER_SRC_RE = re.compile(r'(?<![a-z0-9])(?:qq|nas|smb|navidrome|subsonic|fnos|fnmusic)(?![a-z0-9])|u盘|本地|本机|飞牛|群晖|共享文件夹|局域网')
 
 VALID_QUALITIES = ('lossless', 'exhigh', 'higher', 'standard')
 _QUALITY_ORDER = {
@@ -85,6 +86,7 @@ _TOPLIST_IDS = {
     '新歌': '3779629', '新歌榜': '3779629',
     '原创': '2884035', '原创榜': '2884035',
 }
+_RISK_CODES = frozenset({-460, -462, 405, 509})
 _STATE_LOCK = threading.RLock()
 
 
@@ -102,6 +104,24 @@ def _clean_cookie_pair(k: Any, v: Any) -> tuple[str, str]:
     if not ks or not vs or '=' in ks:
         return '', ''
     return ks, vs
+
+
+def _parse_user_obj(usr: Any) -> dict[str, Any] | None:
+    if not isinstance(usr, dict) or not usr.get('user_id') or isinstance(usr.get('user_id'), bool):
+        return None
+    try:
+        uid = int(usr['user_id'])
+        vip = int(usr.get('vip_type') or 0) if not isinstance(usr.get('vip_type'), bool) else 0
+    except (TypeError, ValueError):
+        return None
+    if uid <= 0:
+        return None
+    return {
+        'user_id': uid,
+        'nickname': str(usr.get('nickname') or '')[:64],
+        'avatar': _https_cover(str(usr.get('avatar') or ''), 120),
+        'vip_type': max(0, vip),
+    }
 
 
 def _pkcs7_pad(data: bytes, block_size: int = 16) -> bytes:
@@ -159,14 +179,7 @@ def load_state() -> dict[str, Any]:
                     if ks and vs:
                         clean_ck[ks] = vs
                 st['cookies'] = clean_ck
-            usr = raw.get('user')
-            if isinstance(usr, dict) and usr.get('user_id'):
-                st['user'] = {
-                    'user_id': int(usr['user_id']),
-                    'nickname': str(usr.get('nickname') or '')[:64],
-                    'avatar': _https_cover(str(usr.get('avatar') or ''), 120),
-                    'vip_type': int(usr.get('vip_type') or 0),
-                }
+            st['user'] = _parse_user_obj(raw.get('user'))
             q = str(raw.get('quality') or 'exhigh').strip().lower()
             st['quality'] = q if q in VALID_QUALITIES else 'exhigh'
             st['skip_trial'] = bool(raw.get('skip_trial'))
@@ -189,7 +202,7 @@ def save_state(st: dict[str, Any]) -> dict[str, Any]:
                 clean_ck[ks] = vs
         clean = {
             'cookies': clean_ck,
-            'user': st.get('user') if isinstance(st.get('user'), dict) else None,
+            'user': _parse_user_obj(st.get('user')),
             'quality': st.get('quality') if st.get('quality') in VALID_QUALITIES else 'exhigh',
             'skip_trial': bool(st.get('skip_trial')),
         }
@@ -286,9 +299,26 @@ def _post_weapi(path: str, payload: dict[str, Any], *, cookies: dict[str, str] |
         raise RuntimeError('网易云返回格式异常') from None
 
 
-def _check_auth_code(data: dict[str, Any]) -> None:
-    if int(data.get('code') or 200) == 301:
+def _api_code(data: dict[str, Any]) -> int:
+    raw = data.get('code')
+    if raw is None or isinstance(raw, bool):
+        return 200
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 200
+
+
+def _check_api_code(data: dict[str, Any]) -> None:
+    code = _api_code(data)
+    if code == 200:
+        return
+    if code == 301:
         raise ValueError('网易云登录已过期，请重新扫码登录')
+    if code in _RISK_CODES:
+        raise RuntimeError('网易云触发安全风控或请求过频，请稍后再试')
+    msg = str(data.get('message') or data.get('msg') or '').strip()
+    raise RuntimeError(msg or f'网易云接口异常（code {code}）')
 
 
 def format_track(raw: dict[str, Any]) -> dict[str, Any] | None:
@@ -379,16 +409,28 @@ class NetEaseClient:
         self._like_uid = 0
         self._like_ids: set[int] = set()
         self._like_at = 0.0
+        self._like_gen = 0
 
     def _clear_like_cache(self) -> None:
         with self._lock:
             self._like_uid = 0
             self._like_ids = set()
             self._like_at = 0.0
+            self._like_gen += 1
 
     def is_logged_in(self) -> bool:
         st = load_state()
         return bool((st.get('cookies') or {}).get('MUSIC_U'))
+
+    def is_online(self) -> bool:
+        req = urllib.request.Request(f'{NETEASE_BASE}/', headers={'User-Agent': _UA}, method='HEAD')
+        try:
+            with _NO_PROXY_OPENER.open(req, timeout=3.0):
+                return True
+        except urllib.error.HTTPError:
+            return True
+        except Exception:
+            return False
 
     def public_status(self) -> dict[str, Any]:
         st = load_state()
@@ -439,7 +481,7 @@ class NetEaseClient:
 
     def _fetch_account(self, cookies: dict[str, str]) -> dict[str, Any] | None:
         data, _ = _post_weapi('/weapi/w/nuser/account/get', {}, cookies=cookies)
-        _check_auth_code(data)
+        _check_api_code(data)
         prof = data.get('profile')
         acc = data.get('account') or {}
         if isinstance(prof, dict) and prof.get('userId'):
@@ -467,11 +509,12 @@ class NetEaseClient:
             fresh = {ck: cv for ck, cv in new_ck.items() if ck and cv}
             if not fresh.get('MUSIC_U'):
                 return {'code': 803, 'message': '登录凭证不完整，请刷新二维码重试', 'logged_in': False}
+            # Fetch profile outside self._lock so slow HTTP doesn't stall settings/like calls.
+            user = None
+            with contextlib.suppress(Exception):
+                user = self._fetch_account(fresh)
             with self._lock:
                 st = load_state()
-                user = None
-                with contextlib.suppress(Exception):
-                    user = self._fetch_account(fresh)
                 st['cookies'] = fresh
                 st['user'] = user
                 save_state(st)
@@ -509,14 +552,14 @@ class NetEaseClient:
     def get_daily_songs(self) -> list[dict[str, Any]]:
         ck, _ = self._authed_cookies()
         data, _ = _post_weapi('/weapi/v3/discovery/recommend/songs', {}, cookies=ck)
-        _check_auth_code(data)
+        _check_api_code(data)
         songs = (data.get('data') or {}).get('dailySongs') or data.get('recommend') or []
         return [t for s in songs[:40] if (t := format_track(s))]
 
     def get_personal_fm(self) -> list[dict[str, Any]]:
         ck, _ = self._authed_cookies()
         data, _ = _post_weapi('/weapi/v1/radio/get', {}, cookies=ck)
-        _check_auth_code(data)
+        _check_api_code(data)
         songs = data.get('data') or []
         return [t for s in songs[:20] if (t := format_track(s))]
 
@@ -526,7 +569,7 @@ class NetEaseClient:
         if not usr:
             raise ValueError('网易云登录已失效，请重新扫码登录')
         data, _ = _post_weapi('/weapi/user/playlist', {'uid': str(usr['user_id']), 'limit': min(50, limit), 'offset': 0}, cookies=ck)
-        _check_auth_code(data)
+        _check_api_code(data)
         out = []
         for p in (data.get('playlist') or [])[:limit]:
             if not isinstance(p, dict) or not p.get('id'):
@@ -547,6 +590,7 @@ class NetEaseClient:
             {'cat': '全部', 'order': 'hot', 'limit': min(30, limit), 'offset': 0, 'total': True},
             cookies=st.get('cookies') or {},
         )
+        _check_api_code(data)
         out = []
         for p in (data.get('playlists') or [])[:limit]:
             if not isinstance(p, dict) or not p.get('id'):
@@ -566,22 +610,37 @@ class NetEaseClient:
         st = load_state()
         ck = st.get('cookies') or {}
         data, _ = _post_weapi('/weapi/v6/playlist/detail', {'id': pid, 'n': min(200, limit), 's': 0}, cookies=ck)
+        _check_api_code(data)
         pl = data.get('playlist') or {}
         if not isinstance(pl, dict):
             pl = {}
-        tracks = [t for s in (pl.get('tracks') or [])[:limit] if (t := format_track(s))]
-        track_ids = pl.get('trackIds') or []
-        if len(tracks) < min(limit, len(track_ids)):
-            seen = {t['netease_id'] for t in tracks}
-            missing = [str(x['id']) for x in track_ids[:limit] if isinstance(x, dict) and x.get('id') and str(x['id']) not in seen]
-            if missing:
-                c_param = json.dumps([{'id': int(i)} for i in missing[:100]], separators=(',', ':'))
-                det, _ = _post_weapi('/weapi/v3/song/detail', {'c': c_param}, cookies=ck)
-                for s in (det.get('songs') or []):
-                    t = format_track(s)
-                    if t and t['netease_id'] not in seen:
-                        seen.add(t['netease_id'])
-                        tracks.append(t)
+        by_id: dict[str, dict[str, Any]] = {}
+        inline_order: list[str] = []
+        for s in (pl.get('tracks') or [])[:limit]:
+            t = format_track(s)
+            if t and t['netease_id'] not in by_id:
+                by_id[t['netease_id']] = t
+                inline_order.append(t['netease_id'])
+        wanted_ids: list[str] = []
+        seen_w: set[str] = set()
+        for x in (pl.get('trackIds') or [])[:limit]:
+            if isinstance(x, dict) and x.get('id') is not None and not isinstance(x.get('id'), bool):
+                sid = str(x['id']).strip()
+                if _ID_RE.fullmatch(sid) and sid not in seen_w:
+                    seen_w.add(sid)
+                    wanted_ids.append(sid)
+        missing = [sid for sid in wanted_ids if sid not in by_id]
+        for start in range(0, len(missing), 100):
+            chunk = missing[start:start + 100]
+            c_param = json.dumps([{'id': int(i)} for i in chunk], separators=(',', ':'))
+            det, _ = _post_weapi('/weapi/v3/song/detail', {'c': c_param}, cookies=ck)
+            _check_api_code(det)
+            for s in (det.get('songs') or []):
+                t = format_track(s)
+                if t and t['netease_id'] not in by_id:
+                    by_id[t['netease_id']] = t
+        order = wanted_ids if wanted_ids else inline_order
+        tracks = [by_id[sid] for sid in order if sid in by_id][:limit]
         return {
             'playlist': {
                 'id': pid,
@@ -589,10 +648,10 @@ class NetEaseClient:
                 'cover': _https_cover(str(pl.get('coverImgUrl') or ''), 300),
                 'count': int(pl.get('trackCount') or len(tracks)),
             },
-            'tracks': tracks[:limit],
+            'tracks': tracks,
         }
 
-    def is_liked(self, song_id: str) -> bool:
+    def is_liked(self, song_id: str) -> bool | None:
         sid = str(song_id or '').strip()
         if sid.startswith('ne:'):
             sid = sid[3:]
@@ -605,22 +664,25 @@ class NetEaseClient:
         try:
             usr = self._ensure_user(ck, st)
             if not usr:
-                return False
+                return None
             uid = int(usr['user_id'])
             now = time.monotonic()
             with self._lock:
                 if self._like_uid == uid and (now - self._like_at) < 60.0:
                     return int(sid) in self._like_ids
+                gen = self._like_gen
             data, _ = _post_weapi('/weapi/song/like/get', {'uid': uid}, cookies=ck, timeout=5.0)
-            _check_auth_code(data)
+            _check_api_code(data)
             ids = {int(x) for x in (data.get('ids') or []) if str(x).isdigit()}
             with self._lock:
-                self._like_uid = uid
-                self._like_ids = ids
-                self._like_at = time.monotonic()
-            return int(sid) in ids
+                if gen == self._like_gen:
+                    self._like_uid = uid
+                    self._like_ids = ids
+                    self._like_at = time.monotonic()
+                    return int(sid) in self._like_ids
+                return int(sid) in self._like_ids if self._like_uid == uid else (int(sid) in ids)
         except Exception:
-            return False
+            return None
 
     def like_track(self, song_id: str, on: bool) -> dict[str, Any]:
         sid = str(song_id or '').strip()
@@ -636,15 +698,19 @@ class NetEaseClient:
                 cookies=ck,
                 timeout=6.0,
             )
-            _check_auth_code(data)
-            if int(data.get('code') or 0) != 200:
-                return {'ok': False, 'error': str(data.get('message') or '网易云收藏操作失败')}
+            _check_api_code(data)
             with self._lock:
+                self._like_gen += 1
                 if on:
                     self._like_ids.add(int(sid))
                 else:
                     self._like_ids.discard(int(sid))
-            return {'ok': True, 'mid': f'ne:{sid}', 'liked': bool(on)}
+            return {
+                'ok': True,
+                'mid': f'ne:{sid}',
+                'liked': bool(on),
+                'message': '已加入网易云「我喜欢」' if on else '已从网易云「我喜欢」移除',
+            }
         except (ValueError, RuntimeError) as exc:
             return {'ok': False, 'error': str(exc)}
 
@@ -656,20 +722,33 @@ class NetEaseClient:
         ck = st.get('cookies') or {}
         lim = max(1, min(50, int(limit or 25)))
         off = max(0, (max(1, int(page or 1)) - 1) * lim)
-        songs = []
-        with contextlib.suppress(Exception):
+        songs: list[dict[str, Any]] = []
+        need_legacy = False
+        try:
             data, _ = _post_weapi('/weapi/cloudsearch/get/web', {'s': q, 'type': 1, 'limit': lim, 'offset': off}, cookies=ck)
-            songs = (data.get('result') or {}).get('songs') or []
-        if not songs:
+            _check_api_code(data)
+            res = data.get('result')
+            if isinstance(res, dict):
+                songs = res.get('songs') or []
+                cnt = int(res.get('songCount') or 0) if str(res.get('songCount') or '0').isdigit() else 0
+                if not songs and cnt > 0 and off < cnt:
+                    need_legacy = True
+            else:
+                need_legacy = True
+        except Exception:
+            need_legacy = True
+        if need_legacy:
             data2, _ = _post_weapi('/weapi/search/get', {'s': q, 'type': '1', 'limit': str(lim), 'offset': str(off)}, cookies=ck)
+            _check_api_code(data2)
             legacy = (data2.get('result') or {}).get('songs') or []
             if legacy:
-                ids = [int(s['id']) for s in legacy if isinstance(s, dict) and s.get('id')][:lim]
+                ids = [int(s['id']) for s in legacy if isinstance(s, dict) and s.get('id') and str(s['id']).isdigit()][:lim]
                 if ids:
                     c_param = json.dumps([{'id': i} for i in ids], separators=(',', ':'))
                     with contextlib.suppress(Exception):
                         det, _ = _post_weapi('/weapi/v3/song/detail', {'c': c_param}, cookies=ck)
-                        songs = det.get('songs') or []
+                        if _api_code(det) == 200 and det.get('songs'):
+                            songs = det['songs']
                 if not songs:
                     songs = legacy
         return [t for s in songs[:lim] if (t := format_track(s))]
@@ -701,8 +780,11 @@ class NetEaseClient:
                 )
             except RuntimeError as exc:
                 return None, str(exc), False
-            if int(data.get('code') or 200) == 301:
+            code = _api_code(data)
+            if code == 301:
                 return None, '网易云登录已过期，请重新扫码登录', False
+            if code in _RISK_CODES:
+                return None, '网易云触发安全风控或请求过频，请稍后再试', False
             arr = data.get('data') or []
             item = arr[0] if (isinstance(arr, list) and arr and isinstance(arr[0], dict)) else None
             if not item:
@@ -714,7 +796,7 @@ class NetEaseClient:
             is_trial = bool(trial_info)
             if is_trial and skip_trial:
                 saw_trial = True
-                continue
+                break  # NetEase already returns highest allowed stream; lower levels remain trial.
             got_lvl = str(item.get('level') or lvl).lower()
             q_lbl = _QUALITY_LABELS.get(got_lvl, _QUALITY_LABELS.get(lvl, '标准'))
             res_vk: dict[str, Any] = {
@@ -735,6 +817,13 @@ class NetEaseClient:
                     except (TypeError, ValueError):
                         pass
                 res_vk['duration'] = trial_dur
+            else:
+                try:
+                    t_ms = float(item.get('time') or 0)
+                    if t_ms >= 5000:
+                        res_vk['duration'] = max(1, int(round(t_ms / 1000.0)))
+                except (TypeError, ValueError):
+                    pass
             return res_vk, '', True
         if saw_trial:
             return None, '这首歌在网易云需要黑胶 VIP（已开启自动跳过试听）', True
@@ -760,7 +849,12 @@ class NetEaseClient:
         q = re.sub(r'^(?:里(?:面|边)?的?|上?的?|帮我|给我|请|随机|随便|播放|放|播|来|听|打开|搜|搜索|找|一首|首歌|首|一下)+', '', q).strip()
         q = q.strip(' ，。！？,.!?《》"\'“”')
         ql = q.lower()
+        raw_l = str(raw_q or '').lower()
         shuffled = '随机' in raw_q or '随便' in raw_q
+        explicit_song = any(k in raw_l for k in ('一首', '首歌', '歌曲', '单曲', '原唱', '翻唱'))
+
+        if ql in ('关闭', '关掉', '停止', '暂停', '停掉', '别放了', '不听了'):
+            return engine.control('pause')
 
         if ql in ('换一首', '下一首', '切歌', '换首歌'):
             return engine.control('next')
@@ -776,7 +870,7 @@ class NetEaseClient:
                 random.shuffle(tracks)
             return engine.play_tracks(tracks, 0)
 
-        if any(k in ql for k in ('私人fm', '私人漫游', 'fm', '漫游')):
+        if (any(k in ql for k in ('私人fm', '私人漫游')) or (not explicit_song and ql in ('fm', '漫游'))):
             try:
                 tracks = self.get_personal_fm()
             except (ValueError, RuntimeError) as exc:
@@ -822,7 +916,6 @@ class NetEaseClient:
                         return {'ok': False, 'error': str(exc)}
             elif want_personal_fav:
                 return {'ok': False, 'error': '网易云音乐尚未登录，请在管理后台「设置 → 音乐」或大屏「网易云」页扫码登录'}
-            # Anonymous bare "用网易云放歌": play official Hot Chart shuffled
             try:
                 tracks = self.get_playlist_tracks(_TOPLIST_IDS['热歌榜'], limit=50).get('tracks') or []
                 if tracks:
@@ -832,13 +925,15 @@ class NetEaseClient:
                 return {'ok': False, 'error': str(exc)}
             return {'ok': False, 'error': '网易云音乐尚未登录，请先扫码登录'}
 
-        # Try matching user's own playlist name first if logged in
-        if self.is_logged_in() and ('歌单' in raw_q or len(q) <= 16):
-            q_pl = q.replace('歌单', '').strip().lower()
+        # Only look up user playlists when user mentions "歌单" (avoid extra round-trip & substring hijack on song names).
+        if self.is_logged_in() and '歌单' in raw_q:
+            q_pl = re.sub(r'的?歌单$', '', q).replace('歌单', '').strip().lower()
             if q_pl:
                 with contextlib.suppress(Exception):
                     pls = self.get_user_playlists(limit=24)
-                    hit_pl = next((p for p in pls if q_pl in p['name'].lower()), None)
+                    hit_pl = next((p for p in pls if p['name'].strip().lower() == q_pl), None) or next(
+                        (p for p in pls if q_pl in p['name'].lower()), None
+                    )
                     if hit_pl:
                         tracks = self.get_playlist_tracks(hit_pl['id'], limit=80).get('tracks') or []
                         if tracks:
@@ -860,6 +955,10 @@ _CLIENT = NetEaseClient()
 
 def is_logged_in() -> bool:
     return _CLIENT.is_logged_in()
+
+
+def is_online() -> bool:
+    return _CLIENT.is_online()
 
 
 def resolve_track_url(song_id: str) -> tuple[dict[str, Any] | None, str, bool]:
@@ -884,11 +983,28 @@ def load_lrc_async(engine: Any, track: dict[str, Any], gen: int) -> None:
     threading.Thread(target=_worker, args=(nid, gen), daemon=True).start()
 
 
+def retry_fresh_url(engine: Any, gen: int, track: dict[str, Any], seek_sec: float) -> bool:
+    """Re-resolve an expired/dead cached NetEase URL once before giving up."""
+    with engine._lock:
+        if gen != engine._gen or not engine.playing or engine.paused:
+            return True
+        if 0 <= engine.index < len(engine.queue):
+            cur = engine.queue[engine.index]
+            cur['url'] = None
+            cur['_url_ts'] = None
+            cur['_retried'] = True
+    track['url'] = None
+    track['_url_ts'] = None
+    track['_retried'] = True
+    engine._start_current_track(seek_sec, gen)
+    return True
+
+
 def search_songs(query: str, limit: int = 25, page: int = 1) -> list[dict[str, Any]]:
     return _CLIENT.search_songs(query, limit=limit, page=page)
 
 
-def is_liked(song_id: str) -> bool:
+def is_liked(song_id: str) -> bool | None:
     return _CLIENT.is_liked(song_id)
 
 
@@ -896,11 +1012,13 @@ def like_track(song_id: str, on: bool) -> dict[str, Any]:
     return _CLIENT.like_track(song_id, on)
 
 
-def voice_like_track(cur_trk: dict[str, Any], on: bool = True, pub_fn: Any = None) -> dict[str, Any]:
+def voice_like_track(cur_trk: dict[str, Any], on: bool = True, pub_fn: Any = None, bump_fav_fn: Any = None) -> dict[str, Any]:
     cur_title = str(cur_trk.get('title') or '当前歌曲').strip()
     nid = str(cur_trk.get('netease_id') or cur_trk.get('mid') or '')
     res = _CLIENT.like_track(nid, on)
     if res.get('ok'):
+        if callable(bump_fav_fn):
+            bump_fav_fn()
         verb = '加入网易云我喜欢' if on else '从网易云我喜欢移除'
         return {'ok': True, 'mode_only': True, 'favorited': bool(on), 'track': pub_fn(cur_trk) if pub_fn else cur_trk, 'message': f'已把《{cur_title}》{verb}'}
     return dict(res, mode_only=True)
@@ -911,23 +1029,27 @@ def voice_play_query(engine: Any, raw_q: str, cleaned_q: str) -> dict[str, Any]:
 
 
 def should_route_voice(src_norm: str, raw_ql: str) -> bool:
-    if (
-        src_norm in ('netease', '163', 'cloudmusic')
-        or any(k in raw_ql for k in ('网易云', '云音乐'))
-        or bool(re.search(r'(?<![a-z0-9])netease(?![a-z0-9])', raw_ql))
-    ):
+    if src_norm in ('netease', '163', 'cloudmusic'):
         return True
+    if src_norm not in ('', 'auto'):
+        return False
+    if any(k in raw_ql for k in ('网易云', '云音乐')) or bool(re.search(r'(?<![a-z0-9])netease(?![a-z0-9])', raw_ql)):
+        return True
+    if _OTHER_SRC_RE.search(raw_ql):
+        return False
     if _CLIENT.is_logged_in() and any(k in raw_ql for k in ('每日推荐', '日推', '私人fm', '私人漫游')):
         return True
     return False
 
 
-def handle_fav_api(method: str, mid: str, on_val: Any) -> tuple[dict[str, Any], int]:
+def handle_fav_api(method: str, mid: str, on_val: Any, bump_fav_fn: Any = None) -> tuple[dict[str, Any], int]:
     if method == 'GET':
         return {'ok': True, 'mid': mid, 'liked': _CLIENT.is_liked(mid)}, 200
     if not isinstance(on_val, bool):
         return {'ok': False, 'error': '要收藏还是取消没说清'}, 400
     res = _CLIENT.like_track(mid, on_val)
+    if res.get('ok') and callable(bump_fav_fn):
+        bump_fav_fn()
     return res, (200 if res.get('ok') else 400)
 
 
@@ -957,17 +1079,66 @@ def fallback_search_tracks(query: str, limit: int = 20) -> list[dict[str, Any]]:
         return []
 
 
-def restore_backup_state(parsed: dict[str, Any], old_obj: dict[str, Any] | None, *, preserve_secrets: bool) -> dict[str, Any]:
-    if preserve_secrets and isinstance(old_obj, dict):
-        if isinstance(old_obj.get('user'), dict) and not parsed.get('user') and (parsed.get('cookies') or {}).get('MUSIC_U'):
-            parsed['user'] = old_obj['user']
-    return parsed
+def restore_backup_state(parsed: dict[str, Any], old_obj: dict[str, Any] | None, *, preserve_secrets: bool, api_error_cls=None) -> dict[str, Any]:
+    def _fail(msg: str):
+        raise (api_error_cls(msg, 400) if api_error_cls is not None else ValueError(msg))
+
+    if not isinstance(parsed, dict):
+        _fail('qqmusic/netease.json 格式无效')
+    raw_ck = parsed.get('cookies')
+    if raw_ck is not None and not isinstance(raw_ck, dict):
+        _fail('qqmusic/netease.json 的 cookies 字段无效')
+    clean_ck: dict[str, str] = {}
+    if isinstance(raw_ck, dict):
+        for k, v in raw_ck.items():
+            if isinstance(v, str):
+                ks, vs = _clean_cookie_pair(k, v)
+                if ks and vs:
+                    clean_ck[ks] = vs
+    user = _parse_user_obj(parsed.get('user'))
+    if preserve_secrets and isinstance(old_obj, dict) and user is None and clean_ck.get('MUSIC_U'):
+        user = _parse_user_obj(old_obj.get('user'))
+    q = str(parsed.get('quality') or 'exhigh').strip().lower()
+    return {
+        'cookies': clean_ck,
+        'user': user,
+        'quality': q if q in VALID_QUALITIES else 'exhigh',
+        'skip_trial': bool(parsed.get('skip_trial')),
+    }
+
+
+async def notify_restored_settings(sess: Any, qq_api: str, cfg_dir: Path) -> None:
+    """Ask :8091 to invalidate queued NetEase URLs & like cache after backup restore."""
+    import aiohttp
+    p = Path(cfg_dir) / 'netease.json'
+    if not p.is_file() or p.is_symlink():
+        return
+    with contextlib.suppress(Exception):
+        raw = json.loads(p.read_text(encoding='utf-8'))
+        if not isinstance(raw, dict):
+            return
+        q = str(raw.get('quality') or 'exhigh').strip().lower()
+        body = {'quality': q if q in VALID_QUALITIES else 'exhigh', 'skip_trial': bool(raw.get('skip_trial'))}
+        async with sess.post(f'{qq_api}/api/music/netease/settings', json=body, timeout=aiohttp.ClientTimeout(total=2.0)) as r:
+            await r.read()
 
 
 def _invalidate_queued_netease(engine: Any) -> None:
+    _CLIENT._clear_like_cache()
     if engine is None or not hasattr(engine, '_lock'):
         return
+    stopped_paused = False
     with engine._lock:
+        if (
+            getattr(engine, 'playing', False)
+            and getattr(engine, 'paused', False)
+            and not getattr(engine, 'ambient_preset', None)
+            and 0 <= getattr(engine, 'index', -1) < len(getattr(engine, 'queue', ()))
+            and isinstance(engine.queue[engine.index], dict)
+            and engine.queue[engine.index].get('is_netease')
+            and hasattr(engine, '_stop_proc_locked')
+        ):
+            stopped_paused = bool(engine._stop_proc_locked())
         active_idx = engine.index if (getattr(engine, 'playing', False) and not getattr(engine, 'paused', False)) else -1
         changed = False
         for idx, tr in enumerate(getattr(engine, 'queue', ())):
@@ -981,6 +1152,9 @@ def _invalidate_queued_netease(engine: Any) -> None:
                 changed = True
         if changed and hasattr(engine, '_cached_q_seq'):
             engine._cached_q_seq = 0
+    if stopped_paused and hasattr(engine, 'save_session'):
+        with contextlib.suppress(Exception):
+            engine.save_session(defer=True)
 
 
 def register_music_routes(app: Any, *, engine: Any, ctrl_pool: Any, json_body_fn: Any) -> None:
@@ -1027,6 +1201,8 @@ def register_music_routes(app: Any, *, engine: Any, ctrl_pool: Any, json_body_fn
         body = await json_body_fn(req)
         try:
             res = await _run(lambda: _CLIENT.qr_check(str(body.get('key') or '')))
+            if res.get('logged_in'):
+                _invalidate_queued_netease(engine)
             return web.json_response({'ok': True, **res}, headers={'Cache-Control': 'no-store'})
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=400)

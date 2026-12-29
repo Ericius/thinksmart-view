@@ -45,7 +45,7 @@
   const back = $ha('#haBack'), connection = $ha('#haConnection');
   const filters = $ha('#haFilters'), grid = $ha('#haGrid'), empty = $ha('#haEmpty');
   const body = $ha('#haBody'), notice = $ha('#haNotice'), refresh = $ha('#haRefresh');
-  const busy = new Set();
+  const busy = new Map();
   let enabled = false, ready = false, online = false, cached = false, lastError = '';
   let rows = [], filter = '全部', trigger = null, epoch = 0, revision = 0;
   let polling = 0, messageTimer = 0, activeRead = null, refreshPending = false;
@@ -58,6 +58,16 @@
   const category = e => !e.controllable ? '传感器' : momentary(e) ? '场景' :
     e.domain === 'light' ? '灯光' : '电器';
   const matches = (e, name) => name === '全部' || (name === '已开启' ? isOn(e) : category(e) === name);
+  function climateRange(e) {
+    const a = e?.attributes || {};
+    const loRaw = a.min_temp != null && a.min_temp !== '' ? Number(a.min_temp) : NaN;
+    const hiRaw = a.max_temp != null && a.max_temp !== '' ? Number(a.max_temp) : NaN;
+    const stepRaw = a.target_temp_step != null && a.target_temp_step !== '' ? Number(a.target_temp_step) : NaN;
+    const lo = Number.isFinite(loRaw) ? Math.max(5, Math.min(30, loRaw)) : 16;
+    const hi = Number.isFinite(hiRaw) ? Math.max(lo + 1, Math.min(38, hiRaw)) : Math.max(lo + 1, 32);
+    const step = (Number.isFinite(stepRaw) && stepRaw >= 0.5 && stepRaw <= 2) ? stepRaw : 1;
+    return { lo, hi, step };
+  }
   function message(text) {
     clearTimeout(messageTimer);
     notice.textContent = text;
@@ -89,9 +99,11 @@
     const temp = e.attributes?.temperature;
     let adjust = '';
     if (e.domain === 'climate' && on && temp != null && temp !== '' && Number.isFinite(Number(temp))) {
-      const step = (delta, label, icon) =>
-        `<button data-command="${delta}" aria-label="${name}${label}" ${locked || Number(temp) + delta < 16 || Number(temp) + delta > 32 ? 'disabled' : ''}>${icon}</button>`;
-      adjust = `<div class="ha-temp">${step(-1,'降温',icons.minus)}<b>${Number(temp)}°C</b>${step(1,'升温',icons.add)}</div>`;
+      const { lo, hi, step: stp } = climateRange(e);
+      const tNum = Number(temp);
+      const stepBtn = (delta, label, icon) =>
+        `<button data-command="${delta}" aria-label="${name}${label}" ${locked || tNum + delta < lo || tNum + delta > hi ? 'disabled' : ''}>${icon}</button>`;
+      adjust = `<div class="ha-temp">${stepBtn(-stp,'降温',icons.minus)}<b>${tNum}°C</b>${stepBtn(stp,'升温',icons.add)}</div>`;
     }
     const text = adjust ? [e.state_text, e.attributes.current_temperature != null ? '室内 ' + e.attributes.current_temperature + '°C' : ''].filter(Boolean).join(' · ') : detail;
     return `<article class="ha-unit${on ? ' is-on' : ''}${adjust ? ' adjustable' : ''}${unavailable ? ' muted' : ''}" data-unit="${id}" data-kind="${esc(kind)}" aria-busy="${isBusy}">
@@ -116,10 +128,19 @@
     const items = rows.filter(e => matches(e, filter));
     const content = items.map(tile).join('');
     if (content !== lastGrid) {
+      const ae = document.activeElement;
+      const focusUnit = ae && grid.contains(ae) ? ae.closest('[data-unit]')?.dataset.unit : '';
+      const focusCmd = focusUnit ? ae.dataset.command : '';
       const y = body.scrollTop;
       grid.innerHTML = content;
       body.scrollTop = y;
       lastGrid = content;
+      if (focusUnit && focusCmd) {
+        const nextBtn = [...grid.querySelectorAll('button[data-command]')].find(
+          b => !b.disabled && b.dataset.command === focusCmd && b.closest('[data-unit]')?.dataset.unit === focusUnit
+        );
+        if (nextBtn) nextBtn.focus({ preventScroll: true });
+      }
     }
     empty.hidden = items.length > 0;
     empty.textContent = rows.length ? '目前没有开启的设备' : activeRead ? '正在读取设备状态…' : (lastError || '暂时无法连接，请稍后刷新');
@@ -131,9 +152,17 @@
     prev?.abort();
     refresh.disabled = false;
   }
+  function clearBusy() {
+    for (const ctrl of busy.values()) {
+      try { ctrl.abort(); } catch (_) {}
+    }
+    busy.clear();
+    refreshPending = false;
+  }
   function close() {
     if (!opened()) return;
     cancelRead();
+    clearBusy();
     ++revision;
     page.hidden = true;
     page.classList.remove('show');
@@ -145,8 +174,11 @@
     rows = [];
     online = cached = false;
     lastError = '';
-    if (trigger?.isConnected && awake()) trigger.focus({preventScroll:true});
+    const restoreEl = trigger;
     trigger = null;
+    queueMicrotask(() => {
+      if (!opened() && restoreEl?.isConnected && awake()) restoreEl.focus({ preventScroll: true });
+    });
   }
   function setReady(value) {
     if (ready === value) return;
@@ -184,7 +216,7 @@
       else setReady(result.enabled === true && result.configured === true);
     } catch (_) {
       if (activeRead !== controller) return;
-      if (full) { online = false; cached = rows.length > 0; }
+      if (full) { online = false; cached = rows.length > 0; lastError = ''; }
       else setReady(false);
     } finally {
       clearTimeout(timer);
@@ -198,6 +230,7 @@
   function open() {
     if (!available() || !dockTiles.has('home_assistant') || opened() || !awake()) return;
     cancelRead();
+    clearBusy();
     ++revision;
     filter = '全部';
     trigger = document.activeElement;
@@ -205,6 +238,7 @@
     page.classList.add('show');
     syncOverlayOpenCls();
     body.scrollTop = filters.scrollLeft = 0;
+    render();
     back.focus({preventScroll:true});
     read(true);
   }
@@ -214,9 +248,10 @@
     let action = 'toggle', temperature;
     if (op !== 'main') {
       if (e.domain !== 'climate' || !isOn(e)) return;
+      const { lo, hi } = climateRange(e);
       action = 'set_temperature';
-      temperature = Number(e.attributes?.temperature) + Number(op);
-      if (!Number.isFinite(temperature) || temperature < 16 || temperature > 32) return;
+      temperature = Math.round((Number(e.attributes?.temperature) + Number(op)) * 10) / 10;
+      if (!Number.isFinite(temperature) || temperature < lo || temperature > hi) return;
     } else if (e.domain === 'cover' && ['opening','closing'].includes(e.state)) {
       action = 'stop';
     } else if (e.domain === 'button') action = 'press';
@@ -224,10 +259,10 @@
     else if (e.domain === 'water_heater') action = e.is_on ? 'turn_off' : 'turn_on';
     cancelRead();
     if (busy.size) refreshPending = true;
-    busy.add(id);
+    const controller = new AbortController();
+    busy.set(id, controller);
     const gen = epoch, view = revision;
     render();
-    const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 35000);
     try {
       const r = await fetch('/api/home/ha/call', {
@@ -247,7 +282,7 @@
       }
     } finally {
       clearTimeout(timer);
-      if (gen === epoch) {
+      if (gen === epoch && busy.get(id) === controller) {
         busy.delete(id);
         if (revision !== view) refreshPending = true;
         render();
@@ -263,8 +298,7 @@
     enabled = next;
     ++epoch;
     cancelRead();
-    busy.clear();
-    refreshPending = false;
+    clearBusy();
     clearInterval(polling);
     if (enabled) {
       read();
