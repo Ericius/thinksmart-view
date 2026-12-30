@@ -372,3 +372,65 @@ def register(app, client, load, enabled, revision, resolve, io_runner, body_of):
             return web.json_response({'error': err}, status=502, headers=headers)
 
     app.router.add_post('/api/home/ha/inspect', inspect_view)
+
+
+# One wording for every reading. The screen, the web admin and the voice answers all show
+# state_text; the raw number stays in `state` for controls and history.
+_TIME_UNITS = {'min': '分钟', 'h': '小时', 's': '秒', 'd': '天'}
+_BINARY_WORDS = {
+    'smoke': ('检测到烟雾', '正常'), 'moisture': ('检测到水浸', '正常'), 'gas': ('检测到气体', '正常'),
+    'carbon_monoxide': ('一氧化碳报警', '正常'), 'heat': ('过热', '正常'), 'tamper': ('防拆报警', '正常'),
+    'safety': ('异常', '正常'), 'problem': ('异常', '正常'), 'battery': ('低电量', '正常'),
+    'connectivity': ('已连接', '已断开'), 'opening': ('已打开', '已关闭'), 'occupancy': ('有人', '无人'),
+    'presence': ('在家', '离家'), 'motion': ('有移动', '无移动'), 'lock': ('未锁定', '已锁定'),
+    'running': ('运行中', '已停止'), 'plug': ('已插入', '已拔出'), 'vibration': ('有振动', '无振动'),
+}
+
+
+def _plain(number: float) -> str:
+    text = f'{number:.6f}'.rstrip('0').rstrip('.')
+    return '0' if text in ('', '-0') else text
+
+
+def short_number(value: object, unit: str = '', kind: str = '') -> str | None:
+    """Round a reading for display. None means that the value is not a plain number."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    size = abs(number)
+    if unit in ('°C', '°F', '℃', '℉'):
+        digits = 1
+    elif unit == '%':
+        digits = 0 if size >= 10 or kind in ('humidity', 'battery') else 1
+    elif unit == 'W':
+        digits = 0 if size >= 100 else 1
+    elif unit in ('kWh', 'Wh'):
+        digits = 1 if size >= 100 else 2
+    else:
+        digits = 2
+    rounded = round(number, digits)
+    # A small but real reading must not turn into a plain zero.
+    return _plain(rounded if rounded or not number else float(f'{number:.2g}'))
+
+
+def reading(domain: str, state: str, unit: str, kind: object = '') -> str:
+    text = None
+    kind = kind if isinstance(kind, str) else ''
+    if domain == 'sensor' and (unit or kind):  # A bare number may be a version or a code.
+        text = short_number(state, unit, kind)
+    elif domain in ('number', 'input_number'):
+        try:
+            number = float(state)
+            text = _plain(number) if math.isfinite(number) else None
+        except ValueError:
+            pass
+    return (state if text is None else text) + _TIME_UNITS.get(unit, unit)
+
+
+def binary_word(kind: object, on: bool) -> str:
+    key = 'opening' if kind in ('door', 'window', 'garage_door') else kind
+    words = _BINARY_WORDS.get(key) if isinstance(key, str) else None
+    return words[0 if on else 1] if words else ''

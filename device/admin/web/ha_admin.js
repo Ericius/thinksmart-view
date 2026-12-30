@@ -619,7 +619,7 @@
               <p class="ha-hint" style="margin-top:6px">点示例或输入设备名，查看小智会如何回答。这里只查询状态。</p>
               <div class="ha-voice-chips" id="haVoiceChips"></div>
               <div class="ha-voice-row">
-                <input class="inp" id="haVoiceInp" type="text" placeholder="输入设备名，如：客厅空调、万达温湿度" maxlength="48">
+                <input class="inp" id="haVoiceInp" type="text" placeholder="输入设备名，如：客厅空调、卧室温湿度" maxlength="48">
                 <button type="button" class="btn sm tint" id="btnHaVoiceQuery">测试查询</button>
               </div>
               <div class="ha-voice-res" id="haVoiceRes" role="status" hidden></div>

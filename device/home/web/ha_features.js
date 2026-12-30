@@ -267,7 +267,8 @@
           dots+=`<circle cx="${px}" cy="${py}" r="4"/>`;
         line=true;
       }
-      const stat=(label,v,suffix=u)=>`<div>${label}<b>${tidy(v)}${esc(suffix)}</b></div>`;
+      const near=(v,suffix=u)=>window.tsHaModel.shortNumber(v,suffix.trim(),e.attributes?.device_class);
+      const stat=(label,v,suffix=u)=>`<div>${label}<b>${near(v,suffix)}${esc(suffix)}</b></div>`;
       const note=numeric(x.delta)?'按累计读数变化估算用量':numeric(x.kwh)?'仅估算有功率记录的时段':'';
       const last=samples.length-1;
       dest.innerHTML=`<div class="hf-stats">${stat('最低',min)}${stat('最高',max)}${numeric(x.delta)?stat('记录用量',x.delta):numeric(x.kwh)?stat('估算用电',x.kwh,' kWh'):''}
@@ -275,8 +276,8 @@
         <div class="hf-plot" role="slider" aria-label="查看历史读数" aria-valuemin="0" aria-valuemax="${last}" tabindex="0">
           <svg class="hf-chart" viewBox="0 0 638 176" aria-hidden="true">
           <path class="hf-axis" d="M10 20H628M10 88H628M10 156H628"/>
-          <text class="hf-ylabel" x="12" y="16">${esc(tidy(max)+u)}</text>
-          <text class="hf-ylabel" x="12" y="172">${esc(tidy(min)+u)}</text>
+          <text class="hf-ylabel" x="12" y="16">${esc(near(max)+u)}</text>
+          <text class="hf-ylabel" x="12" y="172">${esc(near(min)+u)}</text>
           <path class="hf-series" d="${path}"/>${dots}
           <g class="hf-marker"><path d="M0 -170V170"/><circle r="6"/></g></svg>
         </div>
@@ -290,7 +291,7 @@
         index=i;
         const [t,n]=samples[i];
         stamp.textContent=(i===last?'最新 · ':'')+time(t);
-        value.textContent=tidy(n)+u;
+        value.textContent=near(n)+u;
         marker.setAttribute('transform',`translate(${pos(t)} ${y(n)})`);
         plot.setAttribute('aria-valuenow',String(i));
         plot.setAttribute('aria-valuetext',stamp.textContent+' '+value.textContent);

@@ -200,6 +200,14 @@
     if (e.domain==='water_heater' && (!e.state_text || e.state_text===e.state)) return modeText(e.state);
     return e.state_text || e.state || '未知';
   }
+  // Same rounding as reading() in thinksmart_ha_features.py, for numbers that arrive raw (history).
+  function shortNumber(value,unit='',kind='') {
+    const n=Number(value),size=Math.abs(n);
+    const digits=/^(°C|°F|℃|℉)$/.test(unit)?1:unit==='%'?(size>=10||['humidity','battery'].includes(kind)?0:1):
+      unit==='W'?(size>=100?0:1):/^k?Wh$/.test(unit)?(size>=100?1:2):2;
+    const near=+n.toFixed(digits);
+    return String(near||!n?near||0:+n.toPrecision(2));
+  }
   const allowedModes=e=>(Array.isArray(attrs(e).hvac_modes)?attrs(e).hvac_modes:[]).filter(m=>['auto','heat','cool','heat_cool','dry','fan_only'].includes(m));
   function options(e,k) {
     const a=attrs(e)[k+'s'];
@@ -408,7 +416,7 @@
     return {start,seen,stop,supported:()=>!!cursor};
   }
   window.tsHaModel=Object.freeze({typeOf:labelType,modes, modeText, titles, number, attrs, tempUnit, setting, raw, isAux, label,
-    cls, lowBattery, trends, warning, pack, useful, readout, allowedModes, options, limits, supports, stoppable,
+    cls, lowBattery, trends, warning, pack, useful, readout, shortNumber, allowedModes, options, limits, supports, stoppable,
     fanSpeeds, climateRange, stepped, isRange, climateSensors, needsConfirm, isOn, needsAttention, favorites, roomNames,
     statusHint, lightLabels, remoteKey, hasRemote, sceneArt, chooseLead, followChanges, confirmState});
 })();

@@ -599,7 +599,7 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
             parts.append(f'设{tgt_t}{temp_unit}')
         if cur_t is not None:
             lbl = '水温' if domain == 'water_heater' else '室内'
-            parts.append(f'{lbl}{cur_t}{temp_unit}')
+            parts.append(f'{lbl}{features.short_number(cur_t, temp_unit) or cur_t}{temp_unit}')
         extra = ' · '.join(parts)
     elif domain == 'light' and st_low == 'on' and attrs.get('brightness') is not None:
         b_num = _finite_float(attrs.get('brightness'))
@@ -612,13 +612,15 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
         extra = f"{attrs['current_position']}%"
 
     if domain in ('sensor', 'number', 'input_number', 'select', 'input_select') and st_low not in ('unavailable', 'unknown'):
-        state_text = f'{state}{unit}'
+        state_text = features.reading(domain, state, unit, attrs.get('device_class'))
     elif domain == 'scene' and st_low != 'unavailable':
         state_text = '场景'
     elif domain == 'button' and st_low != 'unavailable':
         state_text = '按钮'
     elif domain == 'script' and st_low == 'unknown':
         state_text = '脚本'
+    elif domain == 'binary_sensor' and st_low in ('on', 'off'):
+        state_text = features.binary_word(attrs.get('device_class'), st_low == 'on') or _STATE_CN.get(st_low, state)
     else:
         state_text = _STATE_CN.get(st_low, state)
 
@@ -633,6 +635,10 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
         if k in attrs and attrs[k] is not None:
             safe_attrs[k] = attrs[k]
     safe_attrs.update(features.fields(domain, attrs))
+    for key, digits in (('current_temperature', 1), ('current_humidity', 0)):  # shown only, never sent back
+        measured = _finite_float(safe_attrs[key]) if key in safe_attrs else None
+        if measured is not None and round(measured, digits) != measured:
+            safe_attrs[key] = round(measured, digits) if digits else round(measured)
     if domain in features.DISPLAY_ONLY:
         safe_attrs = {}
     for key in ('hvac_modes', 'fan_modes', 'swing_modes'):

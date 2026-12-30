@@ -94,3 +94,7 @@
 - 本屏 `/api/home/ha/favorites` 仅接收来自回环地址、同源且带 `X-TS-HA-View` 标记的常用列表与配置版本，不代理到后台。后台保存仍经原配置接口。两个写入路径共用锁和配置版本检查，旧版本的写入返回 409。
 - 前端面板在 `device/home/web/ha_panel.js` 和同名 CSS。卡片和详情在同目录的 `ha_cards.js`、`ha_cards.css`，由 `index.html` 引入。独立的 `ha_features.js` 与 `ha_features.css` 提供详情控件。`device/system/bin/thinksmart_ha_features.py` 定义能力与服务映射，逐项验证实体、连接、范围、步长和可选值，详情读取限本屏同源请求。升级需要同时包含主页、后台、系统辅助库和 OTA 清单。
 - 在仓库根目录运行 `python3 -B tools/sync_device.py --check`、`python3 -B -m unittest discover -s device/tests -p 'test_ha_*.py'` 和 `python3 -B -m unittest discover -s device/tests -p 'test_r136*.py'`。使用 Playwright 运行 `BROWSER=webkit node tools/check_home_themes.cjs` 及 `BROWSER=chromium node tools/check_home_themes.cjs`。`tools/check_ha_cards.cjs` 覆盖五主题、两种屏幕方向、同名分组、翻页、详情操作和离线禁用。`tools/check_ha_layout.cjs` 覆盖 1 到 6 张卡片的空调位置、分类、区域、需关注、手势和空页，也检查电量边界、温控圆弧、组合卡内历史查询对象以及离线禁用。`tools/check_ha_picker.cjs` 检查手机与桌面筛选、整卡和卡内排序。`tools/check_ha_features.cjs` 使用本地 Python 投影和模拟 HA 接口验证 29 种新增操作、查看历史、隐私保护和二次确认。`tools/check_ha_resilience.cjs` 复核部分状态缺失和恢复、确认时断连、多温区、下拉选项展开状态、图表断档和拖动、128 项分页。`tools/check_ha_console.cjs` 检查手机和电脑后台的卡片、控制、状态过期、常用排序及横竖预览。`device/tests/test_ha_screen_layout.py` 检查旧版配置、双端写入冲突、同源限制与后台脚本完整性。控制测试只使用本地模拟接口。
+
+## 读数怎么显示
+
+屏幕、网页后台和语音用同一条规则（`thinksmart_ha_features.py` 的 `reading()`）：温度一位小数，湿度和电量取整，功率满 100 W 取整，电量用量最多两位小数，min / h 写成分钟 / 小时。原始数值仍保留在 `state`，控制和历史查询不受影响。
