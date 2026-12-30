@@ -366,31 +366,33 @@ function getHvacModeIcon(hvacMode) {
   return CLIMATE_HVAC_MODE_ICONS[hvacMode] ?? "mdi:thermostat";
 }
 function getBrightness(entity) {
-  return entity.attributes.brightness != null
-    ? Math.max(Math.round((entity.attributes.brightness * 100) / 255), 1)
-    : undefined;
+  const b = entity?.attributes?.brightness;
+  if (b == null || b === '' || !Number.isFinite(Number(b))) return undefined;
+  const n = Number(b);
+  if (n <= 0) return 0;
+  return Math.min(100, Math.max(Math.round((n * 100) / 255), 1));
 }
 
 function getPosition(entity) {
-  return entity.attributes.current_position != null
-    ? Math.round(entity.attributes.current_position)
-    : undefined;
+  const p = entity?.attributes?.current_position;
+  if (p == null || p === '' || !Number.isFinite(Number(p))) return undefined;
+  return Math.min(100, Math.max(0, Math.round(Number(p))));
 }
 
 function getTiltPosition(entity) {
-  return entity.attributes.current_tilt_position != null
-    ? Math.round(entity.attributes.current_tilt_position)
-    : undefined;
+  const p = entity?.attributes?.current_tilt_position;
+  if (p == null || p === '' || !Number.isFinite(Number(p))) return undefined;
+  return Math.min(100, Math.max(0, Math.round(Number(p))));
 }
 
 function getPercentage(stateObj) {
-  return stateObj.attributes.percentage != null
-    ? Math.round(stateObj.attributes.percentage)
-    : undefined;
+  const p = stateObj?.attributes?.percentage;
+  if (p == null || p === '' || !Number.isFinite(Number(p))) return undefined;
+  return Math.min(100, Math.max(0, Math.round(Number(p))));
 }
 
 function isOscillating(stateObj) {
-  return stateObj.attributes.oscillating != null
+  return stateObj?.attributes?.oscillating != null
     ? Boolean(stateObj.attributes.oscillating)
     : false;
 }

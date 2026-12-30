@@ -107,11 +107,16 @@ def fields(domain, attrs):
 
 
 def bounds(a, water=False):
-    f = a.get('temperature_unit') == '°F'
+    low, high = a.get('min_temp'), a.get('max_temp')
+    unit = a.get('temperature_unit')
+    f = unit == '°F' or (not unit and not water and num(high) and high > 45)
     limits = ((50, 185) if f else (10, 85)) if water else ((41, 100) if f else (5, 38))
     fallback = ((50, 149) if f else (10, 65)) if water else ((61, 90) if f else (16, 32))
-    low, high = a.get('min_temp'), a.get('max_temp')
-    return max(limits[0], low if num(low) else fallback[0]), min(limits[1], high if num(high) else fallback[1])
+    lo = max(limits[0], low if num(low) else fallback[0])
+    hi = min(limits[1], high if num(high) else fallback[1])
+    if lo > hi:
+        return fallback
+    return lo, hi
 
 
 def choices(a, kind):
@@ -242,14 +247,19 @@ def history(raw, eid, a, start, end):
     result = dict(min=min(valid), max=max(valid), start=int(start), end=int(end))
     if len(valid) > 1 and a.get('device_class') in {'energy', 'gas', 'water', 'volume'}:
         if a.get('state_class') == 'total_increasing':
-            # Ignore small downward sensor noise (<=10% or <=0.5); only treat large drops as counter resets.
-            def _step_delta(x, y):
-                if y >= x:
-                    return y - x
-                if x > 0 and (x - y) <= max(0.5, x * 0.1):
-                    return 0.0
-                return max(0.0, y)
-            result['delta'] = round(sum(_step_delta(x, y) for x, y in zip(valid, valid[1:])), 6)
+            # Track high-water mark so small downward sensor jitter neither adds noise nor double-counts recovery.
+            total = 0.0
+            prev = valid[0]
+            for y in valid[1:]:
+                if y >= prev:
+                    total += (y - prev)
+                    prev = y
+                elif prev > 0 and (prev - y) <= max(0.5, prev * 0.1):
+                    continue
+                else:
+                    total += max(0.0, y)
+                    prev = y
+            result['delta'] = round(total, 6)
         elif a.get('state_class') == 'total':
             result['delta'] = round(valid[-1]-valid[0], 6)
     if a.get('device_class') == 'power' and a.get('unit_of_measurement') in ('W','kW'):
@@ -351,6 +361,8 @@ def register(app, client, load, enabled, revision, resolve, io_runner, body_of):
             return web.json_response({'error': '读取超时，请缩小时间范围或稍后重试'}, status=504, headers=headers)
         except (RuntimeError, OSError) as exc:
             msg = str(exc)
+            if getattr(exc, 'status_code', 0) == 504 or '超时' in msg:
+                return web.json_response({'error': '读取超时，请缩小时间范围或稍后重试'}, status=504, headers=headers)
             if '过大' in msg:
                 err = '历史数据点过多，请改看 6 小时或 24 小时'
             elif '401' in msg or '403' in msg or '令牌' in msg:

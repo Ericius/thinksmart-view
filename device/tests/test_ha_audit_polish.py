@@ -106,10 +106,14 @@ class SmartHomeAuditPolishTest(unittest.TestCase):
         def pt(t, v):
             return {'entity_id': eid, 'state': str(v), 'last_changed': dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat()}
 
-        # Small downward wobble (1234.56 -> 1234.55) must NOT add +1234.55!
+        # Small downward wobble (1234.50 -> 1234.56 -> 1234.55 -> 1235.00) must neither add +1234.55 nor double-count recovery!
         wobble = [pt(10, 1234.50), pt(20, 1234.56), pt(30, 1234.55), pt(40, 1235.00)]
         res = fx.history([wobble], eid, {'device_class': 'energy', 'state_class': 'total_increasing'}, 0, 100)
-        self.assertAlmostEqual(res['delta'], 0.51, places=2)
+        self.assertAlmostEqual(res['delta'], 0.50, places=2)
+        # Repeated oscillation around 100.0 -> 99.8 -> 100.0 yields 0.0 real consumption.
+        osc = [pt(10, 100.0), pt(20, 99.8), pt(30, 100.0), pt(40, 99.8), pt(50, 100.0)]
+        res_osc = fx.history([osc], eid, {'device_class': 'energy', 'state_class': 'total_increasing'}, 0, 100)
+        self.assertAlmostEqual(res_osc['delta'], 0.0, places=4)
 
         # True reset (11 -> 0 -> 2) still sums properly to 4.
         reset_series = [pt(10, 9), pt(20, 11), pt(30, 0), pt(40, 2)]
@@ -322,6 +326,108 @@ class SmartHomeAuditPolishTest(unittest.TestCase):
 
         self.assertIn(('/api/services/fan/set_percentage', {'entity_id': 'fan.f', 'percentage': 60}), calls)
         self.assertIn(('/api/services/cover/stop_cover', {'entity_id': 'cover.c'}), calls)
+
+    def test_round3_ssrf_mdns_ipv6_ll_and_empty_url_token_guard(self):
+        # 0.0.0.0/8 and fullwidth IDNA loopback must be rejected.
+        for bad in ('http://0.0.0.1:8123', 'http://0.1.2.3:8123', 'http://127。0。0。1:8123'):
+            with self.assertRaises(ValueError, msg=bad):
+                ha.validate_ha_url(bad)
+
+        # mDNS host returning both IPv6 fe80:: link-local and LAN IPv4 must succeed and pin IPv4.
+        fake_infos = [
+            (10, 1, 6, '', ('fe80::1234%eth0', 8123, 0, 2)),
+            (2, 1, 6, '', ('192.168.1.50', 8123)),
+        ]
+        with mock.patch('socket.getaddrinfo', return_value=fake_infos):
+            pin = ha._check_resolved_host_safe('http://homeassistant.local:8123')
+        self.assertEqual(pin, ('homeassistant.local', 8123, '192.168.1.50'))
+
+        # IPv4 link-local 169.254.169.254 must STILL be rejected even alongside LAN IPv4.
+        bad_infos = [
+            (2, 1, 6, '', ('169.254.169.254', 8123)),
+            (2, 1, 6, '', ('192.168.1.50', 8123)),
+        ]
+        with mock.patch('socket.getaddrinfo', return_value=bad_infos):
+            with self.assertRaises(ValueError):
+                ha._check_resolved_host_safe('http://evil.local:8123')
+
+        # Empty URL must never persist an orphaned token or leak it on url_override discover.
+        saved = ha.save_config(self.folder, {'url': '', 'token': 'orphan-secret'})
+        self.assertEqual(saved['token'], '')
+        # Even if ha.json manually had url='' + token='secret', url_override without token_override must fail.
+        ha._config_path(self.folder).write_text('{"url":"","token":"manual-secret","entities":[],"aliases":{}}', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            self.client.test_and_discover(url_override='http://192.168.1.99:8123')
+
+    def test_round3_voice_multimember_disambiguation_and_climate_hvac_temp(self):
+        # Multi-member AC with switch & select on same device must resolve to climate.ac!
+        ac = ha._format_entity(_raw('climate.ac', 'off', friendly_name='立式空调 空调', hvac_modes=['off', 'cool', 'heat'], min_temp=16, max_temp=30))
+        ac['device'] = {'key': 'd1', 'name': '立式空调', 'area': '客厅', 'label': '空调', 'alias': '', 'kind': 'climate'}
+        sw = ha._format_entity(_raw('switch.ac_aux', 'off', friendly_name='立式空调 电源'))
+        sw['device'] = {'key': 'd1', 'name': '立式空调', 'area': '客厅', 'label': '电源', 'alias': '', 'kind': 'climate'}
+        sel = ha._format_entity(_raw('select.ac_mode', '自动', friendly_name='立式空调 模式', options=['自动', '静音']))
+        sel['device'] = {'key': 'd1', 'name': '立式空调', 'area': '客厅', 'label': '模式', 'alias': '', 'kind': 'climate'}
+        ent, err = ha.resolve_entity('客厅的立式空调', [ac, sw, sel], require_controllable=True, action='turn_on', from_voice=True)
+        self.assertEqual(err, '')
+        self.assertEqual(ent['entity_id'], 'climate.ac')
+
+        # turn_on + hvac_mode='cool' + temperature=26 sends hvac_mode in climate.set_temperature payload!
+        # set_hvac_mode + hvac_mode='off' + temperature=26 sends set_hvac_mode(off), NOT set_temperature!
+        ha.save_config(self.folder, {'url': 'http://ha.local:8123', 'token': 'mock-token', 'entities': ['climate.ac', 'script.goodnight', 'cover.shade']})
+        calls = []
+
+        def fake_http(url, token, path, *, method='GET', payload=None, **kw):
+            if method == 'GET' and path == '/api/states':
+                return [
+                    _raw('climate.ac', 'off', friendly_name='立式空调', hvac_modes=['off', 'cool', 'heat'], min_temp=16, max_temp=30),
+                    _raw('script.goodnight', 'off', friendly_name='晚安脚本'),
+                    _raw('cover.shade', 'opening', friendly_name='客厅窗帘', supported_features=15),
+                ]
+            calls.append((path, payload))
+            if 'climate' in path:
+                return [_raw('climate.ac', payload.get('hvac_mode', 'cool'), friendly_name='立式空调', temperature=payload.get('temperature', 26), hvac_modes=['off', 'cool', 'heat'])]
+            if 'script' in path:
+                return [_raw('script.goodnight', 'off', friendly_name='晚安脚本')]
+            return [_raw('cover.shade', 'open', friendly_name='客厅窗帘', supported_features=15)]
+
+        with mock.patch.object(self.client, '_http_json', side_effect=fake_http), \
+             mock.patch.object(cat, 'registry', return_value={}):
+            self.client.control(entity_id='climate.ac', action='turn_on', hvac_mode='cool', temperature=26)
+            self.client.control(entity_id='climate.ac', action='set_hvac_mode', hvac_mode='off', temperature=26)
+            self.client.control(entity_id='script.goodnight', action='trigger')
+            self.client.control(entity_id='cover.shade', action='pause')
+
+        self.assertIn(('/api/services/climate/set_temperature', {'entity_id': 'climate.ac', 'temperature': 26.0, 'hvac_mode': 'cool'}), calls)
+        self.assertIn(('/api/services/climate/set_hvac_mode', {'entity_id': 'climate.ac', 'hvac_mode': 'off'}), calls)
+        self.assertIn(('/api/services/script/turn_on', {'entity_id': 'script.goodnight'}), calls)
+        self.assertIn(('/api/services/cover/stop_cover', {'entity_id': 'cover.shade'}), calls)
+
+    def test_round3_extra_service_mcp_safety_and_bounds(self):
+        from thinksmart_client import ha_mcp
+
+        # English -> Chinese fan_mode mapping & off-state error message.
+        ac_cn = ha._format_entity(_raw('climate.ac', 'cool', fan_modes=['自动', '低', '中', '高'], supported_features=4))
+        self.assertEqual(cat.extra_service(ac_cn, 'set_fan_mode', 'low', True)[:2], ('set_fan_mode', {'fan_mode': '低'}))
+        self.assertEqual(cat.extra_service(ac_cn, 'set_humidity', 50, True)[:2], ('set_humidity', {'humidity': 50}))
+        ac_off = ha._format_entity(_raw('climate.ac', 'off', fan_modes=['自动', '低']))
+        with self.assertRaisesRegex(ValueError, '请先开启空调'):
+            cat.extra_service(ac_off, 'set_fan_mode', 'low', True)
+
+        # VOLUME_SET (bit 4) media_player supports volume_up / volume_down.
+        mp = ha._format_entity(_raw('media_player.cast', 'playing', supported_features=4))
+        self.assertEqual(cat.extra_service(mp, 'volume_up', None, True)[:2], ('volume_up', {}))
+
+        # Fahrenheit thermostat without registry unit must not return inverted (45, 38) bounds.
+        self.assertEqual(fx.bounds({'min_temp': 45, 'max_temp': 95}), (45, 95))
+
+        # MCP rejects bool-as-int and inf OverflowError without crashing.
+        captured = {}
+        with mock.patch.object(ha_mcp._plugins, 'is_plugin_enabled', return_value=True), \
+             mock.patch.object(ha_mcp, '_call_home_voice', side_effect=lambda p: (captured.update(p), 'ok')[1]):
+            asyncio.run(ha_mcp.dispatch_ha_tool('self.home_assistant.control', {'target': '加湿器', 'action': 'set_humidity', 'humidity': True}))
+            self.assertIs(captured['option'], True)
+            asyncio.run(ha_mcp.dispatch_ha_tool('self.home_assistant.control', {'target': '加湿器', 'action': 'set_humidity', 'humidity': '1e309'}))
+            self.assertEqual(captured['option'], '1e309')
 
 
 if __name__ == '__main__':

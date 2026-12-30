@@ -48,18 +48,19 @@
 #haAdminCard .ha-sel-meta{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 #haAdminCard .ha-sel-id{font-size:12px;color:var(--muted)}
 #haAdminCard .ha-sel-st{font-size:13px;color:var(--acc-ink);margin-left:6px}
-#haAdminCard .ha-sel-st.warn{color:var(--bad,#d9534f)}
+#haAdminCard .ha-sel-st.warn{color:var(--bad-ink,#d9534f)}
 #haAdminCard .ha-alias-inp{width:142px;min-width:0;min-height:38px;padding:6px 10px;font-size:14px}
 #haAdminCard .ha-tools{display:flex;align-items:center;gap:6px}
 #haAdminCard .ha-tools button{min-width:36px;min-height:36px;padding:0 10px}
 #haAdminCard .ha-raw{margin-top:12px}
 #haAdminCard .ha-raw summary{font-size:14px;color:var(--muted);cursor:pointer;padding:6px 0}
 #haAdminCard .ha-raw-ta{min-height:94px;margin-top:6px;font-family:monospace;font-size:14px;padding:10px}
+#haAdminCard .ha-imp-box{margin-top:10px;padding:10px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line)}
 #haAdminCard .ha-empty{border-radius:12px;padding:16px;background:var(--surface-2);font-size:14px;color:var(--muted);line-height:1.6}
 @media(max-width:740px),(min-width:1120px) and (max-width:1200px){
  #haAdminCard .ha-sel-item{display:grid;grid-template-columns:minmax(0,1fr) auto}
  #haAdminCard .ha-sel-meta{grid-column:1/-1}
- #haAdminCard .ha-alias-inp{width:100%;font-size:16px}
+ #haAdminCard .ha-alias-inp,#haAdminCard .ha-raw-ta,#haAdminCard .hp-filter select{width:100%;font-size:16px}
 }
 @media(max-width:520px){
  #haAdminCard .ha-sel-item{grid-template-columns:minmax(0,1fr)}
@@ -421,6 +422,13 @@
               <button type="button" class="btn sm" id="btnHaExportJson">复制清单 JSON</button>
               <button type="button" class="btn sm" id="btnHaImportJson">导入清单 JSON</button>
             </div>
+            <div class="ha-imp-box" id="haImpBox" hidden>
+              <textarea class="inp ha-raw-ta" id="haImpJsonTa" aria-label="粘贴清单 JSON" placeholder='{"entities":["light.living_room"],"aliases":{}}' spellcheck="false"></textarea>
+              <div class="ha-acts" style="margin-top:8px">
+                <button type="button" class="btn sm solid" id="btnHaImpApply">确认导入</button>
+                <button type="button" class="btn sm" id="btnHaImpCancel">取消</button>
+              </div>
+            </div>
           </details>
           <div class="ha-acts">
             <button type="button" class="btn solid" id="btnHaSave">保存配置</button>
@@ -516,7 +524,13 @@
       else { delete state.aliases[eid]; delete state.aliasMemory[eid]; }
       const titleEl = inp.closest('.ha-sel-item')?.querySelector('.ha-sel-meta b');
       const live = state.liveById[eid] || state.discovered.find(x => x.entity_id === eid);
-      if (titleEl) titleEl.textContent = val || live?.friendly_name || live?.name || eid;
+      const nextTitle = val || live?.friendly_name || live?.name || eid;
+      if (titleEl) titleEl.textContent = nextTitle;
+      const cardBox = inp.closest('.hp-current[data-card]');
+      if (cardBox && cardBox.dataset.card === 'e:' + eid) {
+        const sumB = cardBox.querySelector('summary .hp-meta b');
+        if (sumB) sumB.textContent = nextTitle;
+      }
       markDirty();
     });
     cardEl.querySelector('#haSelList').addEventListener('click', async e => {
@@ -577,6 +591,7 @@
               state.discovered[dIdx] = {
                 ...state.discovered[dIdx],
                 state_text: j.entity.state_text,
+                extra: j.entity.extra,
                 unavailable: j.entity.unavailable,
                 controllable: j.entity.controllable,
                 is_on: j.entity.is_on,
@@ -616,7 +631,7 @@
     cardEl.querySelector('#btnHaExportJson').addEventListener('click', async () => {
       if (state.rawDirty) return showToast('请先点「应用列表」，再复制清单');
       if (!state.entities.length) return showToast('当前没有可复制的已选功能');
-      const payload = JSON.stringify({ entities: state.entities, aliases: state.aliases }, null, 2);
+      const payload = JSON.stringify({ entities: state.entities, aliases: state.aliases });
       let copied = false;
       if (navigator.clipboard?.writeText) {
         try { await navigator.clipboard.writeText(payload); copied = true; } catch (_) {}
@@ -636,9 +651,19 @@
         ? `已复制 ${state.entities.length} 项清单和别名（不含令牌），可粘贴到其他屏导入`
         : '当前浏览器禁止自动复制，请重试或改用手机系统浏览器');
     });
+    const impBox = cardEl.querySelector('#haImpBox');
+    const impTa = cardEl.querySelector('#haImpJsonTa');
     cardEl.querySelector('#btnHaImportJson').addEventListener('click', () => {
-      const raw = window.prompt('粘贴从其他屏复制的清单 JSON（仅包含实体与别名）：', '');
-      if (!raw) return;
+      impBox.hidden = !impBox.hidden;
+      if (!impBox.hidden) { impTa.value = ''; impTa.focus(); }
+    });
+    cardEl.querySelector('#btnHaImpCancel').addEventListener('click', () => {
+      impBox.hidden = true;
+      impTa.value = '';
+    });
+    cardEl.querySelector('#btnHaImpApply').addEventListener('click', () => {
+      const raw = (impTa.value || '').trim();
+      if (!raw) return showToast('请先粘贴清单 JSON');
       try {
         const obj = JSON.parse(raw);
         if (!Array.isArray(obj?.entities)) throw new Error('缺少 entities 数组');
@@ -660,6 +685,8 @@
         state.entities = dedup;
         state.aliases = aliases;
         Object.assign(state.aliasMemory, aliases);
+        impBox.hidden = true;
+        impTa.value = '';
         markDirty();
         renderSelected();
         picker.render();
@@ -671,7 +698,9 @@
   }
 
   function enter() {
+    const alreadyMounted = !!cardEl;
     mountCard();
+    if (alreadyMounted && state.loaded && (state.dirty || state.rawDirty)) return;
     loadConfig();
   }
 

@@ -204,12 +204,13 @@
 
     function cards() {
       const s=getState(), byKey=new Map();
+      const discById = new Map((s.discovered || []).map(x => [x.entity_id, x]));
       for (const id of s.entities) {
-        const item=s.liveById[id], found=registryById.get(id);
+        const item=s.liveById[id] || discById.get(id), found=registryById.get(id);
         const meta=found ? (found.other?null:found) : item?.device;
         const separate=/^(scene|automation|script|input_boolean)\./.test(id);
         const key=meta&&!separate?'d:'+(meta.key||meta.id):'e:'+id;
-        if (!byKey.has(key)) byKey.set(key,{key,name:meta&&!separate?meta.name:s.aliases[id]||item?.name||id,
+        if (!byKey.has(key)) byKey.set(key,{key,name:meta&&!separate?meta.name:s.aliases[id]||item?.friendly_name||item?.name||id,
           area:meta?.area,kind:meta?.kind||item?.domain,ids:[]});
         byKey.get(key).ids.push(id);
       }
@@ -217,6 +218,7 @@
     }
     function selected(box,rows) {
       const list=cards(), s=getState();
+      const discById = new Map((s.discovered || []).map(x => [x.entity_id, x]));
       const open=new Set([...box.querySelectorAll('details[open]')].map(el=>el.dataset.card));
       const prior=new Set([...box.querySelectorAll('details')].map(el=>el.dataset.card));
       const parts=new Map(s.entities.map((id,i)=>[id,rows[i]]));
@@ -225,8 +227,9 @@
       if (rows.length===1) { box.innerHTML=rows[0];return; }
       box.innerHTML=list.map((g,i)=>{
         const expanded=open.has(g.key)||(!prior.has(g.key)&&rows.length<=3);
-        const missingAll=g.ids.every(id=>s.liveById[id]?.missing || (s.discovered.length>0 && !s.liveById[id]));
-        const down=!missingAll && g.ids.every(id=>s.liveById[id]?.unavailable && s.liveById[id].state_text!=='未知');
+        const lookup=id=>s.liveById[id] || discById.get(id);
+        const missingAll=g.ids.every(id=>lookup(id)?.missing || (s.discovered.length>0 && !lookup(id)));
+        const down=!missingAll && g.ids.every(id=>lookup(id)?.unavailable && lookup(id).state_text!=='未知');
         const meta=[g.area,g.ids.length+' 项',missingAll?'未找到':down?'离线':''].filter(Boolean).join(' · ');
         return `<div class="hp-block"><details class="hp-current" data-card="${esc(g.key)}"${expanded?' open':''}>
           <summary>${icon(g)}<span class="hp-meta"><b>${esc(g.name)}</b><small>${esc(meta)}</small></span></summary>
@@ -234,6 +237,15 @@
           <div class="hp-sort"><button type="button" class="btn sm" aria-label="上移${esc(g.name)}" data-move="-1" data-pos="${i}"${!i?' disabled':''}>↑</button>
           <button type="button" class="btn sm" aria-label="下移${esc(g.name)}" data-move="1" data-pos="${i}"${i===list.length-1?' disabled':''}>↓</button></div></div>`;
       }).join('');
+    }
+    let lastRoomCommonIds = [];
+    function syncRoomAll() {
+      const chosenSet = new Set(getState().entities);
+      const unpicked = lastRoomCommonIds.filter(id => !chosenSet.has(id));
+      roomAll.hidden = !area.value || !!query || !lastRoomCommonIds.length || scope === 'selected';
+      roomAll.disabled = !unpicked.length;
+      roomAll.textContent = unpicked.length ? (type.value ? `全选筛选常用 (${unpicked.length})` : `全选本区常用 (${unpicked.length})`) : '本区常用已全选';
+      roomAll.dataset.ids = JSON.stringify(unpicked);
     }
     function update() {
       const n = getState().entities.length;
@@ -257,6 +269,7 @@
         d.toggleAttribute('data-picked', !!count);
         d.querySelector('.hp-mark').textContent = count ? `已选 ${count}` : '';
       }
+      syncRoomAll();
     }
 
     function render(reset = false) {
@@ -269,6 +282,7 @@
         : '读取设备清单后，可按房间或功能搜索。');
       if (!groups.length) { list.replaceChildren(); return; }
       const current = reset ? new Set() : new Set([...list.querySelectorAll('.hp-group[open]')].map(d => d.dataset.hpGroup));
+      const openMore = reset ? new Set() : new Set([...list.querySelectorAll('.hp-group .hp-more[open]')].map(m => m.closest('.hp-group')?.dataset.hpGroup));
       const scroll = reset ? 0 : list.scrollTop;
       const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const matches = value => terms.every(t => value.includes(norm(t)));
@@ -287,15 +301,10 @@
         else if (scope === 'common' && !rows.some(x => x.common || isPicked(x))) continue;
         if (rows.length) found.push({...g, rows, exact});
       }
-      const chosenSet = new Set(getState().entities);
-      const roomCommonIds = area.value && !query
+      lastRoomCommonIds = area.value && !query
         ? [...new Set(found.filter(g => !g.other).flatMap(g => groups[g.i].rows.filter(x => x.common).map(x => x.entity_id)))]
         : [];
-      const unpicked = roomCommonIds.filter(id => !chosenSet.has(id));
-      roomAll.hidden = !area.value || !!query || !roomCommonIds.length || scope === 'selected';
-      roomAll.disabled = !unpicked.length;
-      roomAll.textContent = unpicked.length ? (type.value ? `全选筛选常用 (${unpicked.length})` : `全选本区常用 (${unpicked.length})`) : '本区常用已全选';
-      roomAll.dataset.ids = JSON.stringify(unpicked);
+      syncRoomAll();
       for (const b of tabs) b.setAttribute('aria-pressed', String(b.dataset.hpTab === (query ? 'all' : scope)));
       const devices = found.filter(g => !g.other).length, others = found.length - devices;
       $('#hpStats').textContent = (query ? (area.value||type.value?'筛选内搜索':'全库搜索')+' · ' : '') +
@@ -325,6 +334,10 @@
         if (found.length === 1 || current.has(String(g.i)) || (query && (found.length <= 6 || g.exact && g.rows.length <= 4))) {
           d.open = true;
           populate(d,g);
+          if (openMore.has(String(g.i))) {
+            const m = d.querySelector('.hp-more');
+            if (m) m.open = true;
+          }
         }
       });
       list.scrollTop = scroll;
@@ -397,6 +410,7 @@
         const hit = g.rows.find(x => x.entity_id === ent.entity_id);
         if (hit) {
           hit.state_text = ent.state_text;
+          hit.extra = ent.extra;
           hit.unavailable = ent.unavailable;
           hit.controllable = ent.controllable;
           hit.is_on = ent.is_on;

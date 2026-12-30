@@ -6,9 +6,11 @@
   const labels={
     off:'关闭',on:'开启',none:'无',auto:'自动',eco:'节能',boost:'强劲',normal:'标准',standard:'标准',
     balanced:'均衡',strong:'强力',gentle:'轻柔',mop:'拖地',custom:'自定义',away:'离家',
-    comfort:'舒适',home:'在家',sleep:'睡眠',quiet:'静音',silent:'静音',turbo:'强劲',natural:'自然风',
-    breeze:'微风',low:'低',medium:'中',high:'高',max:'强力',heat:'加热',electric:'电加热',
-    gas:'燃气',performance:'高性能',forward:'正转',reverse:'反转',one:'单曲',all:'列表',
+    comfort:'舒适',home:'在家',sleep:'睡眠',quiet:'静音',silent:'静音',turbo:'强劲',natural:'自然风',nature:'自然风',
+    breeze:'微风',diffuse:'柔风',smart:'智能',favorite:'最爱',low:'低',medium:'中',middle:'中',mid:'中',high:'高',max:'强力',
+    heat:'加热',electric:'电加热',gas:'燃气',heat_pump:'热泵',high_demand:'强力',performance:'高效',
+    idle:'待机',standby:'待机',unknown:'未知',unavailable:'离线',
+    forward:'正转',reverse:'反转',one:'单曲',all:'列表',
     left:'向左',right:'向右',center:'居中',horizontal:'左右',vertical:'上下',both:'双向',
   };
   const names={
@@ -59,7 +61,8 @@
     }
     function track(e,key,name,min,max,step,value,suffix='',style='',missing=!numeric(value),btnStep=null) {
       if (![min,max,step].every(numeric)||+min>=+max||+step<=0) return '';
-      const v=Math.min(+max,Math.max(+min,numeric(value)?+value:(+min+Number(max))/2));
+      const mid=+min===1&&+max===100&&+step===1?50:(+min+Math.round(((+min+Number(max))/2-+min)/+step)*+step);
+      const v=Math.min(+max,Math.max(+min,numeric(value)?+value:mid));
       const off=disabled(e,key);
       const bs=btnStep&&btnStep>+step?` data-bstep="${+btnStep}"`:'';
       return `<div class="hf-track ${style}">
@@ -100,7 +103,8 @@
         [true,false].map(v=>button(e,key,v?'开':'关',v,a[attr]===v)).join('')+'</div>');};
       if (d==='light') {
         if (numeric(a.brightness)||window.tsHaRecipes.suggestions(e).has('brightnessTile')) {
-          out+=apply(e,'brightness',track(e,'brightness','亮度',1,100,1,numeric(a.brightness)?Math.min(100,window.tsHaRecipes.getBrightness(e)):null,'%','',undefined,5));
+          const hasCur=numeric(a.brightness)&&(e.state==='on'||+a.brightness>0);
+          out+=apply(e,'brightness',track(e,'brightness','亮度',1,100,1,hasCur?Math.min(100,window.tsHaRecipes.getBrightness(e)):null,'%','',!hasCur,5));
         }
         const klo=numeric(a.min_color_temp_kelvin)?Math.ceil(+a.min_color_temp_kelvin):a.min_color_temp_kelvin;
         const khi=numeric(a.max_color_temp_kelvin)?Math.floor(+a.max_color_temp_kelvin):a.max_color_temp_kelvin;
@@ -113,7 +117,7 @@
         const pos=numeric(a.current_position)?Math.round(+a.current_position):null;
         const off=disabled(e,'cover_position');
         const presets=[[0,'全关'],[25,'25%'],[50,'50%'],[75,'75%'],[100,'全开']].map(([v,t])=>
-          `<button data-preset-editor="cover_position" data-preset-val="${v}"${pos===v?' aria-pressed="true"':''}${off}>${t}</button>`).join('');
+          `<button data-fx-preset="cover_position" data-fv="${v}"${pos===v?' aria-pressed="true"':''}${off}>${t}</button>`).join('');
         out+=row('快捷开合',`<div class="hf-presets">${presets}</div>`);
         out+=apply(e,'cover_position',track(e,'cover_position','开合度',0,100,1,a.current_position,'%','',undefined,5));
       }
@@ -125,16 +129,16 @@
       }
       const hlo=numeric(a.min_humidity)?Math.max(0,Math.ceil(+a.min_humidity)):30, hhi=numeric(a.max_humidity)?Math.min(100,Math.floor(+a.max_humidity)):99;
       bar('climate_humidity','目标湿度',hlo,hhi,1,a.humidity,'%','',undefined,5);
-      if (d==='fan' && ((a.supported_features!=null && (a.supported_features&1)) || (a.supported_features==null && numeric(a.percentage))) && numeric(a.percentage_step) && +a.percentage_step>0 && +a.percentage_step<25) {
+      if (d==='fan' && ((a.supported_features!=null && (a.supported_features&1)) || (a.supported_features==null && numeric(a.percentage))) && numeric(a.percentage_step) && +a.percentage_step>0 && +a.percentage_step<=25) {
         const fstep=Math.max(1,Math.round(+a.percentage_step));
         const exact=100%fstep===0;
         const fmin=exact?fstep:1, stepVal=exact?fstep:1;
         out+=apply(e,'fan_pct',track(e,'fan_pct','风速百分比',fmin,100,stepVal,a.percentage,'%','',!numeric(a.percentage),Math.max(fstep,10)));
       }
       pair('fan_oscillate','摇头','oscillating');
-      let now=+a.media_position||0;
+      let now=numeric(a.media_position)?+a.media_position:0;
       const stamp=Date.parse(a.media_position_updated_at);
-      if (e.state==='playing'&&Number.isFinite(stamp)) now+=Math.max(0,Date.now()-stamp)/1000;
+      if (numeric(a.media_position)&&e.state==='playing'&&Number.isFinite(stamp)) now+=Math.max(0,Date.now()-stamp)/1000;
       bar('media_seek','进度 / '+seconds(a.media_duration),0,Math.floor(a.media_duration),1,Math.floor(now),'time','',!numeric(a.media_position),15);
       bar('media_volume','音量',0,100,1,Math.round(100*(a.volume_level||0)),'%','',!numeric(a.volume_level),5);
       if (d==='media_player') {
@@ -157,8 +161,8 @@
       return [...box.querySelectorAll('input')].map(x=>Number(x.value));
     }
     function op(b,e) {
-      const key=b.dataset.fx;
-      if (key!=='brightness'&&key!=='fan_pct'&&!has(e,key)) return '';
+      const key=b.dataset.fx || b.dataset.fxPreset;
+      if (!key || (key!=='brightness'&&key!=='fan_pct'&&!has(e,key))) return '';
       const box=b.closest('.hf-range');
       let value;
       if (b.dataset.fv!=null) value=JSON.parse(b.dataset.fv);
@@ -209,11 +213,12 @@
       for(const el of body.querySelectorAll('input[data-edited]')) editedValues.set(trackKey(el),el.value);
       render();
       for(const el of body.querySelectorAll('details[data-fold]')) if (folds.has(foldKey(el))) el.open=true;
-      for(const el of body.querySelectorAll('.hf-track input')) {
+      const inputs=[...body.querySelectorAll('.hf-track input')];
+      for(const el of inputs) {
         const k=trackKey(el);
         if (editedValues.has(k)) {el.value=editedValues.get(k);el.dataset.edited='1';}
-        paint(el);
       }
+      for(const el of inputs) paint(el);
     }
     function resetEdits() { editedValues.clear(); }
     function trackKey(el) {
@@ -253,14 +258,13 @@
       const time=t=>new Date(t*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
       const pos=t=>+(10+618*Math.max(0,Math.min(1,(t-x.start)/(x.end-x.start)))).toFixed(1);
       const isPower=e.attributes?.device_class==='power';
-      let path='',line=false,dots='',prevY=0;
+      let path='',line=false,dots='';
       for (const [i,[t,n]] of rows.entries()) {
         if (!Number.isFinite(t)||!Number.isFinite(n)) {line=false;continue;}
         const px=pos(t), py=y(n);
         path+=line?(isPower?`H${px}V${py}`:`L${px} ${py}`):`M${px} ${py}`;
         if (!line && !Number.isFinite(rows[i+1]?.[1]))
           dots+=`<circle cx="${px}" cy="${py}" r="4"/>`;
-        prevY=py;
         line=true;
       }
       const stat=(label,v,suffix=u)=>`<div>${label}<b>${tidy(v)}${esc(suffix)}</b></div>`;
@@ -316,7 +320,7 @@
       select(last);
     }
     async function load(v,e) {
-      if (v!==viewing || document.hidden) return;
+      if (v!==viewing || v.paused || document.hidden) return;
       const kind=v.kind,dest=body.querySelector('.hf-result');
       const ctrl=v.request=new AbortController();
       const timer=setTimeout(()=>ctrl.abort(),14000);
@@ -326,14 +330,20 @@
           body:JSON.stringify({entity_id:e.entity_id,kind,hours:v.hours})});
         if (kind==='camera'&&response.ok) {
           const blob=await response.blob();
-          if (v!==viewing) return;
-          if (!['image/jpeg','image/webp','image/png'].includes(blob.type)) throw Error('未获取到画面');
+          if (v!==viewing || v.paused) return;
+          if (!['image/jpeg','image/webp','image/png'].includes(blob.type) || blob.size<12) throw Error('未获取到画面');
+          const sig=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+          if (v!==viewing || v.paused) return;
+          const okImg=(sig[0]===0xff&&sig[1]===0xd8&&sig[2]===0xff)||
+            (sig[0]===0x89&&sig[1]===0x50&&sig[2]===0x4e&&sig[3]===0x47)||
+            (sig[0]===0x52&&sig[1]===0x49&&sig[2]===0x46&&sig[3]===0x46&&sig[8]===0x57&&sig[9]===0x45&&sig[10]===0x42&&sig[11]===0x50);
+          if (!okImg) throw Error('画面解析失败，请重试');
           const url=URL.createObjectURL(blob);
           const pre=new Image();
           pre.alt='实时预览';
           pre.src=url;
           if (pre.decode) { try { await pre.decode(); } catch(_){} }
-          if (v!==viewing) { URL.revokeObjectURL(url); return; }
+          if (v!==viewing || v.paused) { URL.revokeObjectURL(url); return; }
           const old=v.url;
           v.url=url;
           const existing=dest.querySelector('img');
@@ -343,9 +353,9 @@
           v.next=setTimeout(()=>load(v,e),2500);
           return;
         }
-        const x=await response.json();
-        if (v!==viewing) return;
-        if (!response.ok||!x.ok) throw Error(x.error||'暂时无法读取');
+        const x=await response.json().catch(()=>null);
+        if (v!==viewing || v.paused) return;
+        if (!response.ok||!x?.ok) throw Error(x?.error||'暂时无法读取');
         if (kind==='history') chart(e,x,dest);
         if (kind==='areas') {
           const rooms=Object.entries(x.areas||{});
@@ -411,18 +421,6 @@
       if (b.hasAttribute('data-cam-retry')) {view('camera',e);return true;}
       if (b.dataset.hours) {view('history',e,+b.dataset.hours);return true;}
       if (b.dataset.view) {view(b.dataset.view,e);return true;}
-      if (b.dataset.presetEditor && b.dataset.presetVal!=null) {
-        const scope=b.closest('[data-unit]')||body;
-        const editor=scope.querySelector(`[data-editor="${b.dataset.presetEditor}"]`);
-        const input=editor?.querySelector('input[type=range]');
-        const applyBtn=editor?.querySelector('[data-fx]');
-        if (input && !input.disabled && applyBtn) {
-          input.value=b.dataset.presetVal;
-          input.dispatchEvent(new Event('input',{bubbles:true}));
-          applyBtn.click();
-        }
-        return true;
-      }
       if (b.dataset.incr) {
         const input=b.closest('.hf-line').querySelector('input');
         if (!input.disabled) {

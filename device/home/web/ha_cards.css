@@ -162,6 +162,13 @@ html[data-home-theme] #haPage .ha-unit.hc.hc-warning { border-color:var(--hc-red
   #haPage .hc-lead:not(.hero) { padding:12px 18px; }
   #haPage .hc-lead .hc-modes button,#haPage .hc-lead .hc-picks button { height:44px; }
 }
+@media (max-width:680px) {
+  #haPage .hc-panel:has(>.hc-dial) { grid-template-columns:minmax(0,1fr); justify-items:center; }
+  #haPage .hc-panel:has(>.hc-dial)>.hc-dial { grid-column:1; grid-row:auto; }
+  #haPage .hc-panel>.hc-dial~.hc-temps { grid-column:1; grid-row:auto; width:100%; }
+  #haPage .hc-modes { flex-wrap:wrap; }
+  #haPage .hc-modes button { flex:1 1 calc(33% - 8px); }
+}
 
 #haFilters [data-hc] span { max-width:4.5em; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
 #haFilters [data-hc] svg { transform:rotate(90deg); }
@@ -275,3 +282,11 @@ html[data-home-theme] #haPage .ha-unit.hc.hc-warning { border-color:var(--hc-red
 #haPage .hc-reading>b small { flex:none; }
 #haPage #hcContent .hc-setpoint { display:flex; width:100%; justify-content:center; gap:12px; }
 #haPage .hc-setpoint svg { color:var(--hc-blue); }
+@media (max-height:765px) and (orientation:landscape), (max-width:1090px) and (orientation:landscape) {
+  #haPage .hc { padding:12px 16px; gap:6px; }
+  #haPage .hc-metrics:has(.hc-trend) .hc-meter { padding-top:0; gap:2px; }
+  #haPage .hc .hc-meter b, #haPage .hc .hc-meter:only-child b { font-size:28px; }
+  #haPage .hc .hc-meter span { font-size:17px; }
+  #haPage .hc .hc-trend { min-height:44px; gap:2px; }
+  #haPage .hc-trend small { padding:0 10px; font-size:15px; }
+}

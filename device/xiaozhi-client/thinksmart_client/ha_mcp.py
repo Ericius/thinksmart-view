@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import urllib.error
@@ -14,8 +15,12 @@ from . import plugins as _plugins
 HOME_HA_VOICE_URL = 'http://127.0.0.1:8095/api/home/ha/voice'
 HA_CONFIG_PATH = Path(os.environ.get('THINKSMART_HA_CONFIG', '/var/lib/thinksmart-home/ha.json'))
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-_NAMES_CACHE: dict[str, object] = {'path': '', 'sig': None, 'names': (), 'total': 0}
+_NAMES_CACHE: dict[str, object] = {'path': '', 'sig': None, 'all': (), 'ctrl': (), 'total': 0, 'ctrl_total': 0}
 _LABEL_STRIP_RE = re.compile(r'[\x00-\x1f\x7f【】\[\]<>#`]+')
+_VOICE_CTRL_DOMAINS = frozenset({
+    'light', 'switch', 'fan', 'climate', 'cover', 'scene', 'script',
+    'input_boolean', 'media_player', 'vacuum', 'humidifier', 'water_heater', 'automation', 'button',
+})
 
 HA_TOOLS = [
     {
@@ -64,12 +69,12 @@ HA_TOOLS = [
 HA_TOOL_NAMES = frozenset(t['name'] for t in HA_TOOLS)
 
 
-def _clean_label(raw: object) -> str:
+def _clean_label(raw: object, *, limit: int = 32) -> str:
     s = _LABEL_STRIP_RE.sub(' ', str(raw or ''))
-    return ' '.join(s.split())[:24]
+    return ' '.join(s.split())[:limit]
 
 
-def _configured_entity_labels(path: Path | None = None) -> tuple[tuple[str, ...], int]:
+def _configured_entity_labels(path: Path | None = None, *, controllable_only: bool = False) -> tuple[tuple[str, ...], int]:
     """Read sanitized configured entity labels from local ha.json (inode+mtime cached, zero network I/O)."""
     p = path or HA_CONFIG_PATH
     p_str = str(p)
@@ -77,12 +82,16 @@ def _configured_entity_labels(path: Path | None = None) -> tuple[tuple[str, ...]
         st = p.lstat()
         sig = (st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
-        _NAMES_CACHE.update({'path': p_str, 'sig': None, 'names': (), 'total': 0})
+        _NAMES_CACHE.update({'path': p_str, 'sig': None, 'all': (), 'ctrl': (), 'total': 0, 'ctrl_total': 0})
         return (), 0
     if _NAMES_CACHE['path'] == p_str and _NAMES_CACHE['sig'] == sig:
-        return tuple(_NAMES_CACHE['names']), int(_NAMES_CACHE['total'])  # type: ignore[arg-type]
-    names: list[str] = []
+        key = 'ctrl' if controllable_only else 'all'
+        tkey = 'ctrl_total' if controllable_only else 'total'
+        return tuple(_NAMES_CACHE[key]), int(_NAMES_CACHE[tkey])  # type: ignore[arg-type]
+    all_names: list[str] = []
+    ctrl_names: list[str] = []
     total = 0
+    ctrl_total = 0
     try:
         if not p.is_symlink():
             raw = json.loads(p.read_text(encoding='utf-8'))
@@ -91,22 +100,33 @@ def _configured_entity_labels(path: Path | None = None) -> tuple[tuple[str, ...]
                 ents = raw.get('entities') if isinstance(raw.get('entities'), list) else []
                 valid_eids = [str(e or '').strip().lower() for e in ents if str(e or '').strip()]
                 total = len(valid_eids)
-                for s_eid in valid_eids[:32]:
-                    label = _clean_label(aliases.get(s_eid) or '') or _clean_label(s_eid)
-                    if label:
-                        names.append(label)
+                for s_eid in valid_eids:
+                    alias = _clean_label(aliases.get(s_eid) or '', limit=32)
+                    label = alias or _clean_label(s_eid, limit=80)
+                    if not label:
+                        continue
+                    if len(all_names) < 32:
+                        all_names.append(label)
+                    if s_eid.split('.', 1)[0] in _VOICE_CTRL_DOMAINS:
+                        ctrl_total += 1
+                        if len(ctrl_names) < 32:
+                            ctrl_names.append(label)
     except Exception:
-        names, total = [], 0
-    res = tuple(names)
-    _NAMES_CACHE.update({'path': p_str, 'sig': sig, 'names': res, 'total': total})
-    return res, total
+        all_names, ctrl_names, total, ctrl_total = [], [], 0, 0
+    _NAMES_CACHE.update({
+        'path': p_str, 'sig': sig,
+        'all': tuple(all_names), 'ctrl': tuple(ctrl_names),
+        'total': total, 'ctrl_total': ctrl_total,
+    })
+    return (tuple(ctrl_names), ctrl_total) if controllable_only else (tuple(all_names), total)
 
 
 def with_ha_entities(tool: dict, path: Path | None = None) -> dict:
     """Annotate HA MCP tool descriptions with configured entity names so the LLM picks exact targets."""
     if not isinstance(tool, dict) or tool.get('name') not in HA_TOOL_NAMES:
         return tool
-    labels, total = _configured_entity_labels(path)
+    ctrl_only = tool.get('name') == 'self.home_assistant.control'
+    labels, total = _configured_entity_labels(path, controllable_only=ctrl_only)
     if not labels:
         return tool
     suffix = f'等共 {total} 个设备' if total > len(labels) else ''
@@ -152,6 +172,17 @@ async def dispatch_ha_tool(name: str, args: dict) -> str:
             'target': str(args.get('target') or args.get('entity_id') or '').strip(),
             'action': str(args.get('action') or 'toggle').strip(),
         }
+        def _coerce_int(v: object) -> object:
+            if isinstance(v, bool):
+                return v
+            try:
+                f = float(str(v).strip()) if isinstance(v, str) else float(v)  # type: ignore[arg-type]
+                if math.isfinite(f):
+                    return int(round(f))
+            except (TypeError, ValueError, OverflowError):
+                pass
+            return v
+
         if args.get('temperature') is not None:
             payload['temperature'] = args['temperature']
         if args.get('brightness_pct') is not None:
@@ -159,19 +190,13 @@ async def dispatch_ha_tool(name: str, args: dict) -> str:
         if args.get('hvac_mode') is not None:
             payload['hvac_mode'] = args['hvac_mode']
         if args.get('percentage') is not None:
-            payload['percentage'] = args['percentage']
+            payload['percentage'] = _coerce_int(args['percentage'])
         if args.get('humidity') is not None:
-            try:
-                payload['option'] = int(round(float(args['humidity'])))
-            except (TypeError, ValueError):
-                payload['option'] = args['humidity']
+            payload['option'] = _coerce_int(args['humidity'])
         elif args.get('option') is not None:
             opt_val = args['option']
-            if payload['action'] == 'set_humidity' and isinstance(opt_val, str):
-                try:
-                    opt_val = int(round(float(opt_val.strip())))
-                except ValueError:
-                    pass
+            if payload['action'] == 'set_humidity' and not isinstance(opt_val, bool):
+                opt_val = _coerce_int(opt_val)
             payload['option'] = opt_val
     else:
         raise ValueError(f'未知智能家居工具: {name}')

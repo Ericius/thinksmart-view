@@ -7,8 +7,8 @@
     high:'高风',medium:'中风',middle:'中风',mid:'中风',low:'低风',silent:'静音',quiet:'静音',diffuse:'柔风',
     turbo:'强劲',vertical:'上下',horizontal:'左右',both:'上下左右',on:'开启',off:'关闭',
     eco:'节能',none:'无',sleep:'睡眠',comfort:'舒适',boost:'强劲',away:'离家',home:'在家',normal:'标准',natural:'自然风',
-    idle:'待机',standby:'待机',performance:'高性能',electric:'电加热',gas:'燃气',heat_pump:'热泵',
-    favorite:'最爱',standard:'标准',balanced:'均衡',strong:'强力',gentle:'轻柔',breeze:'微风'};
+    idle:'待机',standby:'待机',performance:'高效',high_demand:'强力',electric:'电加热',gas:'燃气',heat_pump:'热泵',
+    favorite:'最爱',standard:'标准',balanced:'均衡',strong:'强力',gentle:'轻柔',breeze:'微风',error:'异常'};
   const modeText = v => { const k = String(v||'').toLowerCase(); return Object.hasOwn(modes,k) ? modes[k] : v; };
   const titles = {light:'灯光',switch:'开关',climate:'空调',fan:'风扇',media_player:'媒体',humidifier:'加湿器',
     water_heater:'热水器',cover:'窗帘',vacuum:'扫地机',button:'按钮',sensor:'传感器',binary_sensor:'状态'};
@@ -18,7 +18,8 @@
   const setting = e => /^(input_)?(number|select)$/.test(e.domain);
   const powerName = /^(电源|总开关|开关|开关机状态|开关 开关|开关状态|开关机)$| (开关|电源)$|总开关$/;
   const raw = e => e?.device?.label || e?.friendly_name || e?.name || '';
-  const isAux = e => /指示灯|夜灯|氛围灯|灯效|提示音|蜂鸣器|静音|童锁|定时|工作日|时段|闹钟|屏显|电辅热|负离子|防直吹|自清洁|节能模式|睡眠模式|断电记忆|干燥|杀菌|除菌|除湿|新风|加湿|净化|除味|警戒|移动侦测|录像|隐私|(?:^|[ _-])(?:indicator|backlight|child lock|beep|mute|status[ _-]?led|power[ _-]?led|indicator[ _-]?led|led[ _-]?indicator|timer)(?:$|[ _-])/i.test(raw(e));
+  const isStrictAux = e => /指示灯|提示音|蜂鸣器|静音|童锁|定时|工作日|时段|闹钟|屏显|断电记忆|(?:^|[ _-])(?:indicator|backlight|child lock|beep|mute|status[ _-]?led|power[ _-]?led|indicator[ _-]?led|led[ _-]?indicator|timer)(?:$|[ _-])/i.test(raw(e));
+  const isAux = e => isStrictAux(e) || /夜灯|氛围灯|灯效|电辅热|负离子|防直吹|自清洁|节能模式|睡眠模式|干燥|杀菌|除菌|除湿|新风|加湿|净化|除味|警戒|移动侦测|录像|隐私/.test(raw(e));
   function label(e) {
     if (e.device?.alias) return e.device.alias;
     const n = raw(e).replace(/^(?:温湿度传感器|环境参数|电视控制|BLE本地控制|播放控制|智能音箱|摄像机控制|开关) +/i,'');
@@ -72,6 +73,7 @@
     if (e.domain==='binary_sensor' && e.state==='on' && (hazard.has(k)||k==='battery')) return readout(e);
     if (e.domain==='alarm_control_panel' && e.state==='triggered') return '警报触发';
     if (e.domain==='lock'&&e.state==='jammed') return '锁舌卡住';
+    if (e.domain==='vacuum'&&e.state==='error') return '设备异常';
     return '';
   }
   function kindOf(e,name,items) {
@@ -119,12 +121,13 @@
       const main=x=>/^(?:电源|开关|总开关|开关机状态|开关状态|开关机|电源开关|插座|插口|power|main switch|switch|onoff|outlet|plug|socket|relay|channel)$/i.test(raw(x));
       const switches=items.filter(x=>x.domain==='switch');
       const rawCh=items.filter(x=>x.domain===d);
-      const nonAuxCh=rawCh.filter(x=>!isAux(x));
+      const nonAuxCh=rawCh.filter(x=>!(rawCh.length>1?isAux(x):isStrictAux(x)));
       const channels=nonAuxCh.length?nonAuxCh:rawCh;
       const multi=channels.length>1 && ['light','cover','fan','climate'].includes(d);
       const baseKind=kindOf(e,g?.name || e.name,items);
-      const singlePlug=d==='switch' && switches.length===1 && !isAux(e) && (['plug','switch'].includes(baseKind) || cls(e)==='outlet') && !/速冻|速冷|童锁|定时/.test(raw(e));
-      const separate=multi || d==='switch' && (!singlePlug && (!main(e) || isAux(e) || switches.filter(main).length>1 && !/总开关|main switch/i.test(raw(e))));
+      const nonAuxSw=switches.filter(x=>!(switches.length>1?isAux(x):isStrictAux(x)));
+      const singlePlug=d==='switch' && nonAuxSw.length===1 && !isStrictAux(e) && (['plug','switch'].includes(baseKind) || cls(e)==='outlet') && !/速冻|速冷|童锁|定时/.test(raw(e));
+      const separate=multi || d==='switch' && (!singlePlug && ((nonAuxSw.length>1 && !/总开关|main switch/i.test(raw(e))) || !main(e) || isAux(e)));
       let name=g?.name || e.name;
       if (g?.alias && !separate && (items.length===1 || (e.controllable && e.domain!=='button'))) name=g.alias;
       if (!g?.alias && /电视$/.test(name) && name.length>7 && !/客厅|卧室|书房|餐厅/.test(name)) name='电视';
@@ -183,6 +186,8 @@
     if (e.domain==='binary_sensor' && ['on','off'].includes(e.state) && Object.hasOwn(binaryText,key))
       return binaryText[key][e.state==='on'?0:1];
     if (e.domain==='lock' && e.state==='jammed') return '锁舌卡住';
+    if (e.domain==='vacuum' && e.state==='error') return '设备异常';
+    if (e.domain==='water_heater' && (!e.state_text || e.state_text===e.state)) return modeText(e.state);
     return e.state_text || e.state || '未知';
   }
   const allowedModes=e=>(Array.isArray(attrs(e).hvac_modes)?attrs(e).hvac_modes:[]).filter(m=>['auto','heat','cool','heat_cool','dry','fan_only'].includes(m));
@@ -272,7 +277,8 @@
       const {value:v,step,lo,hi}=limits(e);
       if (!number(v)) return '';
       const off=e.state==='off', h=e.domain==='humidifier';
-      return `<div class="ha-adjust">${cmd(e,'less',icons.minus,off||v-step<lo,null,h?'降低湿度':'降低水温')}<b>${esc(v)}${h?'%':tempUnit(e)}</b>${cmd(e,'more',icons.add,off||Number(v)+step>hi,null,h?'提高湿度':'提高水温')}</div>`;
+      const down=Math.round((Number(v)-step)*10)/10, up=Math.round((Number(v)+step)*10)/10;
+      return `<div class="ha-adjust">${cmd(e,'less',icons.minus,off||down<lo,null,h?'降低湿度':'降低水温')}<b>${esc(v)}${h?'%':tempUnit(e)}</b>${cmd(e,'more',icons.add,off||up>hi,null,h?'提高湿度':'提高水温')}</div>`;
     }
     function metric(e,small=false) {
       let title=label(e);
@@ -299,10 +305,11 @@
       if (icon==='mdi:fan') return icons.fan;
       return glyph(icon==='mdi:water-percent'?'water':icon==='mdi:fire'?'water_heater':icon);
     }
+    const isRange=e=>e.panel_controls?.includes('climate_range') && (!number(attrs(e).temperature) || ['heat_cool','auto'].includes(e.state));
     function dial(e) {
       const a=attrs(e), {lo,hi}=climateRange(e);
       if (!number(a.temperature) || hi<=lo ||
-          e.unavailable || e.panel_controls?.includes('climate_range') || +a.temperature<lo || +a.temperature>hi) return '';
+          e.unavailable || isRange(e) || +a.temperature<lo || +a.temperature>hi) return '';
       const pc=100*(+a.temperature-lo)/(hi-lo);
       const arc='M38.38 141.62 A73 73 0 1 1 141.62 141.62';
       return `<div class="hc-dial" role="img" aria-label="${esc('设定温度 '+a.temperature+tempUnit(e))}">
@@ -327,7 +334,7 @@
       const e=c.primary, a=attrs(e), off=e.state==='off', busyNow=locked(e);
       const {indoor,pm,grade}=climateSensors(c);
       const current=number(a.current_temperature)?a.current_temperature+tempUnit(e):indoor?readout(indoor):null;
-      const range=e.panel_controls?.includes('climate_range');
+      const range=isRange(e);
       const face=detail && !range?dial(e):'';
       const adjust=range?`<b>${esc(a.target_temp_low)}–${esc(a.target_temp_high)}${tempUnit(e)}</b>`:controls(e,esc(c.name),!!face);
       if (!full) {
@@ -380,7 +387,7 @@
       const text=tools.join(' · ');
       const lo=a.min_color_temp_kelvin,hi=a.max_color_temp_kelvin;
       const scale=controls.includes('light_kelvin')&&number(lo)&&number(hi)&&+hi>+lo
-        ? `<div class="hc-spectrum"><span>暖白 ${+lo} K</span><span>冷白 ${+hi} K</span></div>`:'';
+        ? `<div class="hc-spectrum"><span>暖白 ${Math.ceil(+lo)} K</span><span>冷白 ${Math.floor(+hi)} K</span></div>`:'';
       return scale+launch('details',glyph('sun')+esc(text)+icons.next,'调整'+text,!online());
     }
     function extraCard(c) {
@@ -388,7 +395,7 @@
       if (e.unavailable || c.separate) return '';
       const parts=[];
       let extraHtml='';
-      if (e.domain==='light' && isOn(e) && number(a.brightness)) {
+      if (e.domain==='light' && isOn(e)) {
         const cm=String(a.color_mode||'');
         if (['rgb','rgbw','rgbww','hs','xy'].includes(cm) && Array.isArray(a.rgb_color) && a.rgb_color.length>=3) {
           const rgb=a.rgb_color.slice(0,3).map(v=>Math.max(0,Math.min(255,Math.round(Number(v)||0)))).join(',');
@@ -399,9 +406,9 @@
         if (a.effect && !/^(none|off)$/i.test(String(a.effect))) parts.push(a.effect);
       }
       if (e.domain==='cover') {
-        const pos=r.has('position') && number(a.current_position) ? Math.max(0,Math.min(100,R.getPosition(e))) : null;
+        const pos=number(a.current_position) ? Math.max(0,Math.min(100,R.getPosition(e))) : null;
         if (pos!=null) parts.push('开合 '+pos+'%');
-        if (r.has('coverTiltCard') && number(a.current_tilt_position)) parts.push('叶片 '+R.getTiltPosition(e)+'%');
+        if (number(a.current_tilt_position)) parts.push('叶片 '+Math.max(0,Math.min(100,R.getTiltPosition(e)))+'%');
         if (pos!=null) return `<div class="hc-compact hc-caption">${esc(parts.join(' · '))}<div class="hc-bar" aria-hidden="true"><i style="width:${pos}%"></i></div></div>`;
       }
       if (e.domain==='fan') {
@@ -409,12 +416,16 @@
         if (pm && !pm.unavailable) parts.push('PM2.5 '+readout(pm));
         if (isOn(e)) {
           if (a.preset_mode) parts.push(modeText(a.preset_mode));
-          else if (r.has('fanSpeedTile') && number(a.percentage) && !pm) parts.push('风速 '+R.getPercentage(e)+'%');
+          else if (number(a.percentage) && !pm) parts.push('风速 '+R.getPercentage(e)+'%');
           if (parts.length<2 && has('fan_oscillate') && typeof a.oscillating==='boolean') parts.push(R.isOscillating(e)?'摇头中':'定向送风');
         }
       }
-      if (r.has('available_modes') && !number(a.current_humidity) && a.mode) parts.push(modeText(a.mode));
-      if (r.has('operation_list') && !number(a.current_temperature) && a.operation_mode && a.operation_mode!==e.state) parts.push(modeText(a.operation_mode));
+      if (e.domain==='vacuum' && a.fan_speed) parts.push('吸力 '+modeText(a.fan_speed));
+      if (e.domain==='humidifier' && !number(a.current_humidity) && a.mode) {
+        const mk=String(a.mode).toLowerCase();
+        parts.push({high:'高',medium:'中',mid:'中',low:'低'}[mk] || modeText(a.mode));
+      }
+      if (e.domain==='water_heater' && !number(a.current_temperature) && a.operation_mode && a.operation_mode!==e.state) parts.push(modeText(a.operation_mode));
       if (r.has('mediaPlayerSourceCard') && a.source && !a.media_title) parts.push(a.source);
       if (extraHtml) return `<div class="hc-compact hc-caption">${extraHtml}${parts.length?' · '+esc(parts.join(' · ')):''}</div>`;
       return parts.length?'<div class="hc-compact hc-caption">'+esc(parts.join(' · '))+'</div>':'';
@@ -469,9 +480,14 @@
       else if (!e.controllable) middle=metrics(c);
       else {
         const adj=controls(e,esc(text));
-        if (d==='light' && !adj && !allDown) middle=lightTools(e);
-        if (adj) middle=`<div class="ha-adjust">${adj}</div>`;
-        else if (d==='cover' && !allDown) middle=launch('details','调整开合度 '+icons.next,'调整开合度',!online());
+        const lt=d==='light' && !allDown ? lightTools(e) : '';
+        if (d==='light' && !isOn(e) && lt) middle=lt;
+        else if (adj) middle=`<div class="ha-adjust">${adj}</div>`;
+        else if (lt) middle=lt;
+        else if (d==='cover' && !allDown) {
+          const coverLbl=e.panel_controls?.includes('cover_tilt') && !e.panel_controls?.includes('cover_position') ? '调整叶片角度' : '调整开合度';
+          middle=launch('details',coverLbl+' '+icons.next,coverLbl,!online());
+        }
         else if (!middle && c.members.some(x=>!x.controllable)) middle=metrics(c,true);
         else if (!middle && c.members.length>1) middle=launch('details','全部功能 · '+c.members.length+' '+icons.next,'全部功能',!online());
       }
@@ -479,7 +495,7 @@
       const activeSensor=(d==='lock' && e.state==='unlocked') ||
         (d==='valve' && e.state==='open') ||
         (!c.controllable && c.members.some(x=>x.domain==='binary_sensor' && x.state==='on' && ['opening','motion','occupancy','presence','lock'].includes(cls(x))));
-      const isOffCard=c.controllable && !isOn(c) && !off && !['scene','button','script'].includes(d) && !setting(e) && !(d==='media_player' && e.state==='paused');
+      const isOffCard=c.controllable && !isOn(c) && !off && !['scene','button','script'].includes(d) && !setting(e) && !(d==='media_player' && ['paused','idle','standby'].includes(e.state));
       const classes=['ha-unit hc',isOn(c)?'is-on':'',isOffCard?'is-off':'',activeSensor?'hc-active':'',off?'muted':'',c.alert?'hc-warning':'',lead?'hc-lead':'',!middle?'basic':'',d==='climate'?'hc-climate':''];
       return `<article class="${classes.join(' ')}" ${unit(e)} data-kind="${esc(icon)}"${d==='climate'?' data-hvac="'+esc(e.state)+'"':''} aria-busy="${busy.has(e.entity_id)}">
         <div class="hc-head">${more}${control}</div>${middle}</article>`;
@@ -527,7 +543,7 @@
         transport=fx.transport(e,play,has);
         if (!has(/音量[加减]/) && supports(e,1024) && a.supported_features!=null)
           keys.push(cmd(e,'volume_down','音量 −',off),cmd(e,'volume_up','音量 +',off));
-        if (off && supports(e,128) && !has(/开机/)) keys.unshift(cmd(e,'media_on','开机'));
+        if (['off','standby'].includes(e.state) && supports(e,128) && !has(/开机/)) keys.unshift(cmd(e,'media_on','开机'));
         if (!off && supports(e,256) && !has(/关机/))
           keys.unshift(cmd(e,'media_off','关闭'));
       }
@@ -542,15 +558,17 @@
       else if (e.domain==='cover') { const cAdj=controls(e,esc(e.name)); if (cAdj) right=`<div class="ha-adjust">${cAdj}</div>`; }
       else if (e.controllable) right=toggle(e,label(e));
       const val=e.state==='unknown' && e.domain==='button'?'':readout(e);
-      const display=(!e.device && ['light','fan','switch','cover'].includes(e.domain))?'电源与状态':label(e);
+      const display=!e.device && e.domain==='cover' ? '开合控制' : (!e.device && ['light','fan','switch'].includes(e.domain))?'电源与状态':label(e);
       return `<div class="hc-field${warning(e)?' hc-alert':''}" ${unit(e)}><span><b>${esc(display)}</b>${right?'<small>'+esc(val)+'</small>':''}</span>
         ${right||'<strong>'+esc(val)+'</strong>'}</div>`;
     }
     function detail(c) {
-      const k=sheet.tab, e=c.members.find(x=>x.entity_id===sheet.member)||c.primary, a=attrs(e), id=unit(e), t=esc(c.name);
+      const k=sheet.tab;
+      const e=(k==='fan_mode'||k==='swing_mode')?(c.members.find(x=>x.entity_id===sheet.member)||c.primary):c.primary;
+      const a=attrs(e), id=unit(e), t=esc(c.name);
       if (k==='fan_mode'||k==='swing_mode') {
         const opts=options(e,k);
-        return `<div class="hc-subnav"><button data-hc="details" ${id}>‹ 返回详情</button></div><div ${id} class="hc-keys">${opts.map(v=>cmd(e,k+':'+v,esc(modeText(v)),e.state==='off',a[k]===v)).join('')}</div>`;
+        return `<div class="hc-subnav"><button data-hc="details" ${unit(c.primary)}>‹ 返回详情</button></div><div ${id} class="hc-keys">${opts.map(v=>cmd(e,k+':'+v,esc(modeText(v)),e.state==='off',a[k]===v)).join('')}</div>`;
       }
       const isMedia=c.groupKind==='media',hv=e.domain==='climate';
       const {indoor,target,pm,grade}=hv?climateSensors(c):{};
@@ -623,7 +641,7 @@
       '状态缺失':['shield',c=>c.absent || (!c.members && c.missing)],
       '状态未知':['shield',c=>(c.members||[c]).some(x=>x.unavailable && unknown(x.state))],
       '历史趋势':['trend',c=>c.members?.some(trends)],
-      '多路控制':['switch',c=>c.separate && c.members.filter(x=>x.domain===c.domain).length>1],
+      '多路控制':['switch',c=>c.separate && c.members.filter(x=>x.domain===c.domain && !isAux(x)).length>1],
       '可调灯光':['sun',c=>c.domain==='light'&&(c.recipes?.has('brightnessTile')||number(attrs(c).brightness))],
     };
     function classify(groups,list,filter) {
@@ -668,24 +686,27 @@
       let start=null, blockUntil=0;
       const idle=()=>!pages.hidden && !sheet && !page.hidden && !page.querySelector('#haConfirm:not([hidden])');
       grid.addEventListener('pointerdown',ev=>{
+        blockUntil=0;
         start=ev.isPrimary && idle() && !ev.target.closest('input,[role=slider]')
           ? {id:ev.pointerId,x:ev.clientX,y:ev.clientY,time:ev.timeStamp}:null;
       });
-      grid.addEventListener('pointercancel',()=>{start=null;});
-      grid.addEventListener('pointerup',ev=>{
+      const cancelSwipe=ev=>{ if (start && (ev?.pointerId==null || ev.pointerId===start.id)) start=null; };
+      window.addEventListener('pointercancel',cancelSwipe,true);
+      window.addEventListener('pointerup',ev=>{
         const point=start;
+        if (!point || ev.pointerId!==point.id) return;
         start=null;
-        if (!point || ev.pointerId!==point.id || !idle()) return;
+        if (!idle()) return;
         const dx=point.x-ev.clientX, dy=point.y-ev.clientY;
         if (Math.abs(dx)<58 || Math.abs(dx)<1.5*Math.abs(dy) || ev.timeStamp-point.time>900) return;
         blockUntil=performance.now()+380;
         turn(dx>0?1:-1);
-      });
+      },true);
       grid.addEventListener('click',ev=>{
         if (performance.now()<blockUntil) {ev.preventDefault();ev.stopImmediatePropagation();}
       },true);
       grid.addEventListener('click',ev=>{
-        if (ev.target.closest('button,input,.ha-adjust') || sheet || !online()) return;
+        if (ev.target.closest('button,input') || sheet || !online()) return;
         ev.target.closest('.hc')?.querySelector('.hc-head [data-hc=details]:enabled')?.click();
       });
     }
@@ -729,7 +750,7 @@
       if (!online() && k!=='rooms' && k!=='types') return;
       const id=btn.closest('[data-unit]')?.dataset.unit;
       fx.stop();
-      sheet={id:sheet?.id||id,member:id,tab:k,trigger:sheet?.trigger||btn};
+      sheet={id:sheet?.id||id,member:(k==='fan_mode'||k==='swing_mode')?id:(sheet?.id||id),tab:k,trigger:sheet?.trigger||btn};
       veil.hidden=false;
       refresh(cards);
       if (k==='trend' && sheet) {

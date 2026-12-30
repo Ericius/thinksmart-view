@@ -114,15 +114,15 @@ html[data-theme="light"] #haPage .ha-scene[data-art="night"] { color: #204f60; b
   padding: 24px; gap: 10px;
 }
 #haPage .ha-unit.basic { justify-content: center; }
-#haPage .ha-unit.is-on { border-color: #416562; }
-#haPage :is(.is-on,[data-kind="humidifier"],[data-kind="sensor"],[data-kind="temperature"]) { --tone: var(--ha-accent); --well: var(--ha-tint); }
-#haPage [data-kind="light"].is-on { --tone: #ffda79; --well: #473c2b; border-color: #78623b; }
-#haPage :is([data-kind="climate"].is-on,[data-kind="temperature"]) { --tone: #93ceff; --well: #223e59; }
-#haPage [data-kind="scene"] { --tone: #c7b6ff; --well: #393252; }
-html[data-theme="light"] #haPage .ha-unit.is-on { border-color: #9cd6ca; }
-html[data-theme="light"] #haPage [data-kind="light"].is-on { --tone: #976000; --well: #fff0c9; border-color: #ebd28b; }
-html[data-theme="light"] #haPage :is([data-kind="climate"].is-on,[data-kind="temperature"]) { --tone: #1663a1; --well: #e1f1ff; }
-html[data-theme="light"] #haPage [data-kind="scene"] { --tone: #6a46b5; --well: #eee8fc; }
+#haPage .ha-unit:not(.hc).is-on { border-color: #416562; }
+#haPage .ha-unit:not(.hc):is(.is-on,[data-kind="humidifier"],[data-kind="sensor"],[data-kind="temperature"]) { --tone: var(--ha-accent); --well: var(--ha-tint); }
+#haPage .ha-unit:not(.hc)[data-kind="light"].is-on { --tone: #ffda79; --well: #473c2b; border-color: #78623b; }
+#haPage .ha-unit:not(.hc):is([data-kind="climate"].is-on,[data-kind="temperature"]) { --tone: #93ceff; --well: #223e59; }
+#haPage .ha-unit:not(.hc)[data-kind="scene"] { --tone: #c7b6ff; --well: #393252; }
+html[data-theme="light"] #haPage .ha-unit:not(.hc).is-on { border-color: #9cd6ca; }
+html[data-theme="light"] #haPage .ha-unit:not(.hc)[data-kind="light"].is-on { --tone: #976000; --well: #fff0c9; border-color: #ebd28b; }
+html[data-theme="light"] #haPage .ha-unit:not(.hc):is([data-kind="climate"].is-on,[data-kind="temperature"]) { --tone: #1663a1; --well: #e1f1ff; }
+html[data-theme="light"] #haPage .ha-unit:not(.hc)[data-kind="scene"] { --tone: #6a46b5; --well: #eee8fc; }
 #haPage .ha-unit.muted { opacity: .72; }
 #haPage .ha-top { gap: 14px; }
 #haPage .ha-glyph {
@@ -293,11 +293,14 @@ html[data-home-theme="vista"] #haPage :is(#haBack, #haRefresh, #haEdit, #haPages
   border-color: transparent;
 }
 html[data-home-theme="vista"] #haPage #haConnection.online { color: var(--ok); }
-html[data-home-theme="vista"] #haPage #haTitle { text-shadow: var(--vs-hs); }
+html[data-home-theme="vista"] #haPage #haTitle,
+html[data-home-theme="vista"] #haPage #haFilters button:not([aria-pressed="true"]),
+html[data-home-theme="vista"] #haPage #haConnection,
+html[data-home-theme="vista"] #haPage #haPages { text-shadow: var(--vs-hs); }
 
 /* Gallery's warm dusk and pale morning hills. No extra photo or moving layer. */
 html[data-home-theme="gallery"] #haPage {
-  --ha-bg: #311f32; --ha-card: #261d30d9; --ha-text: #fffbf6; --ha-sub: #e2d5de;
+  --ha-bg: #311f32; --ha-card: #261d30d9; --ha-text: #fffbf6; --ha-sub: #ede2ea;
   --ha-line: #ffe9dc30; --ha-ctrl: #ffdfce1c; --ha-accent: #ffd2a2; --ha-tint: #533b3a;
   --ha-ridge: #38293f; --ha-far: #66445b;
   --ha-light: #efa67c; --ha-sky: linear-gradient(#231d38, #875770 46%, #c18071 68%, #322740);

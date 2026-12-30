@@ -13,7 +13,10 @@
 #haPage .hf-label,#haPage .hf-fold summary {
   font-size:21px; font-weight:700; line-height:1.35; overflow-wrap:anywhere;
 }
-#haPage .hf-fold summary { cursor:pointer; min-height:44px; display:flex; align-items:center; justify-content:space-between; }
+#haPage .hf-fold summary { cursor:pointer; min-height:44px; display:flex; align-items:center; justify-content:space-between; list-style:none; }
+#haPage .hf-fold summary::-webkit-details-marker { display:none; }
+#haPage .hf-fold summary::after { content:''; width:10px; height:10px; border:solid var(--ha-sub); border-width:0 3px 3px 0; transform:rotate(45deg); flex:none; margin-right:4px; }
+#haPage .hf-fold[open] summary::after { transform:rotate(-135deg); }
 #haPage .hf-fold[open] summary { margin-bottom:13px; }
 #haPage .hf-options, #haPage .hf-period {
   display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px;
@@ -70,6 +73,10 @@
 #haPage .hc-lead .hc-title { min-width:0; }
 #haPage .hc-lead .hc-title small { flex-shrink:0; }
 #haPage #hcSheet button:focus-visible { outline:3px solid var(--ha-accent); outline-offset:3px; }
+@media (max-width:820px) {
+  #haPage .hf-stats:has(>div:nth-child(4)) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 14px; }
+  #haPage .hf-stats:has(>div:nth-child(4)) .hf-point { text-align:left; }
+}
 @media (max-width:680px) {
   #haPage #hcContent { padding:15px; }
   #haPage .hf-options { grid-template-columns:repeat(2,minmax(0,1fr)); }

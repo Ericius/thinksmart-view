@@ -103,7 +103,7 @@
   let enabled = false, ready = false, online = false, cached = false, lastError = '';
   let rows = [], filter = '常用', trigger = null, epoch = 0, revision = 0;
   let polling = 0, messageTimer = 0, messageAt = 0, activeRead = null, refreshPending = false;
-  let offset = 0, draft = null, pending = null, sliding = null, followUp = 0;
+  let offset = 0, draft = null, pending = null, sliding = null, followUp = 0, followUpAt = 0;
   let pins = null, pointer = null;
   const pendingLevels = new Map();
   const opened = () => !page.hidden;
@@ -139,7 +139,7 @@
     const valid = [...new Set((pins || []).map(id => list.find(e => e.entity_id === id || e.members?.some(m => m.entity_id === id))).filter(Boolean))];
     if (valid.length) return valid;
     const fav = list.slice(0,limit);
-    const ac = fav.find(x=>x.domain==='climate' && x.device);
+    const ac = fav.find(x=>x.domain==='climate' && x.device && !x.separate) || fav.find(x=>x.domain==='climate' && x.device);
     return ac && fav.length<=5 ? [ac,...fav.filter(x=>x!==ac)] : fav;
   }
   const finite = n => n != null && n !== '' && Number.isFinite(Number(n));
@@ -178,8 +178,9 @@
       `<button data-command="${op}" aria-label="${name}${label}"${disabled || off ? ' disabled' : ''}${selected == null ? '' : ' aria-pressed="' + selected + '"'}>${html}</button>`;
     if (e.domain === 'climate' && finite(a.temperature)) {
       const {lo, hi, step} = climateRange(e), n = Number(a.temperature);
-      return button('cooler','降温',icons.minus,!on || e.state==='fan_only' || n-step < lo) +
-        `<b>${dial?'调温':n+(a.temperature_unit==='°F'?'°F':'°C')}</b>` + button('warmer','升温',icons.add,!on || e.state==='fan_only' || n+step > hi);
+      const down = Math.round((n - step) * 10) / 10, up = Math.round((n + step) * 10) / 10;
+      return button('cooler','降温',icons.minus,!on || e.state==='fan_only' || down < lo) +
+        `<b>${dial?'调温':n+(a.temperature_unit==='°F'?'°F':'°C')}</b>` + button('warmer','升温',icons.add,!on || e.state==='fan_only' || up > hi);
     }
     if (e.domain === 'light' && finite(a.brightness)) {
       const pct = pendingLevels.has(e.entity_id) ? pendingLevels.get(e.entity_id) : Math.min(100,window.tsHaRecipes.getBrightness(e));
@@ -272,11 +273,11 @@
     body.scrollTop = pos;
     el.scrollLeft = left;
     if (id) {
-      const unit = [...el.querySelectorAll('[data-unit]')].find(node => node.dataset.unit === id);
-      const btn = [...unit?.querySelectorAll('button:enabled,input:enabled') || []].find(
-        node => node.dataset.command === ae.dataset.command && node.dataset.order === ae.dataset.order &&
-          node.dataset.fx===ae.dataset.fx && node.dataset.fv===ae.dataset.fv && node.dataset.hc===ae.dataset.hc &&
-          node.dataset.sensor===ae.dataset.sensor && node.dataset.view===ae.dataset.view);
+      const btn = [...el.querySelectorAll('button:enabled,input:enabled')].find(
+        node => node.closest('[data-unit]')?.dataset.unit === id &&
+          node.dataset.command === ae.dataset.command && node.dataset.order === ae.dataset.order &&
+          node.dataset.fx===ae.dataset.fx && node.dataset.fxPreset===ae.dataset.fxPreset && node.dataset.fv===ae.dataset.fv &&
+          node.dataset.hc===ae.dataset.hc && node.dataset.sensor===ae.dataset.sensor && node.dataset.view===ae.dataset.view);
       btn?.focus({preventScroll:true});
     }
   }
@@ -359,10 +360,12 @@
       try { ctrl.abort(); } catch (_) {}
     }
     busy.clear();
+    pendingLevels.clear();
     refreshPending = false;
   }
   function clearView() {
     clearTimeout(followUp);
+    followUp = 0; followUpAt = 0;
     dismiss();
     cards?.hide(false);
     pointer = sliding = draft = null;
@@ -413,7 +416,8 @@
     lastError = typeof data.error === 'string' ? data.error : '';
   }
   async function read(force = false) {
-    if (!enabled || !awake() || activeRead) return;
+    if (!enabled || !awake()) return;
+    if (activeRead) { if (opened() && force) refreshPending = true; return; }
     const full = opened();
     if (!full && integrated) return;
     if (full && busy.size) { refreshPending = true; return; }
@@ -438,6 +442,10 @@
         activeRead = null;
         refresh.disabled = false;
         if (full) render();
+        if (full && refreshPending && !busy.size && opened()) {
+          refreshPending = false;
+          read(true);
+        }
       }
     }
   }
@@ -463,15 +471,18 @@
     prompt.hidden = true;
     if (focus?.isConnected && opened()) focus.focus({preventScroll:true});
   }
-  const SAFE_REMOTE_BTN = /播放|暂停|音量|静音|频道|上一|下一|主页|返回|菜单|方向|确认|play|pause|volume|mute|channel|next|prev|home|back|menu/i;
+  const SAFE_REMOTE_MEDIA = /播放|暂停|音量|静音|频道|上一|下一|play|pause|volume|mute|channel|next|prev/i;
+  const SAFE_REMOTE_NAV = /主页|返回|菜单|方向|确认|home|back|menu/i;
   function requestCommand(e, op, btn) {
     if (pending || draft || locked(e)) return;
-    if (/^(input_)?select$/.test(e.domain) && btn?.getAttribute('aria-pressed') === 'true') return;
+    if (btn?.getAttribute('aria-pressed') === 'true' && (btn.dataset.fv != null && !btn.closest('.hf-transport'))) return;
     const gated = e.domain === 'cover' && op !== 'stop' &&
-      ['door','garage','gate'].includes(e.attributes?.device_class);
+      ['door','garage','garage_door','gate'].includes(e.attributes?.device_class);
     const area=op.startsWith('fx:["vacuum_area"');
     const editing=op.startsWith('fx:') && /^(input_)?(number|select)$/.test(e.domain);
-    const safeRemoteBtn = e.domain === 'button' && SAFE_REMOTE_BTN.test(`${e.device?.label||''} ${e.friendly_name||''} ${e.name||''}`) && !/关机|开机|电源|power|turn_off|turn_on/i.test(`${e.device?.label||''} ${e.friendly_name||''} ${e.name||''} ${e.entity_id||''}`);
+    const btnText = `${e.device?.label||''} ${e.friendly_name||''} ${e.name||''}`;
+    const isMediaCtx = ['media','speaker'].includes(e.device?.kind) || /电视|音箱|音响|播放器|影院|遥控|tv|media/i.test(`${e.device?.name||''} ${btnText}`);
+    const safeRemoteBtn = e.domain === 'button' && (SAFE_REMOTE_MEDIA.test(btnText) || (isMediaCtx && SAFE_REMOTE_NAV.test(btnText))) && !/关机|开机|电源|power|turn_off|turn_on/i.test(`${btnText} ${e.entity_id||''}`);
     const once = momentary(e) && !safeRemoteBtn && !(e.domain === 'scene' && e.attributes?.member_count === 1);
     if (once || gated || area || editing) {
       pending = {id:e.entity_id, op, focus:btn};
@@ -530,8 +541,8 @@
       if (!extra) return;
       Object.assign(data,extra);
     }
+    if (activeRead || busy.size) refreshPending = true;
     cancelRead();
-    if (busy.size) refreshPending = true;
     const controller = new AbortController();
     busy.set(id, controller);
     const gen = epoch, view = revision;
@@ -554,10 +565,16 @@
       if (result.message && opened() && (momentary(e) || !result.entity)) message(result.message);
       // Scenes affect other entities. The service normally refreshes only the target.
       if (opened() && (e.device || momentary(e) || e.domain === 'cover' || op === 'brightness' || (op === 'main' && e.state === result.entity?.state))) {
-        clearTimeout(followUp);
-        followUp = setTimeout(() => {
-          if (gen === epoch && view === revision && opened()) read(true);
-        }, e.domain === 'cover' ? 2200 : 850);
+        const delay = e.domain === 'cover' ? 2200 : 850;
+        const nextAt = Date.now() + delay;
+        if (nextAt >= followUpAt) {
+          clearTimeout(followUp);
+          followUpAt = nextAt;
+          followUp = setTimeout(() => {
+            followUp = 0; followUpAt = 0;
+            if (gen === epoch && view === revision && opened()) read(true);
+          }, delay);
+        }
       }
     } catch (err) {
       if (gen === epoch && view === revision) {
@@ -566,8 +583,8 @@
       }
     } finally {
       clearTimeout(timer);
-      pendingLevels.delete(id);
       if (gen === epoch && busy.get(id) === controller) {
+        pendingLevels.delete(id);
         busy.delete(id);
         if (revision !== view) refreshPending = true;
         render();
@@ -649,7 +666,7 @@
     const id = b.closest('[data-unit]')?.dataset.unit;
     if (b.dataset.hc) { cards?.show(b,devices()); return; }
     if (cards?.local(b,entity(id))) return;
-    if (b.dataset.fx && id) {
+    if ((b.dataset.fx || b.dataset.fxPreset) && id) {
       const e=entity(id), op=e&&cards?.op(b,e);
       if (op) requestCommand(e,op,b);
       return;
@@ -718,6 +735,12 @@
   }
   window.addEventListener('pointerup', pointerEnd, true);
   window.addEventListener('pointercancel', pointerEnd, true);
+  window.addEventListener('blur', () => {
+    if (sliding || pointer != null) { pointer = sliding = null; grid._html = null; if (opened()) render(); }
+  });
+  window.matchMedia?.('(orientation: portrait)')?.addEventListener?.('change', () => {
+    if (opened()) render();
+  });
   grid.addEventListener('focusout', event => {
     if (pointer == null) finishLevel(event.target,true);
   });

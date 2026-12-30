@@ -118,9 +118,10 @@ async def _registry(url, token, target, vacuum=''):
     if vacuum:
         requests = [{'type': 'config/entity_registry/get', 'entity_id': vacuum}, {'type': 'config/area_registry/list'}]
     async with aiohttp.ClientSession(connector=connector, trust_env=False,
+                                     timeout=aiohttp.ClientTimeout(total=8, sock_connect=3),
                                      cookie_jar=aiohttp.DummyCookieJar(), trace_configs=[trace]) as session:
         async with session.ws_connect(url + '/api/websocket', max_msg_size=8 * 1024 * 1024,
-                                      timeout=1.0) as ws:
+                                      receive_timeout=5.0) as ws:
             if (await ws.receive_json()).get('type') != 'auth_required':
                 return {}
             await ws.send_json({'type': 'auth', 'access_token': token})
@@ -250,7 +251,7 @@ def _index(replies: dict) -> dict:
             continue
         key, d = devices[e['di']]
         name = str(d.get('name_by_user') or d.get('name') or d.get('model') or '未命名设备')[:80]
-        area = areas.get(d.get('area_id') or e.get('ai')) or ''
+        area = areas.get(e.get('ai') or d.get('area_id')) or ''
         system = d.get('entry_type') == 'service' or e.get('pl') in ('backup', 'hassio')
         index[e['ei']] = ('d' + key, name, area[:64], 'ec' in e, system)
     return index
@@ -336,7 +337,7 @@ def catalog(rows: list, index: dict, cfg: dict, format_entity, allowed, valid_id
                      'valve':'阀门状态 · 只读', 'alarm_control_panel':'安防状态 · 只读'}[domain]
             if not key.startswith('d'):
                 short = (friendly or eid) + ' · ' + short
-        item = {k: ent[k] for k in ('entity_id', 'domain', 'name', 'state_text', 'controllable', 'unavailable')}
+        item = {k: ent[k] for k in ('entity_id', 'domain', 'name', 'state_text', 'is_on', 'extra', 'controllable', 'unavailable')}
         item.update(group=key, selected=eid in selected, common=common,
                     label=(short or friendly or eid)[:80], friendly_name=friendly[:160])
         entities.append(item)
@@ -351,13 +352,16 @@ class DeviceIndex:
     """Registry lookup separate from state polling. A new origin/session starts with an empty map."""
     def __init__(self):
         self._lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
         self._scope = None
         self._map = {}
         self._until = 0.0
+        self._gen = 0
 
     def remember(self, scope, index):
         if index:
             with self._lock:
+                self._gen += 1
                 self._scope, self._map = scope, index
                 self._until = time.monotonic() + 1800
 
@@ -365,16 +369,25 @@ class DeviceIndex:
         with self._lock:
             if self._scope == scope and self._until > time.monotonic():
                 return self._map
-        result = registry(*scope, resolve)
-        # Do not collapse all cards on a transient registry error.
-        with self._lock:
-            if self._scope != scope:
-                self._map = {}
-            if result or getattr(result,'unit','') and not self._map:
-                self._map = result
-            self._scope = scope
-            self._until = time.monotonic() + (1800 if result else 45)
-            return self._map
+        with self._refresh_lock:
+            with self._lock:
+                if self._scope == scope and self._until > time.monotonic():
+                    return self._map
+                if self._scope != scope:
+                    self._gen += 1
+                    self._scope = scope
+                    self._map = {}
+                    self._until = 0.0
+                my_gen = self._gen
+            result = registry(*scope, resolve)
+            # Do not collapse all cards on a transient registry error or overwrite a newer scope.
+            with self._lock:
+                if self._gen != my_gen or self._scope != scope:
+                    return self._map if self._scope == scope else result
+                if result or (getattr(result, 'unit', '') and not self._map):
+                    self._map = result
+                self._until = time.monotonic() + (1800 if result else 45)
+                return self._map
 
 
 def describe(rows, index, aliases):
@@ -518,31 +531,54 @@ def extra_service(ent, act, value, connected):
     if act in ('set_fan_mode', 'set_swing_mode'):
         key = act[4:]
         allowed = attrs.get(key + 's')
-        if (dom != 'climate' or ent.get('state') == 'off' or not isinstance(allowed, list)
-                or not isinstance(value, str) or not value or len(value) > 64):
+        if dom != 'climate' or not isinstance(allowed, list) or not isinstance(value, str) or not value or len(value) > 64:
             raise ValueError('当前空调不支持这个档位')
-        cn_map = {
-            '自动': 'auto', '低风': 'low', '低': 'low', '中风': 'medium', '中': 'medium', '高风': 'high', '高': 'high',
-            '静音': 'silent', '柔风': 'diffuse', '强劲': 'turbo', '关闭': 'off', '开启': 'on',
-            '上下': 'vertical', '左右': 'horizontal', '上下左右': 'both', '双向': 'both',
-        }
+        if ent.get('state') == 'off':
+            raise ValueError('请先开启空调')
+        synonym_groups = (
+            {'auto', '自动'},
+            {'low', '低风', '低', '低速'},
+            {'medium', 'middle', 'mid', '中风', '中', '中速'},
+            {'high', '高风', '高', '高速'},
+            {'silent', 'quiet', '静音'},
+            {'diffuse', '柔风'},
+            {'turbo', 'strong', '强劲', '强力'},
+            {'off', '关闭', '关'},
+            {'on', '开启', '开'},
+            {'vertical', '上下', '上下摆风'},
+            {'horizontal', '左右', '左右摆风'},
+            {'both', '上下左右', '双向', '全向'},
+        )
         chosen = value if value in allowed else None
         if chosen is None:
-            mapped = cn_map.get(value.strip(), value.strip().lower())
-            chosen = next((a for a in allowed if str(a).lower() == mapped), None)
+            v_low = value.strip().lower()
+            chosen = next((a for a in allowed if str(a).strip().lower() == v_low), None)
+        if chosen is None:
+            v_low = value.strip().lower()
+            group = next((g for g in synonym_groups if v_low in g), None)
+            if group:
+                chosen = next((a for a in allowed if str(a).strip().lower() in group), None)
         if chosen is None:
             raise ValueError(f'当前空调不支持这个档位，可选：{"、".join(str(x) for x in allowed[:8])}')
         return act, {key: chosen}, '已调整风速' if key == 'fan_mode' else '已调整摆风'
     if act == 'set_humidity':
         lo, hi = attrs.get('min_humidity'), attrs.get('max_humidity')
-        lo = max(0, lo) if type(lo) in (int, float) else 0
-        hi = min(100, hi) if type(hi) in (int, float) else 100
-        if dom != 'humidifier' or type(value) is not int or not lo <= value <= hi:
+        lo = max(0, lo) if type(lo) in (int, float) else (30 if dom == 'climate' else 0)
+        hi = min(100, hi) if type(hi) in (int, float) else (99 if dom == 'climate' else 100)
+        if dom == 'climate':
+            flags = attrs.get('supported_features')
+            if not (type(flags) is int and flags & 4):
+                raise ValueError('该空调不支持调节湿度')
+            if ent.get('state') == 'off':
+                raise ValueError('请先开启空调')
+        elif dom != 'humidifier':
+            raise ValueError('该设备不支持调节湿度')
+        if type(value) is not int or not lo <= value <= hi:
             raise ValueError('目标湿度超出设备范围')
         return act, {'humidity': value}, '已调整湿度'
     if act in ('volume_up', 'volume_down', 'media_play_pause'):
         features = attrs.get('supported_features')
-        bit = 1024 if act.startswith('volume_') else (1 if ent.get('state') == 'playing' else 16384)
+        bit = (1024 | 4) if act.startswith('volume_') else (1 if ent.get('state') == 'playing' else 16384)
         if dom != 'media_player' or type(features) is not int or not features & bit or ent.get('state') == 'off':
             raise ValueError('未提供此媒体控制')
         return act, {}, '已发送媒体控制'
