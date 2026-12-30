@@ -99,6 +99,7 @@ module.exports = async function checkHaPicker(browser, openPage) {
     await search('slot_223');
     await pick('switch.slot_223').uncheck();
     await goTab('layout');
+    await by('details:has([data-ha-alias="'+long+'"]) > summary').click();
     await by('[data-ha-alias="'+long+'"]').fill('客厅温度');
     await goTab('pick');
     await by('[data-hp-tab=selected]').click();
@@ -128,6 +129,7 @@ module.exports = async function checkHaPicker(browser, openPage) {
     assert.equal(await by('.hp-current').count(),3);
     assert.equal(await by('.hp-current').nth(1).locator('.ha-sel-item').count(),2);
     assert.match(await by('#haCount').innerText(),/3 张卡/);
+    await by('.hp-current > summary').nth(1).click();
     await by('[data-ha-up="sensor.fridge"]').click();
     assert.equal((await by('#haRawEntities').inputValue()).split('\n')[1],'sensor.fridge');
     await by('[data-ha-up="sensor.freezer"]').click();

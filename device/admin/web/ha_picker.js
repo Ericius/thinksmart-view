@@ -23,6 +23,7 @@
 #haAdminCard .hp-block{position:relative;min-width:0}
 #haAdminCard .hp-current{border:1px solid var(--line);border-radius:14px;min-width:0;background:var(--surface)}
 #haAdminCard .hp-current>summary{display:flex;align-items:center;gap:10px;padding:8px 16px 8px 44px;min-height:60px}
+#haAdminCard .hp-block>.hp-current:first-child>summary{padding-left:12px}
 #haAdminCard .hp-current>summary::after{content:"";width:8px;height:8px;margin-right:3px;flex:none;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
 #haAdminCard .hp-current[open]>summary::after{transform:translateY(2px) rotate(225deg)}
 #haAdminCard .hp-block>.ts-dock-grip{position:absolute;left:6px;top:7px;z-index:1;scroll-margin:calc(var(--tb,64px) + 16px) 0 120px}
@@ -198,7 +199,7 @@
     }
     const summary=list=>{
       const scenes=list.filter(g=>g.ids[0].startsWith('scene.')).length;
-      return `${list.length-scenes} 张卡${scenes?` · ${scenes} 个场景`:''} · ${getState().entities.length} / 128 项`;
+      return [scenes<list.length||!scenes?list.length-scenes+' 张卡':'',scenes?scenes+' 个场景':'',getState().entities.length+' / 128 项'].filter(Boolean).join(' · ');
     };
     function selected(box,rows) {
       const list=cards(), s=getState(), C=window.tsHaConsole;
@@ -207,15 +208,14 @@
       const open=new Set([...box.querySelectorAll('details[open]')].map(el=>el.dataset.card));
       const prior=new Set([...box.querySelectorAll('details')].map(el=>el.dataset.card));
       const parts=new Map(s.entities.map((id,i)=>[id,rows[i]]));
-      if (rows.length===1) { box.innerHTML=rows[0];return; }
       box.innerHTML=list.map(g=>{
-        const expanded=open.has(g.key)||(!prior.has(g.key)&&rows.length<=3);
+        const expanded=open.has(g.key)||(!prior.has(g.key)&&list.length===1);
         const lookup=id=>s.liveById[id] || discById.get(id);
         const missingAll=g.ids.every(id=>lookup(id)?.missing || (s.discovered.length>0 && !lookup(id)));
         const down=!missingAll && g.ids.every(id=>lookup(id)?.unavailable && lookup(id).state_text!=='未知');
         const what=g.ids[0].startsWith('scene.')?'场景':g.ids.length>1||!g.area?g.ids.length+' 项功能':'';
         const meta=[g.area,what,missingAll?'未找到':down?'离线':''].filter(Boolean).join(' · ');
-        return `<div class="hp-block">${window.tsHaSort.grip(esc(g.name))}<details class="hp-current" data-card="${esc(g.key)}"${expanded?' open':''}>
+        return `<div class="hp-block">${list.length>1?window.tsHaSort.grip(esc(g.name)):''}<details class="hp-current" data-card="${esc(g.key)}"${expanded?' open':''}>
           <summary>${icon({...g,kind:kinds.get(g.key)||g.kind})}<span class="hp-meta"><b>${esc(g.name)}</b><small>${esc(meta)}</small></span></summary>
           ${g.ids.map(id=>parts.get(id)).join('')}</details></div>`;
       }).join('');
@@ -358,8 +358,9 @@
     }
     // The button while the list is being read.
     function finding(on) {
+      const name = on ? '读取中…' : btn.dataset.name || btn.textContent;
       btn.disabled = on;
-      btn.textContent = on ? '读取中…' : btn.dataset.name || btn.textContent;
+      if (btn.textContent !== name) btn.textContent = name;
     }
     function error(message) { intro.textContent = (groups.length ? '保留上次清单。' : '') + message; }
     function loading() { if (!groups.length) intro.textContent = '正在读取 Home Assistant 的设备清单…'; }

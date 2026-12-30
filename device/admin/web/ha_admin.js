@@ -46,7 +46,7 @@
 #haAdminCard .ha-subtab b{font-size:12px;padding:1px 6px;border-radius:10px;background:var(--surface-2);color:var(--muted);font-weight:700}
 #haAdminCard .ha-subtab[aria-selected=true] b{background:var(--accent);color:var(--on-fill)}
 #haAdminCard .ha-subtab b:empty{display:none}
-#haAdminCard .ha-pane{margin-top:0}
+#haAdminCard :is(.ha-pane,.card[hidden] + .card){margin-top:0}
 #haAdminCard .ha-hint{font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
 #haAdminCard .ha-acts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
 #haAdminCard .ha-acts .btn{min-height:38px}
@@ -241,64 +241,62 @@
     renderVoiceSuggestions();
   }
 
+  // Runs on every refresh: only what changed is written.
+  function put(id, text) {
+    const el = cardEl.querySelector(id);
+    if (el.textContent !== text) el.textContent = text;
+  }
+
   function syncHeader() {
     if (!cardEl) return;
-    const pill = cardEl.querySelector('#haAdminPill');
     const sw = cardEl.querySelector('#haEnable');
-    const note = cardEl.querySelector('#haAdminNote');
     const known = typeof state.enabled === 'boolean';
     const failed = state.error;
     sw.disabled = !known || !!state.busy;
     sw.classList.toggle('on', !!state.enabled);
     sw.setAttribute('aria-checked', String(!!state.enabled));
-    pill.className = 'pill' + (state.enabled ? ' ok' : '');
-    pill.textContent = state.busy === 'switch' ? '切换中' : !known ? (failed ? '未读取' : '读取中') : state.enabled ? '已开启' : '已关闭';
+    cardEl.querySelector('#haAdminPill').classList.toggle('ok', !!state.enabled);
+    put('#haAdminPill', state.busy === 'switch' ? '切换中' : !known ? (failed ? '未读取' : '读取中') : state.enabled ? '已开启' : '已关闭');
     const allCards = picker ? picker.cards() : [];
     const scCount = allCards.filter(g => g.ids[0].startsWith('scene.')).length;
     const devCards = Math.max(0, allCards.length - scCount);
     const deadCount = missingIds().length;
-    note.textContent = failed || (!state.loaded ? '正在读取智能家居设置…'
+    put('#haAdminNote', failed || (!state.loaded ? '正在读取智能家居设置…'
       : !state.enabled ? (state.url && state.tokenSet && state.savedEntities.size
-        ? `已保存 ${state.savedEntities.size} 项功能，大屏入口当前关闭。打开右上角开关即可同步显示。`
+        ? `已关闭，屏上不显示入口。已选的 ${state.savedEntities.size} 项功能都还在。`
         : '关闭后隐藏大屏入口，保留连接设置和已选设备。')
       : !state.url || !state.tokenSet ? '请先在「连接」填写 Home Assistant 地址和长期访问令牌。'
       : !state.savedEntities.size ? '已连接 Home Assistant。请前往「选设备」勾选本屏要展示的卡片。'
-      : `本屏 ${devCards} 张卡片${scCount ? ` · ${scCount} 个场景` : ''}（${state.savedEntities.size} 项）${deadCount ? ` · ${deadCount} 项已在 HA 中删除` : ''}`);
+      : `本屏 ${[devCards || !scCount ? devCards + ' 张卡片' : '', scCount ? scCount + ' 个场景' : ''].filter(Boolean).join(' · ')}（${state.savedEntities.size} 项）${deadCount ? ` · ${deadCount} 项已在 HA 中删除` : ''}`));
     const retryBtn = cardEl.querySelector('#btnHaRetry');
     retryBtn.hidden = !failed || !!state.busy;
     const quickOn = cardEl.querySelector('#btnHaQuickEnable');
     if (quickOn) quickOn.hidden = !!(failed || !state.loaded || state.enabled || state.busy || !state.url || !state.tokenSet || !state.savedEntities.size);
     if (retryBtn.parentElement?.classList.contains('ha-acts')) retryBtn.parentElement.hidden = retryBtn.hidden && (!quickOn || quickOn.hidden);
 
-    const bCon = cardEl.querySelector('#haBadgeConsole');
-    const bLay = cardEl.querySelector('#haBadgeLayout');
-    const bPick = cardEl.querySelector('#haBadgePick');
-    if (bCon) bCon.textContent = state.savedEntities.size ? String(devCards) : '';
-    if (bLay) bLay.textContent = deadCount ? `!${deadCount}` : '';
-    if (bPick) bPick.textContent = state.discovered.length ? String(state.discovered.length) : '';
+    put('#haBadgeConsole', state.enabled && devCards ? String(devCards) : '');
+    put('#haBadgeLayout', deadCount ? `!${deadCount}` : '');
+    put('#haBadgePick', state.discovered.length ? String(state.discovered.length) : '');
 
     cardEl.querySelector('#haForm').disabled = !state.loaded || (!!state.busy && state.busy !== 'control');
     picker?.finding(!!state.finding);
     cardEl.querySelector('#haStickySave').hidden = !(state.dirty || state.rawDirty);
-    cardEl.querySelector('#haStickyText').textContent = state.rawDirty ? '手动实体清单还没应用'
-      : `改了智能家居，还没保存（${devCards} 张卡 · ${state.entities.length} / 128 项）`;
+    put('#haStickyText', state.rawDirty ? '手动实体清单还没应用'
+      : `改了智能家居，还没保存（${devCards} 张卡 · ${state.entities.length} / 128 项）`);
     const token = cardEl.querySelector('#haTokInp');
     const clear = cardEl.querySelector('#btnHaClearTok');
     const changed = urlChanged();
     token.placeholder = state.tokenSet && !state.clearToken && !changed ? '留空保留原令牌' : '粘贴访问令牌';
-    cardEl.querySelector('#haTokHint').textContent = state.clearToken ? '保存后将清除访问令牌。'
+    put('#haTokHint', state.clearToken ? '保存后将清除访问令牌。'
       : state.tokenSet && changed ? '服务地址已更改，请重新填写令牌。留空保存会清除原令牌。'
       : state.tokenSet ? `已保存令牌 ${state.tokenHint}`
-      : '在 Home Assistant 个人资料的「安全」中创建长期访问令牌。';
+      : '在 Home Assistant 个人资料的「安全」中创建长期访问令牌。');
     clear.hidden = !state.tokenSet;
-    clear.textContent = state.clearToken ? '取消清除' : '清除令牌';
+    put('#btnHaClearTok', state.clearToken ? '取消清除' : '清除令牌');
 
-    const diagConn = cardEl.querySelector('#haDiagConn');
-    const diagEnt = cardEl.querySelector('#haDiagEnt');
-    const diagCap = cardEl.querySelector('#haDiagCap');
-    if (diagConn) diagConn.textContent = state.url && state.tokenSet ? (state.liveConnected ? '在线正常' : '已配置') : '未配置';
-    if (diagEnt) diagEnt.textContent = `${state.entities.length} / 128 项`;
-    if (diagCap) diagCap.textContent = state.discovered.length ? `${state.discovered.length} 项` : '尚未读取';
+    put('#haDiagConn', state.url && state.tokenSet ? (state.liveConnected ? '在线正常' : '已配置') : '未配置');
+    put('#haDiagEnt', `${state.entities.length} / 128 项`);
+    put('#haDiagCap', state.discovered.length ? `${state.discovered.length} 项` : '尚未读取');
   }
 
   function urlChanged() {

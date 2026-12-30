@@ -15,6 +15,7 @@
 #haAdminCard .hc-kpi:disabled{opacity:.5}
 #haAdminCard .hc-scenes,#haAdminCard .hc-pills{display:flex;gap:8px;overflow:auto hidden;scrollbar-width:none;margin-top:10px}
 #haAdminCard :is(.hc-scenes,.hc-pills)::-webkit-scrollbar{display:none}
+#haAdminCard .hc-scenes.all{flex-wrap:wrap}
 #haAdminCard .hc-sc-btn{--art:var(--accent);flex:none;max-width:min(100%,290px);min-height:46px;padding:6px 16px 6px 7px;border-radius:23px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:14px;font-weight:700;display:inline-flex;align-items:center;gap:9px}
 #haAdminCard .hc-sc-btn[data-art=home]{--art:#a2683b}
 #haAdminCard .hc-sc-btn[data-art=movie]{--art:#5a60a6}
@@ -243,49 +244,42 @@
     // A sensor says what the card on the screen shows large: its most useful reading.
     return M.readout(e.controllable?e:controls.readouts(c)[0]||e);
   }
-  // A thermometer changing must not replace a keyboard editor, a touch target
-  // or the IME composition buffer of a different card. Match by ID, never index.
-  // `held` is the card with a finger on its slider.
-  function updateConsole(box,html,held) {
+  // A refresh writes only what differs, nothing is built anew. Safari on phones takes a button that appears
+  // anywhere on the page for a menu opened by the finger and drops the tap. What somebody is typing stays too.
+  // `held` is the card with a finger on its slider, `reset` also undoes input that was not sent.
+  function updateConsole(box,html,held,reset) {
     const template=document.createElement('template');
     template.innerHTML=html;
-    const key=n=>n.dataset.hcCard||n.id||n.classList[0]||n.localName;
-    function patch(parent,fresh) {
-      const old=new Map([...parent.children].map(n=>[key(n),n]));
-      let i=0;
-      for (const next of [...fresh.children]) {
-        const k=key(next), prev=old.get(k);
-        old.delete(k);
-        let el=prev;
-        if (!prev) el=next;
-        else if (next.id==='hcAdminGrid'||next.classList.contains('hc-find')||next.classList.contains('hc-set')) patch(prev,next);
-        else if (next.hasAttribute('data-hc-card')) {
-          const markup=next.outerHTML;
-          if (prev!==held&&prev._hcMarkup!==markup) {
-            // Keep an unsent dual-setpoint pair only on the same entity,
-            // with the same targets, limits, step and current permissions.
-            const pair=prev.querySelector('.hc-pair');
-            if (pair?.isEqualNode(next.querySelector('.hc-pair'))) {
-              for(const a of next.attributes) prev.setAttribute(a.name,a.value);
-              patch(prev,next);
-            } else el=next;
-            el._hcMarkup=markup;
-          }
-        } else if (next.id!=='hcSearch' && !prev.isEqualNode(next)) {
-          if (next.classList.contains('hc-drawer')&&prev.querySelector('.hc-pair')&&
-              prev.querySelector('.hc-pair').isEqualNode(next.querySelector('.hc-pair'))) {
-            const a=prev.querySelector('.hc-pair'),b=next.querySelector('.hc-pair');
-            b.querySelectorAll('input').forEach((n,i)=>{n.value=a.querySelectorAll('input')[i].value;});
-          }
-          el=next;
-        }
-        if(el!==prev&&prev) prev.replaceWith(el);
-        if(parent.children[i]!==el) parent.insertBefore(el,parent.children[i]||null);
-        i++;
-      }
-      for(const el of old.values()) el.remove();
+    const key=n=>n.dataset?.hcCard||n.id||n.classList?.[0]||n.nodeName;
+    function write(old,next) {
+      for (const {name} of [...old.attributes]) if (!next.hasAttribute(name)) old.removeAttribute(name);
+      for (const {name,value} of next.attributes) if (old.getAttribute(name)!==value) old.setAttribute(name,value);
+      const left=[...old.childNodes];
+      [...next.childNodes].forEach((n,i)=>{
+        const j=left.findIndex(o=>key(o)===key(n)), el=j<0?n:keep(left.splice(j,1)[0],n);
+        if (old.childNodes[i]!==el) old.insertBefore(el,old.childNodes[i]||null);
+      });
+      for (const o of left) o.remove();
+      if (old.matches('input,select')&&old.value!==next.value) old.value=next.value;
     }
-    patch(box.firstElementChild,template.content.firstElementChild);
+    function keep(old,next) {
+      if (old.nodeType===Node.TEXT_NODE) {if (old.data!==next.data) old.data=next.data;return old;}
+      if (old===held||next.id==='hcEmpty') return old;
+      if (next.id==='hcSearch') {if (reset&&old.value!==next.value) old.value=next.value;return old;}
+      // Two limits typed but not sent stay as long as the device, its targets, limits and permissions are the same.
+      if (next.matches('.hc-pair')) {
+        if (!reset&&old.isEqualNode(next)) return old;
+        old.replaceWith(next);return next;
+      }
+      if (next.dataset.hcCard) {
+        const markup=next.outerHTML;
+        if (!reset&&old._hcMarkup===markup) return old;
+        old._hcMarkup=markup;
+      }
+      write(old,next);
+      return old;
+    }
+    write(box.firstElementChild,template.content.firstElementChild);
   }
   function mount(root,esc,{getState,sendCmd,refreshLive,goTab,jumpToCard,showToast}) {
     const box=root.querySelector('#haConsolePanel'), ui=controls.create(esc);
@@ -342,8 +336,9 @@
       }
       grid.hidden=!shown;
       if (empty) {
+        const text=words.length||kind||areaFilter?'没有符合条件的设备。':filter==='need'?'目前没有需关注的设备。':filter==='on'?'目前没有开启的设备。':'只有快捷场景，尚未选择设备。';
         empty.hidden=shown>0;
-        empty.textContent=words.length||kind||areaFilter?'没有符合条件的设备。':filter==='need'?'目前没有需关注的设备。':filter==='on'?'目前没有开启的设备。':'只有快捷场景，尚未选择设备。';
+        if (empty.textContent!==text) empty.textContent=text;
       }
     }
     function render(quiet=false){
@@ -353,6 +348,11 @@
         const connect=!s.url||!s.tokenSet;
         box.innerHTML=`<div class="card"><div class="ha-empty">${connect?'先配置 Home Assistant 地址和访问令牌。':'还没有给本屏选择设备。'}
           <div class="ha-acts"><button type="button" class="btn sm solid" data-hc-go="${connect?'connect':'pick'}">${connect?'配置连接':'选择设备'}</button></div></div></div>`;
+        return;
+      }
+      if (!s.enabled){
+        // Nothing is read while the switch is off, the cards would only show their IDs.
+        box.innerHTML='<div class="card"><div class="ha-empty">打开上面的开关，就能在这里控制设备。</div></div>';
         return;
       }
       const rows=selectedRows(s);
@@ -370,23 +370,22 @@
       if (kind&&!types.includes(kind)) kind='';
       const preview=s.dirty||s.rawDirty;
       const stale=!s.liveConnected;
-      const warning=!s.enabled?'总开关已关闭，屏幕入口已隐藏。':preview?'正在预览未保存的排布。保存或撤销后可控制设备。':
+      const warning=preview?'正在预览未保存的排布。保存或撤销后可控制设备。':
         s.liveError||(!s.busy&&stale?'暂未读到实时状态，请刷新后再试。':'');
       const stamp=s.updatedAt?new Date(s.updatedAt*1000).toLocaleTimeString('zh-CN',{hour12:false}):'';
-      const liveLabel=s.busy==='live'?'刷新中…':s.busy==='control'?'执行中…':!s.enabled?'已关闭':preview?'排布预览':stale?'未同步':(stamp?'更新于 '+stamp:'已同步');
+      const liveLabel=s.busy==='live'?'刷新中…':s.busy==='control'?'执行中…':preview?'排布预览':stale?'未同步':(stamp?'更新于 '+stamp:'已同步');
       const kpi=(k,n,t,klass='')=>`<button type="button" class="hc-kpi ${klass}" data-hc-flt="${k}" aria-pressed="${filter===k&&!(k==='all'&&areaFilter)}"${k==='scenes'&&!n?' disabled':''}><strong>${n}</strong><span>${t}</span></button>`;
       const stats=kpi('all',cards.length,'全部设备')+kpi('on',totalOn,'已开启')+kpi('need',need,'需关注',need?'warn':'')+kpi('scenes',scenes.length,'场景');
-      const quick=(sceneView||filter==='all'&&!areaFilter)&&scenes.length?`<div class="hc-scenes" aria-label="快捷场景">${scenes.map(sc=>{
+      const quick=(sceneView||filter==='all'&&!areaFilter)&&scenes.length?`<div class="hc-scenes${sceneView?' all':''}" aria-label="快捷场景">${scenes.map(sc=>{
         const art=M.sceneArt(sc.name);
         return `<button type="button" class="hc-sc-btn" data-art="${art}" data-hc-act="turn_on" data-hc-eid="${esc(sc.entity_id)}"${ui.sent.has(controls.tagOf(sc.entity_id,'turn_on'))?' data-wait aria-disabled="true"':''}${controls.available(s,sc)?'':' disabled'}>${sceneIcon(art)}<span>${esc(sc.name)}</span></button>`;
       }).join('')}</div>`:'';
-      const areaPills=areas.length?`<div class="hc-pills">${['',...areas].map(x=>`<button type="button" class="hc-pill" data-hc-area="${esc(x)}" aria-pressed="${areaFilter===x}">${esc(x||'全部区域')}</button>`).join('')}</div>`:'';
+      const areaPills=areas.length>1||areaFilter?`<div class="hc-pills">${['',...areas].map(x=>`<button type="button" class="hc-pill" data-hc-area="${esc(x)}" aria-pressed="${areaFilter===x}">${esc(x||'全部区域')}</button>`).join('')}</div>`:'';
       const search=cards.length>=7||query||kind?`<div class="hc-find">
         <input id="hcSearch" class="inp" type="search" placeholder="搜设备或房间" aria-label="搜索设备" value="${esc(query)}">
         <select class="inp" id="hcType" aria-label="设备分类"><option value="">全部分类</option>${types.map(t=>`<option value="${esc(t)}"${kind===t?' selected':''}>${esc(t)}</option>`).join('')}</select>
       </div>`:'';
       const set=(name,rows)=>rows.length?`<div class="${name} hc-set">${rows.map(c=>renderCard(c,s)).join('')}</div>`:'';
-      const left=box.querySelector('.hc-pills')?.scrollLeft||0,sl=box.querySelector('.hc-scenes')?.scrollLeft||0;
       const current=document.activeElement;
       const focus=box.contains(current)?current:null;
       const oldCard=focus?.closest('[data-hc-card]')?.dataset.hcCard;
@@ -394,16 +393,13 @@
       const index=oldCard?[...focus.closest('[data-hc-card]').querySelectorAll(tabs)].indexOf(focus):-1;
       const html=`<div class="card">
         <div class="card-hd hc-top"><h2>设备控制</h2><span class="sub" role="status">${esc(liveLabel)}</span>
-          <button type="button" class="btn sm" id="btnHaLiveRefresh"${!s.enabled||s.busy||preview?' disabled':''}>刷新</button></div>
+          <button type="button" class="btn sm" id="btnHaLiveRefresh"${s.busy||preview?' disabled':''}>刷新</button></div>
         ${warning?`<div class="note warn" role="status">${esc(warning)}</div>`:''}
         <div class="hc-kpi-row">${stats}</div>${quick}
         ${sceneView?'':areaPills+search+`<div class="hc-grid" id="hcAdminGrid">${set('hc-acts',acts)}${acts.length&&views.length?'<h3 class="hc-cap">只看状态</h3>':''}${set('hc-views',views)}</div><div id="hcEmpty" class="ha-empty" hidden></div>`}
       </div>`;
-      if (quiet===true && box.querySelector('.hc-top')) updateConsole(box,html,drag?.slider?.closest('[data-hc-card]'));
+      if (box.querySelector('.hc-top')) updateConsole(box,html,drag?.slider?.closest('[data-hc-card]'),quiet!==true);
       else box.innerHTML=html;
-      const pills=box.querySelector('.hc-pills'),rail=box.querySelector('.hc-scenes');
-      if (pills) pills.scrollLeft=left;
-      if (rail) rail.scrollLeft=sl;
       let refocus=null;
       box.querySelectorAll('article').forEach((el,i)=>{
         const c=shown[i];

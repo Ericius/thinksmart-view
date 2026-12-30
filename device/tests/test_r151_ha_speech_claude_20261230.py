@@ -106,8 +106,8 @@ class StateWordTest(unittest.TestCase):
     def test_the_note_beside_a_state(self):
         def note(eid, state, **attrs):
             return ha._format_entity({'entity_id': eid, 'state': state, 'attributes': attrs})['extra']
-        self.assertEqual(note('climate.a', 'cool', temperature=26.0, current_temperature=27.5), '设定26°C · 室内27.5°C')
-        self.assertEqual(note('climate.a', 'off', temperature=26, current_temperature=27.5), '室内27.5°C')
+        self.assertEqual(note('climate.a', 'cool', temperature=26.0, current_temperature=27.5), '设定 26°C · 室内 27.5°C')
+        self.assertEqual(note('climate.a', 'off', temperature=26, current_temperature=27.5), '室内 27.5°C')
         self.assertEqual(note('light.a', 'on', brightness=1), '1%')
         self.assertEqual(note('light.a', 'off', brightness=90), '')
         self.assertEqual(note('fan.a', 'on', percentage=33.3), '33%')

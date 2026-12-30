@@ -124,8 +124,11 @@ module.exports=async function checkHaConsole(browser,openPage){
     await expectWrite(()=>select.selectOption({label:'选项9'}),{entity_id:'input_select.preset',action:'input_select_value',option:'选项9'});
     await expectWrite(()=>ctrl('switch.p6','turn_on').click(),{entity_id:'switch.p6',action:'turn_on'});
     await expectWrite(()=>ctrl('climate.ac','set_temperature').last().click(),{entity_id:'climate.ac',action:'set_temperature',temperature:24.5});
+    // Safari on phones drops the tap if a button is built anew in the same moment: a refresh leaves them all in place.
+    await p.evaluate(()=>{window.marked=[...document.querySelectorAll('#haConsolePanel button')];});
     await expectWrite(async()=>{for(let i=0;i<3;i++) await ctrl('climate.ac','set_temperature').last().click();},
       {entity_id:'climate.ac',action:'set_temperature',temperature:26});   // on top of the 24.5 from above
+    assert.deepEqual(await p.evaluate(()=>marked.filter(b=>!b.isConnected).map(b=>b.outerHTML.slice(0,120))),[]);
     // A slow command locks nothing. The next one waits for its turn, both show their result at once.
     let go;slow=new Promise(r=>{go=r;});
     const first=writes.length,sockets=card('d:plugs').locator('[role=switch]');
@@ -223,7 +226,7 @@ module.exports=async function checkHaConsole(browser,openPage){
     enabled=false;
     await $('#btnHaLiveRefresh').click();
     await p.waitForFunction(()=>document.querySelector('#haEnable').getAttribute('aria-checked')==='false');
-    assert.equal(await $('#haConsolePanel :is([data-hc-act],[data-hc-range]):enabled').count(),0);
+    assert.equal(await $('#haConsolePanel :is([data-hc-act],[data-hc-range],.hc-card)').count(),0);
     assert.equal(writes.length,n);
     assert.deepEqual(other,[]);
     assert.deepEqual(errors,[]);

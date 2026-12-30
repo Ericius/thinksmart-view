@@ -469,8 +469,8 @@ def short_note(domain: str, state: str, attrs: dict) -> str:
         unit = '°F' if attrs.get('temperature_unit') == '°F' else '°C'
         target = short_number(attrs.get('temperature'), unit) if low != 'off' else None
         now = short_number(attrs.get('current_temperature'), unit)
-        return ' · '.join(([f'设定{target}{unit}'] if target else []) +
-                          ([f'{"水温" if domain == "water_heater" else "室内"}{now}{unit}'] if now else []))
+        return ' · '.join(([f'设定 {target}{unit}'] if target else []) +
+                          ([f'{"水温" if domain == "water_heater" else "室内"} {now}{unit}'] if now else []))
     key = {'light': 'brightness', 'fan': 'percentage', 'cover': 'current_position'}.get(domain)
     value = attrs.get(key) if key and (low == 'on' or domain == 'cover') else None
     if not num(value):
