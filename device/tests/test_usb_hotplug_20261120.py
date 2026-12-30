@@ -18,6 +18,12 @@ if os.path.isdir('/opt/thinksmart-addons/vendor'):
     sys.path.insert(0, '/opt/thinksmart-addons/vendor')
 from aiohttp.test_utils import AioHTTPTestCase
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 E = os.environ.get
 WATCHDOG_PATH = E('WATCHDOG_BIN', '/usr/local/sbin/thinksmart-usb-watchdog')
 WATCHDOG_SVC_PATH = pathlib.Path(E('WATCHDOG_SVC', '/etc/systemd/system/thinksmart-usb-watchdog.service'))
@@ -159,8 +165,8 @@ class TestQqMusicUsbHotplug(AioHTTPTestCase):
             self.assertNotIn('usb_sig', jl)
 
     def test_ui_hotplug_rescan_logic(self):
-        html = QQ_HTML_PATH.read_text('utf-8')
-        for sym in ('let lastUsbSig = null;', "typeof st.usb_sig === 'string'", "selectedPlId = 'usb'", 'loadMine(true);'):
+        html = music_page(QQ_HTML_PATH)
+        for sym in ('let lastUsbSig = null;', "typeof st.usb_sig === 'string'", "libSource = 'usb';", 'loadLibrary(true);'):
             self.assertIn(sym, html)
 
 

@@ -23,6 +23,12 @@ import thinksmart_subsonic as ss
 import thinksmart_fnmusic as fnm
 import thinksmart_smb_music as smbm
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 
 class ConfigValidationTests(unittest.TestCase):
     def test_01_protocol_normalization_and_defaults(self):
@@ -803,10 +809,9 @@ class FrontendMultiSourceMarkersTests(unittest.TestCase):
         qq_html = pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')
         if not qq_html.is_file():
             qq_html = REPO_DEVICE / 'qqmusic' / 'web' / 'index.html'
-        qq_txt = qq_html.read_text('utf-8')
+        qq_txt = music_page(qq_html)
         for marker in (
-            'id="libSrcScroll"', 'id="btnLibSrcGear"',
-            'id="libSrcNas"', 'id="libSrcFn"', 'id="libSrcSmb"',
+            'id="libWall"', 'id="libPlaces"', "NAS_SOURCE_ORDER = ['subsonic', 'fnmusic', 'smb']",
             'myNasSources', 'nasSourceBadge', "openMusicSettings('music'",
             "plTracksCache.delete('subsonic:starred')",
         ):

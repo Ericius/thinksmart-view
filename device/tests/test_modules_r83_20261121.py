@@ -16,6 +16,12 @@ import types
 import unittest
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 if os.path.isdir('/opt/thinksmart-addons/vendor'):
     sys.path.insert(0, '/opt/thinksmart-addons/vendor')
 
@@ -234,11 +240,11 @@ class TestQqMusicR83(unittest.TestCase):
         self.assertEqual(fb['duration'], 225)
 
     def test_qq_html_r83_guards(self):
-        html = _p('/usr/local/share/thinksmart-qqmusic/index.html').read_text('utf-8')
+        html = music_page(_p('/usr/local/share/thinksmart-qqmusic/index.html'))
         self.assertIn('const seekHold = seekDragging || seekPumping || seekInFlight || pendingSeekSec !== null || monoNow() < seekOptimisticUntil;', html)
         self.assertIn('window.tsStopPortraitScroll()', html)
         self.assertIn('const qrStartedAt = monoNow();', html)
-        self.assertIn('TAB_TITLES[st.open_ui_tab]', html)
+        self.assertIn('SRC_VIEWS[st.open_ui_tab]', html)
         self.assertIn("row.parentElement.id === 'radioEpList'", html)
 
 

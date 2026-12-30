@@ -21,6 +21,12 @@ import urllib.error
 from unittest import mock
 
 try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
+try:
     import aiohttp
     from aiohttp import test_utils as aiohttp_test_utils
 except Exception:  # pragma: no cover
@@ -520,11 +526,10 @@ class QQMusicAuditR61Tests(unittest.TestCase):
 
 class FrontendMusicAuditR61Tests(unittest.TestCase):
     def test_qqmusic_ui_contracts_and_r61_fixes(self):
-        html = QQMUSIC_HTML.read_text(encoding='utf-8')
+        html = music_page(QQMUSIC_HTML)
         # Preserved external contracts
-        self.assertIn('function toggleLibAlbumView()', html)
-        self.assertIn('id="btnLibAlbumView"', html)
-        self.assertIn('id="btnLibAlbumSort"', html)
+        self.assertIn('function setLibAlbumView(v)', html)
+        self.assertIn('function pickLibSort(k)', html)
         self.assertIn('function favHud(txt, on = true, ms = 1800, heart = true)', html)
         self.assertIn("row.parentElement.id === 'radioEpList'", html)
         # r61 improvements
@@ -532,8 +537,6 @@ class FrontendMusicAuditR61Tests(unittest.TestCase):
         self.assertIn('Math.round(ratio * w)', html)
         self.assertIn("window.addEventListener('pointermove', e => { if (seekDragging && e.pointerId === seekPointerId) updateScrub(e.clientX); });", html)
         self.assertIn('box._moreTok = (box._moreTok || 0) + 1;', html)
-        self.assertIn('.lib-sort-pill, .lib-bar .lib-sort-pill', html)
-        self.assertIn('#radioMainHero > div:first-child { min-width: 0; flex: 1; }', html)
         self.assertIn("data-title=\"${esc(t.title || '')}\"", html)
         self.assertIn('if (reqSeq !== qrReqSeq || !isPageActive()) return;', html)
 

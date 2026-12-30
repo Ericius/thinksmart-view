@@ -13,6 +13,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEV_DIR = REPO_ROOT / 'device'
 BIN_DIR = DEV_DIR / 'system' / 'bin'
@@ -324,15 +330,14 @@ class TestNetEaseRoutesAndWiring(unittest.IsolatedAsyncioTestCase):
         adm_js = (DEV_DIR / 'admin/web/netease_admin.js').read_text(encoding='utf-8')
         self.assertIsNone(re.search(r'\d+\.\d+px', ui_js))
         self.assertNotIn('backdrop-filter', ui_js)
-        self.assertIn('var(--green-ink)', ui_js)
         self.assertNotIn('#0b1410', ui_js)
         self.assertNotIn('window.toast(', ui_js)
         self.assertNotIn('window.poll(', ui_js)
         self.assertNotIn('window.state', ui_js)
         self.assertNotIn('window.DEFAULT_COVER', ui_js)
         self.assertNotIn('<select', ui_js)
-        self.assertIn('__tsOrigSwitchTab(\'netease\')', ui_js)
-        self.assertIn('display:block;flex-shrink:0;min-width:0;max-width:100%', ui_js)
+        self.assertIn('function neEnter()', ui_js)          # r145: one of the four sources, no longer hung onto switchTab from outside
+        self.assertNotIn('__ts', ui_js)
         self.assertIsNone(re.search(r'\d+\.\d+px', adm_js))
         self.assertIn('json: {}', adm_js)
         self.assertIn('rChk.status === 401', adm_js)
@@ -346,9 +351,9 @@ class TestNetEaseRoutesAndWiring(unittest.IsolatedAsyncioTestCase):
         self.assertIn('register_music_routes', qq_py)
         self.assertIn("'-http_proxy', ''", qq_py)
 
-        qq_html = (DEV_DIR / 'qqmusic/web/index.html').read_text(encoding='utf-8')
+        qq_html = music_page(DEV_DIR / 'qqmusic/web/index.html')
         self.assertIn('music\\.126\\.net', qq_html)
-        self.assertIn('<script src="/netease_ui.js" defer></script>', qq_html)
+        self.assertIn('<script src="/netease_ui.js"></script>', (DEV_DIR / 'qqmusic/web/index.html').read_text(encoding='utf-8'))
 
         home_py = (DEV_DIR / 'home/thinksmart-home.py').read_text(encoding='utf-8')
         self.assertIn('https://*.music.126.net', home_py)

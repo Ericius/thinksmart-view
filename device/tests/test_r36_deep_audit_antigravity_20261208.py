@@ -61,6 +61,12 @@ import thinksmart_ota as ota  # noqa: E402
 import thinksmart_plugins as plugins_mod  # noqa: E402
 import thinksmart_subsonic as subsonic  # noqa: E402
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 
 def _load_mod(name: str, path: Path):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
@@ -345,7 +351,7 @@ class NasDeepAuditTests(unittest.TestCase):
             self.assertNotEqual(p2[0]['name'], 'MUTATED')
 
     def test_qqmusic_frontend_js_decoupling_and_safety(self):
-        html = QQ_HTML.read_text(encoding='utf-8')
+        html = music_page(QQ_HTML)
         self.assertIn('async function loadLibrary(', html)
         self.assertIn('loadingLibrary', html)
         self.assertIn('unsynced || tVal >= 90000', html)

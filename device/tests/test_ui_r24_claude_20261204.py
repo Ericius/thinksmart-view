@@ -16,6 +16,12 @@ import re
 import sys
 import unittest
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 sys.dont_write_bytecode = True
 ROOT = os.environ.get('R24_ROOT')
 LIVE = {
@@ -36,7 +42,7 @@ FACE = '@font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("Noto
 
 def read(key):
     p = pathlib.Path(ROOT) / REPO[key] if ROOT else pathlib.Path(LIVE[key])
-    return p.read_text('utf-8')
+    return music_page(p) if key == 'music' else p.read_text('utf-8')
 
 
 def block(s):

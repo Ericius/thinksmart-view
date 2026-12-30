@@ -834,7 +834,7 @@ document.currentScript.mountSettings = function (listen, clean) {
     if (d.dirty) return ['', !d.url && s.url ? '清除后，要听得重新填写' : '改了还没保存'];
     if (s.active && live && live.ok === false) return ['bad', live.error];
     if (s.active) return live && live.ok ? ['ok', '连接正常' + (live.detail ? ' · ' + live.detail : '')] : ['', '已打开'];
-    return ['', s.configured ? '打开后在音乐页「本地曲库」里听' : src === 'smb' ? '填好地址就能打开' : '填好这三项就能打开'];
+    return ['', s.configured ? '打开后在音乐页「本地」里听' : src === 'smb' ? '填好地址就能打开' : '填好这三项就能打开'];
   }
   // 右边那颗主按钮跟着情况变：改过是保存，连不上是重新连接，都好就直接去听；地址删空了是清掉这一项
   function nasMainBtn(src) {
@@ -896,7 +896,7 @@ document.currentScript.mountSettings = function (listen, clean) {
       for (const src of NAS_ORDER) bindNasInputs(src);
     }
     const anyOn = NAS_ORDER.some(src => nasSaved(src).active);
-    put('nasGrp', grpBtn('NAS 和共享文件夹', (anyOn ? '' : '打开后') + '在音乐页「本地曲库」里听', anyOn ? '<button type="button" class="plg-grp-btn" data-c="nas-play">打开曲库</button>' : ''));
+    put('nasGrp', grpBtn('NAS 和共享文件夹', (anyOn ? '' : '打开后') + '在音乐页「本地」里听', anyOn ? '<button type="button" class="plg-grp-btn" data-c="nas-play">打开曲库</button>' : ''));
     const ae = document.activeElement;
     const setVal = (id, v) => { const el = $(id); if (el && el !== ae && el.value !== v) el.value = v; };
     const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
@@ -1025,7 +1025,7 @@ document.currentScript.mountSettings = function (listen, clean) {
       if (test && !test.ok) {
         d.statusKind = 'bad';
         d.statusMsg = '保存了，但连不上：' + nasErr(test);
-      } else toast(d.enabled ? `${payload.name}已打开，在音乐页「本地曲库」里听` : payload.url ? `${payload.name}已关闭` : '已清除');
+      } else toast(d.enabled ? `${payload.name}已打开，在音乐页「本地」里听` : payload.url ? `${payload.name}已关闭` : '已清除');
     }
     paintSubsonic();
   }

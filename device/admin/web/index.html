@@ -2120,7 +2120,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
             <div class="lib-acts" id="libActs"></div>
           </div>
           <div class="nas-pane" id="nasPane" hidden>
-            <p class="lead">打开后，在大屏音乐页的「本地曲库」里听。三种可以同时开。</p>
+            <p class="lead">打开后，在大屏音乐页的「本地」里听。三种可以同时开。</p>
             <div class="note warn act" id="nasErr" hidden><span id="nasErrTxt"></span><button class="btn sm" type="button" id="btnNasRetry">再试一次</button></div>
             <div id="nasList"></div>
           </div>
@@ -5500,7 +5500,7 @@ async function nasSave(k) {
     const t = j.test, name = nasSaved(k).name;
     if (t) nasUi.live[k] = { ok: !!t.ok, detail: t.detail || '', error: nasErrOf(t), at: Date.now() }; else delete nasUi.live[k];
     if (t && !t.ok) { nasUi.msg[k] = ['bad', `保存了，但连不上：${nasErrOf(t)}`]; nasUi.open.add(k); }
-    else toast(was ? `${name}已保存` : `${name}已打开，在大屏音乐页的「本地曲库」里听`);
+    else toast(was ? `${name}已保存` : `${name}已打开，在大屏音乐页的「本地」里听`);
   } else { nasUi.msg[k] = ['bad', j.error]; nasUi.open.add(k); }
   renderNas();
 }

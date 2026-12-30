@@ -12,6 +12,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 REPO_DEV = Path(__file__).resolve().parent.parent
 for p in (str(REPO_DEV / 'system/bin'), '/usr/local/bin', '/opt/thinksmart/client/1.0.0-self', '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server'):
     if os.path.isdir(p) and p not in sys.path:
@@ -93,8 +99,9 @@ set_key_test URL 'http://127.0.0.1:8090/?a=1&b=2|c\\d'
                 Path(tmp_c).unlink(missing_ok=True)
 
     def test_03_qqmusic_toplist_force_refresh_param(self):
-        qq_html = _src('qqmusic/web/index.html', '/usr/local/share/thinksmart-qqmusic/index.html')
-        self.assertIn('async function loadToplist(topId, btnEl, forceRefresh = false)', qq_html)
+        page = REPO_DEV / 'qqmusic/web/index.html'
+        qq_html = music_page(page if page.is_file() else Path('/usr/local/share/thinksmart-qqmusic/index.html'))
+        self.assertIn('async function loadToplist(topId, forceRefresh = false)', qq_html)
 
     def test_04_intercom_has_wan_header_and_forwarding(self):
         ic_path = str(REPO_DEV / 'intercom/thinksmart-intercom.py') if (REPO_DEV / 'intercom/thinksmart-intercom.py').is_file() else '/usr/local/bin/thinksmart-intercom.py'

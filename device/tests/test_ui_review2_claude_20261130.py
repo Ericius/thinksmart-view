@@ -47,8 +47,7 @@ class MusicServerTutorTests(unittest.TestCase):
         q = QQ_HTML.read_text('utf-8')
         css = q[q.index('2026-11-30 Claude'):]
         css = css[:css.index('</style>')]
-        for s in ('.lrc-line { text-wrap: balance; }', '.rc-fav::before { content: ""; position: absolute; inset: -6px; }'):
-            self.assertIn(s, css)
+        self.assertIn('.lrc-line { text-wrap: balance; }', css)
 
     def test_server_fleet_popup(self):
         m = MON_HTML.read_text('utf-8')

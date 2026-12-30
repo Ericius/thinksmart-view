@@ -18,6 +18,12 @@ import types
 import unittest
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 HERE = pathlib.Path(__file__).resolve().parent
 IS_REPO = (HERE.parent / "home" / "thinksmart-home.py").is_file()
 REPO_DEV = HERE.parent if IS_REPO else None
@@ -278,7 +284,7 @@ class TestPass5PerformanceAndUx(unittest.TestCase):
             self.assertEqual(calls["n"], 2)
 
         # Verify QQ Music Web UI CSS dropped blur transition & lyrics-box mask-image
-        qq_html = _resolve("/usr/local/share/thinksmart-qqmusic/index.html", "qqmusic/web/index.html").read_text(encoding="utf-8")
+        qq_html = music_page(_resolve("/usr/local/share/thinksmart-qqmusic/index.html", "qqmusic/web/index.html"))
         self.assertNotIn("transition: background-image", qq_html)
         lrc_idx = qq_html.index(".lyrics-box {")
         lrc_blk = qq_html[lrc_idx:qq_html.index("}", lrc_idx)]

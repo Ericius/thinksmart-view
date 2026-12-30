@@ -15,6 +15,12 @@ sys.path.insert(0, '/usr/local/bin')
 
 from aiohttp.test_utils import AioHTTPTestCase
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 
 def _load_mod(name: str, path: str):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -256,12 +262,12 @@ class TestRadioHttpResumeClearAndLoopGuardSilent(AioHTTPTestCase):
 
 class TestRadioStaticUiAndTypographyInvariants(unittest.TestCase):
     def test_ui_r3_features_and_integer_px_typography(self):
-        qm_ui = pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html').read_text('utf-8')
+        qm_ui = music_page('/usr/local/share/thinksmart-qqmusic/index.html')
         for tok in (
-            'id="tabBtnRadio"', 'id="viewRadio"', 'id="radioGrid"', 'id="radioEpBox"',
-            'id="radioRecentWrap"', 'id="repBtnSort"', 'id="btnRadioDsp"', 'id="radioQualSeg"',
+            'id="tabBtnRadio"', 'id="viewRadio"', 'id="radioGrid"', 'id="radioEpList"',
+            'id="repBtnSort"', 'id="radioQualSeg"',
             'setRadioAudioMode', 'togglePickerSort', 'clearRadioProgress',
-            'openRadioEpisodes', 'playRadioEpisode', 'data-rcat="music_fm"', '高音质音乐电台', '实时直播中',
+            'openRadioEpisodes', 'playRadioEpisode', '实时直播中',
         ):
             self.assertIn(tok, qm_ui)
         self.assertNotIn('data-rcat="local_hk"', qm_ui)
@@ -269,7 +275,6 @@ class TestRadioStaticUiAndTypographyInvariants(unittest.TestCase):
         # Verify R3..R5 CSS block strictly follows 400/700 font-weight and integer px font-sizes (including Account overrides)
         r3_idx = qm_ui.index('2026-11-16 R3:')
         r3_css = qm_ui[r3_idx:qm_ui.index('</style>', r3_idx)]
-        self.assertIn('.acc-setting-card h3', r3_css)
         self.assertIn('.qual-btn {', r3_css)
         weights = set(re.findall(r'font-weight:\s*([^;}\s]+)', r3_css))
         self.assertTrue(weights.issubset({'400', '700'}), f'Disallowed font-weights in R3 CSS: {weights}')

@@ -23,6 +23,12 @@ import unittest
 import urllib.error
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 DEV = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -764,7 +770,7 @@ class BridgeAndFrontendAuditTests(unittest.TestCase):
         self.assertIn('backoff = min(4.0, backoff * 2.0)', b_src)
 
     def test_frontend_settings_admin_contracts_and_js_syntax(self):
-        qq_html = QQ_HTML.read_text('utf-8')
+        qq_html = music_page(QQ_HTML)
         set_js = SETTINGS_JS.read_text('utf-8')
         adm_html = ADMIN_HTML.read_text('utf-8')
 

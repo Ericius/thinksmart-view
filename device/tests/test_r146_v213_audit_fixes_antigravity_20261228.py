@@ -38,6 +38,12 @@ from thinksmart_client import (
     wake_verify,
 )
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 
 def _load_script(name: str, path: Path):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
@@ -686,7 +692,7 @@ class Round2AdversarialFixTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(usage_file.read_text(encoding='utf-8'))['total'], 1)
 
     def test_qqmusic_and_admin_round2_contracts(self):
-        qq_html = (DEV / 'qqmusic' / 'web' / 'index.html').read_text(encoding='utf-8')
+        qq_html = music_page(DEV / 'qqmusic' / 'web' / 'index.html')
         self.assertNotIn('你好小智', qq_html)
         ov_js = (DEV / 'monitor' / 'web' / 'home_overlay.js').read_text(encoding='utf-8')
         self.assertIn("v.port === '8091'", ov_js)

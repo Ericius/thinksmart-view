@@ -42,6 +42,12 @@ for p in (str(SYS_BIN), str(CLIENT_PARENT)):
 
 import thinksmart_subsonic as subsonic
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 
 def _load_module(name: str, file_path: Path):
     spec = importlib.util.spec_from_file_location(name, str(file_path))
@@ -645,7 +651,7 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
 
     def test_dedicated_library_tab_and_overlay_deeplink(self):
         import re as _re
-        html = QQ_HTML.read_text('utf-8')
+        html = music_page(QQ_HTML)
         overlay = OVERLAY_JS.read_text('utf-8')
 
         idx_radio = html.index('id="tabBtnRadio"')
@@ -656,12 +662,12 @@ class QQMusicRouteAndSettingsTests(unittest.TestCase):
 
         for marker in (
             'id="viewLibrary"',
-            'id="libSrcNas"',
-            'id="libSrcLocal"',
-            'id="libSrcUsb"',
-            'id="libSubChips"',
+            'id="libWall"',
+            'id="libPlaces"',
+            "['local', '本机']",
+            "['usb', 'U盘']",
             'id="libContentBox"',
-            'id="btnLibAlbumSort"',
+            'function pickLibSort(k)',
             "openMusicSettings('music'",
             "library: '",
         ):

@@ -24,6 +24,12 @@ if os.path.isdir('/opt/thinksmart-addons/vendor'):
 
 from aiohttp.test_utils import TestClient, TestServer
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 E = os.environ.get
 ROOT = pathlib.Path(E('R86_ROOT') or E('STAGE_ROOT') or '/')
 
@@ -443,7 +449,7 @@ class TestQqMusicAirPlayR86(unittest.TestCase):
         self.assertIn('def pause_conflicting_media(force: bool = False)', self.ap_src)
         self.assertIn('pause_conflicting_media(force=True)', self.ap_src)
 
-        qq_html = _p('/usr/local/share/thinksmart-qqmusic/index.html').read_text('utf-8')
+        qq_html = music_page(_p('/usr/local/share/thinksmart-qqmusic/index.html'))
         for marker in ('function packPlayTracks', 'favRetryAfter', 'radioDspBusy', 'clearPendingSeek();'):
             self.assertIn(marker, qq_html)
 

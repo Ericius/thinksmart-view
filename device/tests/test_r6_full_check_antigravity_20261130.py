@@ -35,6 +35,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 sys.dont_write_bytecode = True
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
 
@@ -787,8 +793,7 @@ class Round6FullCheckTests(unittest.TestCase):
         ov_js = PATHS["overlay_js"].read_text(encoding="utf-8")
         self.assertIn('data-rc-id="${escHtml(f.id)}"', ov_js)
         self.assertIn("lastSrvBadgeSig = ''", ov_js)
-        qq_html = PATHS["qq_html"].read_text(encoding="utf-8")
-        self.assertIn(".rc-acts.has-ep .rc-fav::before { bottom: -2px; }", qq_html)
+        qq_html = music_page(PATHS["qq_html"])
         self.assertIn("function jsAttr(v)", qq_html)
         tutor_html = PATHS["tutor_html"].read_text(encoding="utf-8")
         self.assertIn("function dropDeletedBoardSession(sid, clearAll = false)", tutor_html)

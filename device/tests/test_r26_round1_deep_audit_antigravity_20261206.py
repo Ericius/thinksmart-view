@@ -17,6 +17,12 @@ import types
 import unittest
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 HERE = pathlib.Path(__file__).resolve().parent
 IS_REPO = (HERE.parent / "home" / "thinksmart-home.py").is_file()
 DEV_DIR = HERE.parent if IS_REPO else None
@@ -185,8 +191,8 @@ class TestRound1DeepAudit(unittest.TestCase):
         self.assertIn("local_pages = ['http://127.0.0.1/*', 'http://localhost/*']", src)
 
     def test_04_qqmusic_toplist_origin_and_etag_matches(self):
-        q_html = _resolve("/usr/local/share/thinksmart-qqmusic/index.html", "qqmusic/web/index.html").read_text("utf-8")
-        self.assertIn("async function loadToplist(topId, btnEl, forceRefresh = false)", q_html)
+        q_html = music_page(_resolve("/usr/local/share/thinksmart-qqmusic/index.html", "qqmusic/web/index.html"))
+        self.assertIn("async function loadToplist(topId, forceRefresh = false)", q_html)
         self.assertIn("e.origin === PO && e.data", q_html)
 
         q_py = _resolve("/usr/local/bin/thinksmart-qqmusic.py", "qqmusic/thinksmart-qqmusic.py").read_text("utf-8")

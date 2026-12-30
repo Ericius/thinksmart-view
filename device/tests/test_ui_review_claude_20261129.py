@@ -63,7 +63,6 @@ class MusicServerTests(unittest.TestCase):
         q = QQ_HTML.read_text('utf-8')
         css = _layer(q, '2026-11-29 Claude')
         self.assertIn('.prog-track::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; bottom: -8px; }', css)
-        self.assertIn('.pl-cover .cnt { font-size: 15px; }', css)
 
     def test_server_header(self):
         m = MON_HTML.read_text('utf-8')

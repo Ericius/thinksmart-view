@@ -15,6 +15,12 @@ import types
 import unittest
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 if os.path.isdir('/opt/thinksmart-addons/vendor'):
     sys.path.insert(0, '/opt/thinksmart-addons/vendor')
 
@@ -194,11 +200,10 @@ class TestQqMusicR82(unittest.TestCase):
         self.assertLess(wt_idx, hk_idx)
 
     def test_qq_html_fixes_and_contracts(self):
-        html = _p('/usr/local/share/thinksmart-qqmusic/index.html').read_text('utf-8')
+        html = music_page(_p('/usr/local/share/thinksmart-qqmusic/index.html'))
         self.assertIn('curKey === key', html)
         self.assertIn('favMid = \'\';\n    favLiked = null;', html)
         self.assertIn('prevRadioId', html)
-        self.assertIn('#myPlaylistChips .pl-card[data-plid="dir_201"] .cnt', html)
         self.assertIn('volDragPid', html)
         self.assertIn("if (e.type === 'pointerup')", html)
         self.assertIn("addEventListener('lostpointercapture', endRange, true);", html)

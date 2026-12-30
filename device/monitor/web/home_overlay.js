@@ -2467,7 +2467,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
         return;
       }
       if (d?.ts === 'sub' && d.cmd === 'saverHold') {       // 扫码登录、静默伴写：看着屏幕但不会去碰它，先不进屏保
-        matchedSub.saverHold = !!d.on;
+        matchedSub.saverHold = d.on === 'photo' ? 'photo' : !!d.on;      // 'photo'：放着歌的全屏播放页，和电子相框一样不进屏保、到点照样息屏
         if (typeof window.__tsSyncScreensaver === 'function') window.__tsSyncScreensaver();
         return;
       }
@@ -4636,8 +4636,9 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       (cfg.scheduled === undefined && !!svHold.gallery && svStyleNow() !== 'market'));
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
-    svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
-    if (!svHoldWanted && homeVisNow && svHold.photo && cfg.scheduled !== undefined) svHoldWanted = 'photo';
+    const subHold = subOpen && activeSub ? activeSub.saverHold : false;
+    svHoldWanted = homeHold || !!subHold && subHold !== 'photo';
+    if (!svHoldWanted && (homeVisNow && svHold.photo || subHold === 'photo') && cfg.scheduled !== undefined) svHoldWanted = 'photo';
     svHoldWhy = !homeHold ? 'page' : svHold.focus ? 'focus' : 'muse';
     svSyncHold();
     let want = false, blankDim = false;

@@ -30,6 +30,12 @@ import types
 import unittest
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file, or loaded by the path from another test
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    from music_page import music_page
+
 sys.dont_write_bytecode = True
 
 DEV = pathlib.Path(__file__).resolve().parent.parent
@@ -53,7 +59,7 @@ def path_of(key):
 
 
 def read(key):
-    src = path_of(key).read_text('utf-8')
+    src = music_page(path_of(key)) if key == 'qq' else path_of(key).read_text('utf-8')
     lazy = {'v2js': 'settings_base.js', 'v2html': 'settings.html'}.get(key)
     return src + path_of(key).with_name(lazy).read_text('utf-8') if lazy else src
 

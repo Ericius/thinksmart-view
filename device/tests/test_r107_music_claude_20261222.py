@@ -66,6 +66,12 @@ for _p in (str(HERE), str(DEV / 'system' / 'bin') if IN_REPO else '/usr/local/bi
 from test_r101_photo_frame_claude_20261222 import fn, run_js  # noqa: E402
 
 try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
+try:
     from aiohttp.test_utils import TestClient, TestServer
 except Exception:       # pragma: no cover
     TestClient = TestServer = None
@@ -77,7 +83,7 @@ def path_of(key):
 
 
 def text_of(key):
-    return path_of(key).read_text('utf-8')
+    return music_page(path_of(key)) if key == 'page' else path_of(key).read_text('utf-8')
 
 
 _CFG = tempfile.TemporaryDirectory()
@@ -1044,7 +1050,7 @@ const renderSongRows = (ts, box) => { drawn.push(ts.length); $(box).innerHTML = 
 const plTracksCache = new Map(), topTracksCache = new Map(), toplistMeta = {};
 let myPlaylists = [{ id: '7', name: '长歌单', count: 1300 }], mySubsonicPlaylists = [], myPlaylistSongs = [], selectedPlId = '', plReqSeq = 0, toplistTracks = [];
 let selectedTopId = 26, topReqSeq = 0, topLoading = false;
-const updateMineBackBtn = () => {}, three = [{ mid: 'a' }, { mid: 'b' }, { mid: 'c' }], gone = new Error('连不上 QQ 音乐，请检查大屏的网络');
+const qqListOf = k => myPlaylists.find(p => String(p.id) === k), three = [{ mid: 'a' }, { mid: 'b' }, { mid: 'c' }], gone = new Error('连不上 QQ 音乐，请检查大屏的网络');
 """
 
     def test_a_playlist_is_loaded_again_by_itself(self):
@@ -1052,13 +1058,13 @@ const updateMineBackBtn = () => {}, three = [{ mid: 'a' }, { mid: 'b' }, { mid: 
 (async () => {
   const r = {}, box = () => $('myPlaylistSongsBox').innerHTML;
   answers = [gone, new Error('HTTP 500'), { ok: true, tracks: three, max: 1000 }];
-  await selectMyPlaylist('7', '', null); r.first = box(); r.wait = timers.map(t => t[1]);
+  await selectMyPlaylist('7'); r.first = box(); r.wait = timers.map(t => t[1]);
   await tick(); r.second = box();
   active = false; await tick(); r.hidden = calls.length; active = true;
   await tick(); r.third = box(); r.sub = $('curPlSub').textContent; r.left = timers.length; r.calls = calls.length;
   answers = [gone, { ok: true, tracks: three }];
-  await selectMyPlaylist('8', '', null);
-  await selectMyPlaylist('9', '', null); await tick(); r.other = calls.slice(-2);      // another list was opened: the first is not asked for again
+  await selectMyPlaylist('8');
+  await selectMyPlaylist('9'); await tick(); r.other = calls.slice(-2);      // another list was opened: the first is not asked for again
   globalThis.out = r;
 })();""", self.LISTS)
         self.assertIn('连不上 QQ 音乐，请检查大屏的网络<br>稍后会自己再试', got['first'])
@@ -1073,7 +1079,7 @@ const updateMineBackBtn = () => {}, three = [{ mid: 'a' }, { mid: 'b' }, { mid: 
 (async () => {
   const r = {}, box = () => $('toplistSongs').innerHTML;
   answers = [gone, { ok: true, tracks: three, toplists: [] }];
-  await loadToplist(62, null); r.first = box(); r.loading = topLoading;
+  await loadToplist(62); r.first = box(); r.loading = topLoading;
   await tick(); r.second = box(); r.left = timers.length;
   globalThis.out = r;
 })();""", self.LISTS)
@@ -1095,7 +1101,7 @@ globalThis.out = [none, early, did];""")
 
     def test_words_on_the_page(self):
         s = self.src
-        for want in ("`没有找到「${q}」，换个歌名或歌手试试`", "现在连不上，没搜到那边的歌", "libTracks.length ? '，更多请搜索' : ''", "favHud(`《${st.skipped.title}》没放："):
+        for want in ("`没有找到「${q}」，换个歌名或歌手试试`", "现在连不上，没搜到那边的歌", "myUsbMax && !libFolder ? '，更多请搜索' : ''", "favHud(`《${st.skipped.title}》没放："):
             self.assertIn(want, s)
         for gone in ('歌单加载失败，请稍后再试', '榜单加载失败，请稍后再试', '搜索失败，请稍后再试'):
             self.assertNotIn(gone, s)

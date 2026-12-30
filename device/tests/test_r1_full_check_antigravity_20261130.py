@@ -27,6 +27,12 @@ import time
 import unittest
 from pathlib import Path
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 if os.path.isdir('/opt/thinksmart-addons/vendor'):
     sys.path.insert(0, '/opt/thinksmart-addons/vendor')
 
@@ -132,7 +138,7 @@ class TestMonitorHomeMusicFixes(unittest.TestCase):
         self.assertIn('playing = !!(amb || (m.playing && !m.paused))', ov)
         self.assertIn('<div class="rc mus">', ov)
 
-        qq = _resolve('/usr/local/share/thinksmart-qqmusic/index.html', 'qqmusic/web/index.html').read_text('utf-8')
+        qq = music_page(_resolve('/usr/local/share/thinksmart-qqmusic/index.html', 'qqmusic/web/index.html'))
         self.assertIn('.main-ctrls { position: relative; z-index: 3; }', qq)
 
         hm = _resolve('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html').read_text('utf-8')

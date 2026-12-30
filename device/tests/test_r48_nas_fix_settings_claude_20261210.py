@@ -16,6 +16,12 @@ import time
 import unittest
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 DEV = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -322,7 +328,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(got, [c[2:] for c in cases])
 
     def test_pages_open_each_other_at_the_right_source(self):
-        s, app, qq = (V2 / 'settings.js').read_text('utf-8'), (V2 / 'app.js').read_text('utf-8'), QQ_HTML.read_text('utf-8')
+        s, app, qq = (V2 / 'settings.js').read_text('utf-8'), (V2 / 'app.js').read_text('utf-8'), music_page(QQ_HTML)
         self.assertIn("'ts-settings-part'", app)
         self.assertIn("addEventListener('ts-settings-part'", s)
         self.assertIn('`${section}:${nasSource}`', qq)

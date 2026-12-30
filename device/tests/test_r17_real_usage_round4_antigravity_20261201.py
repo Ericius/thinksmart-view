@@ -23,6 +23,12 @@ import sys
 import types
 import unittest
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 THIS_FILE = pathlib.Path(__file__).resolve()
 IS_REPO = THIS_FILE.parent.name == "tests" and THIS_FILE.parent.parent.name == "device"
 REPO_ROOT = THIS_FILE.parent.parent.parent if IS_REPO else None
@@ -164,7 +170,7 @@ class TestRound4RealUsageFixes(unittest.TestCase):
         set_js = _resolve_file("/opt/thinksmart/client/current/web/v2/settings.js", "xiaozhi-client/web/v2/settings.js").read_text(encoding="utf-8")
         kb_js = _resolve_file("/usr/local/share/thinksmart-kiosk/keyboard.js", "kiosk/web/keyboard.js").read_text(encoding="utf-8")
         ov_js = _resolve_file("/usr/local/share/thinksmart-monitor/home_overlay.js", "monitor/web/home_overlay.js").read_text(encoding="utf-8")
-        qq_html = _resolve_file("/usr/local/share/thinksmart-qqmusic/index.html", "qqmusic/web/index.html").read_text(encoding="utf-8")
+        qq_html = music_page(_resolve_file("/usr/local/share/thinksmart-qqmusic/index.html", "qqmusic/web/index.html"))
         hm_html = _resolve_file("/usr/local/share/thinksmart-home/index.html", "home/web/index.html").read_text(encoding="utf-8")
         tu_html = _resolve_file("/usr/local/share/thinksmart-tutor/index.html", "tutor/web/index.html").read_text(encoding="utf-8")
         mb_html = _resolve_file("/usr/local/share/thinksmart-tutor/mobile.html", "tutor/web/mobile.html").read_text(encoding="utf-8")

@@ -12,6 +12,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 TESTS_DIR = Path(__file__).resolve().parent
 IS_REPO = (TESTS_DIR.parent / 'kiosk' / 'web' / 'keyboard.js').is_file()
 DEV_DIR = TESTS_DIR.parent if IS_REPO else None
@@ -91,7 +97,7 @@ class KeyboardJitterRegressionTests(unittest.TestCase):
         cls.app_js = _path('/opt/thinksmart/client/current/web/v2/app.js', 'xiaozhi-client/web/v2/app.js').read_text(encoding='utf-8')
         cls.welcome = _path('/usr/local/share/thinksmart-kiosk/welcome.html', 'kiosk/web/welcome.html').read_text(encoding='utf-8')
         cls.home = _path('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html').read_text(encoding='utf-8')
-        cls.qq = _path('/usr/local/share/thinksmart-qqmusic/index.html', 'qqmusic/web/index.html').read_text(encoding='utf-8')
+        cls.qq = music_page(_path('/usr/local/share/thinksmart-qqmusic/index.html', 'qqmusic/web/index.html'))
         cls.tutor = _path('/usr/local/share/thinksmart-tutor/index.html', 'tutor/web/index.html').read_text(encoding='utf-8')
 
     def test_01_keyboard_touch_and_layer_stability(self):

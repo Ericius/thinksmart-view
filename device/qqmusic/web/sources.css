@@ -1,0 +1,183 @@
+/* 音乐页四个来源的统一排版（2026-12-29 Claude r145）
+   左边选来源，上面一行选分组，下面一面封面墙；点封面看里面的歌，点封面上的播放键直接放。
+   颜色一律用页面已有的变量，五套主题的深浅色都跟着走；页面固定 1280×800 / 800×1280，全部整数像素。 */
+
+/* 左边一列：四个来源大一点，搜索用一条短线隔开 */
+.rail .src-btn { min-height: 74px; gap: 5px; }
+.rail .src-btn svg.i { width: 27px; height: 27px; }
+.rail > .home-btn:first-child { margin-bottom: 10px; }
+.src-rule { width: 40px; height: 1px; margin: 7px 0; background: var(--line); flex: none; }
+.src-now { position: absolute; top: 9px; right: 9px; display: none; gap: 2px; align-items: flex-end; height: 13px; }
+.src-now b { width: 3px; height: 9px; border-radius: 2px; background: currentColor; }
+.src-now b:nth-child(1) { height: 7px; }
+.src-now b:nth-child(2) { height: 13px; }
+.src-btn.now .src-now { display: flex; }
+.src-btn.now:not(.active) .src-now { color: var(--green); }
+
+/* 播放栏上的播放列表按钮：带首数，打开时亮着 */
+.main-ctrls .ctrl-btn { position: relative; }
+.main-ctrls .tab-badge { top: -4px; right: -8px; height: 24px; min-width: 28px; padding: 0 7px; font-size: 15px; line-height: 24px; border-radius: 12px; }
+.main-ctrls .tab-badge:empty { display: none; }
+.main-ctrls .ctrl-btn.small.on { background: #14291f; color: var(--green); box-shadow: inset 0 0 0 2px var(--green); }
+html[data-theme="light"] .main-ctrls .ctrl-btn.small.on { background: #c7dfda; }
+
+/* 上面一行：左边是分组，右边是这个来源自己的设置 */
+.src-top { display: flex; align-items: center; gap: 12px; height: 46px; margin-bottom: 16px; flex: none; min-width: 0; }
+.src-top .chip-scroll { flex: 0 1 auto; min-width: 0; margin: 0; }
+.src-top .chip { flex: none; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.src-top .chip-scroll.tight .chip { padding: 0 12px; }
+.src-me { flex: none; height: 46px; margin-left: auto; padding: 0 16px 0 12px; border: 0; border-radius: 23px; display: flex; align-items: center; gap: 8px; font: inherit; font-size: 18px; line-height: 24px; font-weight: 700; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.src-me:active { background: var(--panel-2); }
+.src-me svg.i { width: 24px; height: 24px; }
+
+/* 一个页面三种样子：封面墙（平时）/ 一个列表 / 账号、音效、来源这类设置页 */
+.src-view > :is(.src-hd, .song-list, .src-own) { display: none; }
+.src-view[data-page="list"] > .src-hd { display: flex; }
+.src-view[data-page="list"] > .song-list { display: flex; }
+.src-view[data-page="own"] > .src-own { display: flex; }
+.src-view[data-page="flat"] > :is(.src-hd, .song-list) { display: flex; }      /* 只有一层：没有可以返回的地方 */
+.src-view[data-page="flat"] > .src-hd > :is(.src-back, .src-box) { display: none; }
+.src-view[data-page] > .src-wall { display: none; }
+:is(.src-top, .src-hd)[hidden], :is(.src-top, .src-hd, .src-acts) [hidden] { display: none; }
+
+/* 封面墙：横竖屏都是一行四个 */
+.src-wall { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; scrollbar-width: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 16px; align-content: start; padding: 0 0 22px; }
+.src-wall::-webkit-scrollbar { width: 0; display: none; }
+.src-tile { min-width: 0; cursor: pointer; touch-action: manipulation; content-visibility: auto; contain-intrinsic-size: auto 174px; }
+.src-box { position: relative; display: block; aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: var(--panel-2); }
+.src-cov { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; cursor: pointer; }
+.src-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.src-tile:active .src-box { opacity: .82; }
+.src-play { position: absolute; right: 8px; bottom: 8px; z-index: 2; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(12, 16, 26, .55); color: #fff; cursor: pointer; }
+.src-play::before { content: ""; position: absolute; inset: -8px; }
+.src-play:active { background: rgba(12, 16, 26, .82); }
+.src-play svg { width: 20px; height: 20px; fill: currentColor; margin-left: 2px; }
+.src-play svg.pause { display: none; margin-left: 0; }
+.src-tile.on.run .src-play svg.go { display: none; }
+.src-tile.on.run .src-play svg.pause { display: block; }
+.src-tile.busy .src-play svg { opacity: 0; }
+.src-tile.busy .src-play::after { content: ""; width: 20px; height: 20px; grid-area: 1 / 1; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .35); border-top-color: #fff; animation: srcTurn .9s steps(12) infinite; }
+.src-play > svg { grid-area: 1 / 1; }
+@keyframes srcTurn { to { transform: rotate(360deg); } }
+.src-tile > b { display: block; margin-top: 9px; font-size: 18px; line-height: 24px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-tile.on .src-box::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--green); pointer-events: none; }
+.src-tile.on > b { color: var(--green); }
+html[data-theme="light"] .src-tile.on > b { color: var(--green-2); }
+.src-tile > small { display: none; font-size: 16px; line-height: 22px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-wall > .list-more { grid-column: 1 / -1; }
+/* 专辑也可以排成一行一张 */
+.src-wall.rows { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.src-wall.rows > .src-tile { position: relative; display: grid; grid-template-columns: 60px minmax(0, 1fr) 60px; column-gap: 16px; align-content: center; min-height: 78px; border-bottom: 1px solid var(--line); contain-intrinsic-size: auto 78px; }
+.src-wall.rows > .src-tile > .src-box { position: static; grid-row: 1 / 3; width: 60px; border-radius: 12px; overflow: visible; background: none; }
+.src-wall.rows .src-cov { left: 0; top: 9px; right: auto; bottom: auto; width: 60px; height: 60px; border-radius: 12px; overflow: hidden; }
+.src-wall.rows .src-play { right: 6px; bottom: 17px; background: var(--panel-2); color: var(--text); }
+.src-wall.rows > .src-tile > b { grid-column: 2; margin: 0; align-self: end; line-height: 26px; }
+.src-wall.rows > .src-tile > b:last-child { grid-row: 1 / 3; align-self: center; }
+.src-wall.rows > .src-tile > small { display: block; grid-column: 2; align-self: start; }
+.src-wall.rows > .src-tile.on > .src-box::after { display: none; }
+.src-wall.rows .src-art > em { inset: 0; display: grid; place-content: center; text-align: center; font-size: 22px; line-height: 26px; letter-spacing: 0; }
+.src-wall.rows .src-art > svg { left: 24%; top: 24%; width: 52%; height: 52%; }
+#libContentBox .nas-pill { display: none; }      /* 上面一行已经写着是哪边的歌 */
+
+/* 自己画的封面：图案，或者两三个大字 */
+.src-art { position: absolute; inset: 0; color: #fff; }
+.src-art > svg { position: absolute; left: 16px; top: 16px; width: 44%; height: 44%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.src-art > svg.fill { fill: currentColor; stroke: none; }
+.src-art > em { position: absolute; left: 16px; top: 13px; right: 8px; text-align: left; font-style: normal; font-weight: 700; font-size: 40px; line-height: 48px; letter-spacing: 1px; white-space: nowrap; overflow: hidden; }
+.src-art > em.s { font-size: 32px; letter-spacing: 0; }
+.src-art > em small { display: block; font-size: 17px; line-height: 22px; letter-spacing: 0; opacity: .92; }
+.src-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(12, 16, 26, .5); }
+.src-prog i { display: block; height: 100%; background: #3ddc97; }
+
+/* 墙上没有东西时说一句话 */
+.src-msg { grid-column: 1 / -1; padding: 54px 24px; text-align: center; font-size: 18px; line-height: 28px; color: var(--muted); }
+.src-msg b { display: block; margin-bottom: 6px; font-size: 21px; line-height: 30px; color: var(--text); }
+.src-msg .btn-green, .src-msg .btn-ghost { margin: 18px 6px 0; display: inline-flex; }
+.src-tip { grid-column: 1 / -1; padding: 4px 2px 0; font-size: 17px; line-height: 24px; color: var(--muted); }
+
+/* 一个列表：返回、封面、名字、随机、播放全部 */
+.src-hd { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; flex: none; min-width: 0; }
+.src-back { width: 48px; height: 48px; padding: 0; border-radius: 50%; border: 0; background: var(--panel-2); color: var(--text); display: grid; place-items: center; flex: none; cursor: pointer; position: relative; }
+.src-back::before { content: ""; position: absolute; inset: -8px; }
+.src-back:active { opacity: .7; }
+.src-back svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.src-hd > .src-box { width: 76px; flex: none; border-radius: 14px; }
+.src-hd .src-art > em { inset: 0; display: grid; place-content: center; text-align: center; font-size: 26px; line-height: 30px; letter-spacing: 0; }
+.src-hd .src-art > em.s { font-size: 21px; }
+.src-hd .src-art > em small { font-size: 15px; line-height: 18px; }
+.src-hd .src-art > svg { left: 24%; top: 24%; width: 52%; height: 52%; }
+.src-hd > .t { flex: 1; min-width: 0; }
+.src-hd > .t b { display: block; font-size: 25px; line-height: 32px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-hd > .t span { display: block; font-size: 17px; line-height: 24px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-hd > .t span:empty { display: none; }
+.src-hd > :is(.btn-green, .btn-ghost) { height: 48px; flex: none; }
+.src-hd > .btn-icon { width: 48px; padding: 0; }
+.src-acts { display: none; gap: 10px; margin: -2px 0 12px; flex: none; }
+.src-view[data-page="list"] > .src-acts { display: flex; }
+
+/* 账号、音效、来源 */
+.src-own { flex: 1; min-height: 0; flex-direction: column; overflow-y: auto; scrollbar-width: none; padding-bottom: 14px; }
+.src-own::-webkit-scrollbar { width: 0; display: none; }
+.src-card { flex: none; background: var(--panel); border-radius: 22px; padding: 20px 22px; margin-bottom: 14px; }
+.src-card h4 { margin: 0 0 14px; font-size: 19px; line-height: 26px; font-weight: 700; color: var(--text); }
+.src-card p { margin: -8px 0 14px; font-size: 17px; line-height: 24px; color: var(--muted); }
+.src-who { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; min-width: 0; }
+.src-who .ava { width: 68px; height: 68px; border-radius: 50%; background: var(--panel-2); color: var(--text); display: grid; place-items: center; flex: none; overflow: hidden; }
+.src-who .ava svg.i { width: 34px; height: 34px; }
+.src-who .ava img { width: 100%; height: 100%; object-fit: cover; }
+.src-who .t { flex: 1; min-width: 0; }
+.src-who .t b { display: block; font-size: 23px; line-height: 30px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-who .t span { display: block; font-size: 17px; line-height: 24px; color: var(--muted); }
+.src-opts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+.src-opts > button { height: 52px; min-width: 0; padding: 0 6px; border-radius: 16px; font: inherit; font-size: 18px; line-height: 24px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.src-opts > button svg.i { width: 21px; height: 21px; flex: none; }
+.src-sw { display: flex; align-items: center; gap: 14px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 19px; line-height: 26px; font-weight: 700; text-align: left; cursor: pointer; }
+.src-sw > span { flex: 1; min-width: 0; }
+.src-sw > i { width: 62px; height: 36px; border-radius: 18px; background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line); position: relative; flex: none; }
+.src-sw > i::after { content: ""; position: absolute; left: 4px; top: 4px; width: 28px; height: 28px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); }
+.src-sw.on > i { background: var(--green); box-shadow: none; }
+.src-sw.on > i::after { left: 30px; }
+.src-place { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 6px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.src-place:first-of-type { border-top: 0; }
+.src-place > svg.i { width: 27px; height: 27px; flex: none; color: var(--muted); }
+.src-place .t { flex: 1; min-width: 0; }
+.src-place .t b { display: block; font-size: 19px; line-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-place .t span { display: block; font-size: 16px; line-height: 22px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-place .t span.bad { color: var(--gold); }
+.src-place > em { font-style: normal; font-size: 17px; line-height: 24px; color: var(--muted); flex: none; }
+
+/* 扫码：二维码直接在这个来源里，和别的内容一样居中 */
+.src-qr { display: grid; justify-items: center; text-align: center; gap: 14px; padding: 26px 22px; }
+.src-qr .code { width: 236px; height: 236px; padding: 12px; border-radius: 20px; background: #fff; display: grid; place-items: center; color: #333; font-size: 17px; line-height: 24px; }
+.src-qr .code img { width: 212px; height: 212px; display: block; }
+.src-qr b { font-size: 21px; line-height: 30px; color: var(--text); }
+.src-qr span { font-size: 17px; line-height: 24px; color: var(--muted); }
+
+/* 搜索结果里写清是哪边的歌 */
+.src-tag { flex: none; display: inline-block; margin-right: 7px; padding: 0 7px; border-radius: 6px; font-size: 15px; line-height: 20px; font-weight: 700; background: var(--panel-2); color: var(--muted); }
+.st-row > .src-box { width: 50px; border-radius: 11px; flex: none; }
+.st-row .src-art > em { inset: 0; display: grid; place-content: center; text-align: center; font-size: 19px; line-height: 24px; letter-spacing: 0; }
+.st-row .src-art > em.s { font-size: 15px; }
+.st-row .src-art > em small { display: none; }
+.st-row .row-dur:not(.live-tag) { color: var(--muted); }
+#searchSongs:empty { display: none; }      /* 还没搜的时候整页都给歌手 */
+
+/* 列表右边的滚动条：浅色里原来是深色的一条 */
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(24, 25, 27, .18); }
+html[data-vista] ::-webkit-scrollbar-thumb { background: var(--vs-ctl2); }
+
+/* 光谱、窗景 */
+html[data-spectrum] body .src-card { background: var(--card); }
+html[data-spectrum] body :is(.btn-voice, .rep-mark) { background: var(--sp-tint); color: var(--sp-ink); }
+html[data-spectrum]:root .main-ctrls .ctrl-btn.small.on { background: var(--sp-tint); color: var(--sp-ink); box-shadow: inset 0 0 0 2px var(--line); }
+html[data-vista] body .src-card { background: none; border-radius: 0; padding: 14px 6px 18px; margin-bottom: 0; }
+html[data-vista] body .src-card + .src-card { border-top: 1px solid var(--vs-line); }
+html[data-vista] body .src-top .chip-scroll { margin-bottom: 0; }
+html[data-vista]:root .main-ctrls .ctrl-btn.small.on { background: var(--vs-on); color: var(--vs-onk); box-shadow: none; }
+html[data-vista] body .src-opts > button { border-radius: 24px; }
+html[data-vista][data-theme="light"] .src-tile.on > b { color: var(--vs-1); }
+
+@media (orientation: portrait) {
+  .rail .src-btn { min-height: 86px; }
+  .src-rule { margin: 12px 0; }
+}

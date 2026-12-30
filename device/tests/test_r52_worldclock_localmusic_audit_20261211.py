@@ -28,6 +28,12 @@ if '/usr/local/bin' not in sys.path:
 import thinksmart_plugins
 from aiohttp.test_utils import AioHTTPTestCase
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 HOME_PY = pathlib.Path('/usr/local/bin/thinksmart-home.py')
 HOME_HTML = pathlib.Path('/usr/local/share/thinksmart-home/index.html')
 STUDY_JS = pathlib.Path('/usr/local/share/thinksmart-home/study_tools.js')
@@ -413,11 +419,11 @@ class LocalMusicR52Tests(AioHTTPTestCase):
             self.assertEqual(played[-1][0]['title'], '两只老虎')
 
     def test_04_frontend_whitelists_and_admin_usb_touch(self):
-        qq_html = QQ_HTML.read_text('utf-8')
+        qq_html = music_page(QQ_HTML)
         home_html = HOME_HTML.read_text('utf-8')
         self.assertIn('/api/music/local/cover/', qq_html.replace('\\/', '/'))
         self.assertIn('refresh_local=1', qq_html)
-        self.assertIn("['local', '只搜 本地/U盘']", qq_html)
+        self.assertIn("['local', '本机']", qq_html)
         self.assertIn('local\\/cover\\/', home_html)
         self.assertIn('source=(?:subsonic|fnmusic|smb)', home_html)
 

@@ -11,6 +11,12 @@ import unittest
 import urllib.error
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DEV = REPO / 'device'
 
@@ -308,7 +314,7 @@ class TestBatch3VoiceClientMuseHomeAdmin(unittest.TestCase):
 class TestBatch4TouchscreenUiAndOverlay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = (DEV / 'qqmusic/web/index.html').read_text(encoding='utf-8')
+        cls.html = music_page(DEV / 'qqmusic/web/index.html')
         cls.ko = (DEV / 'qqmusic/web/kiosk_overlay.js').read_text(encoding='utf-8')
 
     def test_p0_touchscreen_search_controls_pointer_handling(self):
@@ -334,7 +340,7 @@ class TestBatch4TouchscreenUiAndOverlay(unittest.TestCase):
         self.assertIn("_qqEtagCache.delete('localLibrary');", self.html)
         self.assertIn('html.tskb-open #searchSongs, html.tskb-open #singerGrid { padding-bottom: var(--tskb-height, 316px); }', self.html)
 
-        self.assertIn('esc(a.year)', self.html)
+        self.assertIn('sub: [a.artist, a.year, ', self.html)          # srcTile escapes what it is given (test_r145)
         self.assertIn('function safeQrImg(', self.html)
         self.assertIn("const qrSrc = safeQrImg(res.qr_img || '');", self.html)
 
@@ -342,14 +348,14 @@ class TestBatch4TouchscreenUiAndOverlay(unittest.TestCase):
         self.assertIn('if (seq !== volReqSeq) return;', self.html)
         self.assertIn('function clearListRetryTimers()', self.html)
         self.assertIn("setListEmpty(document.getElementById('radioEpList'), '');", self.html)
-        self.assertIn("let subActiveAlbumNameBySrc = { subsonic: '', fnmusic: '', smb: '' };", self.html)
+        self.assertIn("let libNasViewBySrc = { subsonic: '', fnmusic: '', smb: '' };", self.html)
         self.assertIn("if (!res || res.ok === false) throw new Error((res && res.error) || 'search failed');", self.html)
         self.assertIn('.song-row.playing .row-title', self.html)
         self.assertIn('#radioChips .chip.active', self.html)
         self.assertNotIn('.song-row.playing .row-name', self.html)
         self.assertNotIn('void el.offsetWidth', self.html)
         self.assertIn('clamp(480px, 42vw, 720px)', self.html)
-        self.assertIn('repeat(auto-fill, minmax(280px, 1fr))', self.html)
+        self.assertIn('.src-wall { ', self.html)
 
     def test_kiosk_overlay_plugin_enforcement(self):
         self.assertGreaterEqual(self.ko.count('window.__tsPlugins && window.__tsPlugins.qqmusic === false'), 5)

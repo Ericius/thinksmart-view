@@ -36,6 +36,12 @@ import sys
 import tempfile
 import unittest
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 sys.dont_write_bytecode = True
 ROOT = os.environ.get('KBD_ROOT')
 HERE = pathlib.Path(__file__).resolve().parent.parent   # 仓库的 device/
@@ -65,7 +71,7 @@ def path_of(key):
 
 
 def read(key):
-    return path_of(key).read_text('utf-8')
+    return music_page(path_of(key)) if key == 'qq' else path_of(key).read_text('utf-8')
 
 
 GI_EVAL = """

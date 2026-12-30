@@ -16,6 +16,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 _CAND_DEV = Path(__file__).resolve().parent.parent
 REPO_DEV = _CAND_DEV if (_CAND_DEV / 'home' / 'thinksmart-home.py').exists() else Path('/nonexistent')
 IS_DEVICE = Path('/usr/local/bin/thinksmart-home.py').exists() and not REPO_DEV.exists()
@@ -350,7 +356,7 @@ print('R59_CLIENT_WEB_OK')
         self.assertIn("request.query.get('city') or '').strip()[:40]", web_src)
 
         # 5) QQMusic #btnRadioDsp CSS specificity fixed
-        qq_html = QQMUSIC_HTML.read_text('utf-8')
+        qq_html = music_page(QQMUSIC_HTML)
         self.assertIn('.radio-dsp-pill, #btnRadioDsp {', qq_html)
 
         # 6) OTA shared module maps cover intercom, qqmusic, and lunar_python

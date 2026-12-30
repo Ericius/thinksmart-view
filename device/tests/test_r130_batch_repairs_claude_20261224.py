@@ -33,6 +33,12 @@ from test_r121_photo_batch_claude_20261224 import DEV, IN_REPO, load_admin  # no
 from aiohttp import web  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request  # noqa: E402
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 PATHS = {
     'market': ('/usr/local/share/thinksmart-home/market.html', 'home/web/market.html'),
     'home': ('/usr/local/share/thinksmart-home/index.html', 'home/web/index.html'),
@@ -46,7 +52,8 @@ PATHS = {
 def read(key, _seen={}):
     if key not in _seen:
         live, repo = PATHS[key]
-        _seen[key] = (DEV / repo if IN_REPO else Path(live)).read_text('utf-8')
+        p = DEV / repo if IN_REPO else Path(live)
+        _seen[key] = music_page(p) if key == 'music' else p.read_text('utf-8')
     return _seen[key]
 
 

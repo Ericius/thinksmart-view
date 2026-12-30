@@ -46,6 +46,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 sys.dont_write_bytecode = True
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
 
@@ -787,7 +793,7 @@ class Round8FullCheckTest(unittest.TestCase):
         self.assertIn("const nyLunar = res.next_yearly_lunar_label || res.lunar_label;", home_html)
 
         # 3) QQMusic syncAccountPlaylists -> loadMine(true, true) -> ?refresh=1
-        qq_html = PATHS["qqmusic_html"].read_text(encoding="utf-8")
+        qq_html = music_page(PATHS["qqmusic_html"])
         self.assertIn("async function loadMine(forceRefresh = false, cloudRefresh = false)", qq_html)
         self.assertIn("await loadMine(true, true);", qq_html)
         # 2026-12-08 Claude：歌单接口多带 nas=0，刷新仍是 refresh=1，断言跟着改

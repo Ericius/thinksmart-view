@@ -26,6 +26,12 @@ import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 E = os.environ.get
 ROOT = pathlib.Path(E('R87_ROOT') or E('STAGE_ROOT') or '/')
 
@@ -803,7 +809,7 @@ class TestFrontendScriptsR87(unittest.TestCase):
         self.assertIn('pendingOpenAt', ko)
         self.assertIn('tickDueAt = 0', ko)
 
-        qq_html = _p('/usr/local/share/thinksmart-qqmusic/index.html').read_text('utf-8')
+        qq_html = music_page(_p('/usr/local/share/thinksmart-qqmusic/index.html'))
         for tok in (
             'radioLoading = false', 'mineReqSeq++', 'loadingMine = false',
             '!state.ambient', 'progBase.playing = false', 'syncMusicTimers()',

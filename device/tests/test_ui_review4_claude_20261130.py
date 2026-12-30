@@ -56,8 +56,8 @@ class TutorTests(unittest.TestCase):
 class MusicTests(unittest.TestCase):
     def test_live_tag_14px(self):
         q = QQ_HTML.read_text('utf-8')
-        self.assertIn('.rc-pill { height: 22px; padding: 0 7px; font-size: 14px; line-height: 22px; }', q)
-        self.assertNotIn('.rc-pill { height: 22px; padding: 0 6px; font-size: 13px;', q)
+        self.assertNotIn('.rc-pill', q)          # r145: the radio wall is made of the same tiles as the other sources
+        self.assertIn('.row-dur.live-tag', q)
 
 
 if __name__ == '__main__':

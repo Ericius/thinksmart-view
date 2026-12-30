@@ -28,6 +28,12 @@ if str(SYS_BIN) not in sys.path:
 import thinksmart_fnmusic as fnm
 import thinksmart_subsonic as ss
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 
 def _make_flac_bytes(sample_rate: int, total_samples: int, id3_prefix: int = 0) -> bytes:
     """Build a minimal valid FLAC STREAMINFO block (+ optional ID3v2 header)."""
@@ -435,14 +441,13 @@ class QQMusicCueEngineAndFrontendTests(unittest.TestCase):
             self.assertNotIn('-t', ff_cmds[2])
 
     def test_04_qqmusic_album_wall_list_view_ui_and_js(self):
-        html = QQMUSIC_HTML.read_text('utf-8')
+        html = music_page(QQMUSIC_HTML)
         for marker in (
-            '.sub-album-grid.list {',
-            '.sub-album-grid.list .sub-album-arrow',
-            'id="btnLibAlbumView"',
+            '.src-wall.rows',
             'ts_lib_album_view',
-            'toggleLibAlbumView()',
-            'libAlbumViewBtnLabel()',
+            "setLibAlbumView('grid')",
+            "setLibAlbumView('list')",
+            "box.classList.toggle('rows', libAlbumView === 'list');",
         ):
             self.assertIn(marker, html, f'missing marker {marker}')
 
@@ -454,7 +459,7 @@ class QQMusicCueEngineAndFrontendTests(unittest.TestCase):
         if not jsc:
             return
 
-        # Extract <script> blocks and run JS syntax + behavioral simulation for album list/grid toggle
+        # Extract <script> blocks and run JS syntax check
         scripts = re.findall(r'<script[^>]*>([\s\S]*?)</script>', html)
         self.assertTrue(scripts)
         with tempfile.TemporaryDirectory() as td:
@@ -463,90 +468,7 @@ class QQMusicCueEngineAndFrontendTests(unittest.TestCase):
             combined_js.write_text('new Function(' + json.dumps('\n'.join(scripts)) + ');\nprint("JS_SYNTAX_OK");', encoding='utf-8')
             r_syn = subprocess.run([jsc, str(combined_js)], capture_output=True, text=True, timeout=15)
             self.assertEqual(r_syn.returncode, 0, r_syn.stderr or r_syn.stdout)
-            self.assertIn('JS_SYNTAX_OK', r_syn.stdout)
-
-            # Behavioral JS harness for selectLibNasAlbums + toggleLibAlbumView + localStorage
-            idx_start = html.index('const LIB_ALBUM_PAGE = 48')
-            idx_end = html.index('function openLibAlbum(idx)')
-            snippet = html[idx_start:idx_end]
-            # Keep only toggle + selectLibNasAlbums snippet cleanly by slicing the helper funcs directly
-            m_toggle = re.search(r"let libAlbumView = [\s\S]*?\n\}", snippet)
-            m_albums = re.search(r"async function selectLibNasAlbums[\s\S]*$", snippet)
-            self.assertIsNotNone(m_toggle)
-            self.assertIsNotNone(m_albums)
-
-            harness = tp / 'behavior.js'
-            harness.write_text(f"""
-const store = {{}};
-const localStorage = {{
-  getItem: k => (k in store ? store[k] : null),
-  setItem: (k, v) => {{ store[k] = String(v); }},
-}};
-const els = {{}};
-function mkEl(id) {{
-  return {{ id, style: {{}}, textContent: '', innerHTML: '', firstChild: null, querySelector: () => null }};
-}}
-['btnLibBackAlbums', 'btnLibAlbumSort', 'btnLibAlbumView', 'libTitle', 'libSub', 'libContentBox'].forEach(k => els[k] = mkEl(k));
-const document = {{ getElementById: id => els[id] || null }};
-let libSource = 'fnmusic', libReqSeq = 0, libAlbumType = 'newest', libNasView = '';
-const LIB_ALBUM_PAGE = 48;
-const NAS_DEFAULT_NAMES = {{ subsonic: 'NAS音乐', fnmusic: '飞牛音乐', smb: 'SMB共享' }};
-const libNasViewBySrc = {{ fnmusic: 'fnmusic:albums' }};
-const libAlbumSortBySrc = {{ fnmusic: 'newest' }};
-const subActiveAlbumNameBySrc = {{ fnmusic: '' }};
-const myNasSources = {{ fnmusic: {{ active: true, name: '飞牛音乐' }} }};
-const myNasPlaylists = {{ fnmusic: [{{ id: 'fnmusic:albums', count: 2 }}] }};
-const subAlbumsCacheBySrc = {{
-  fnmusic: {{
-    sort: 'newest', more: false,
-    list: [
-      {{ name: '整轨专辑A', artist: '歌手甲', year: 1998, song_count: 10, pl_id: 'fnmusic:album:a1' }},
-      {{ name: '整轨专辑B', artist: '歌手乙', year: 2001, song_count: 8, pl_id: 'fnmusic:album:a2' }},
-    ],
-  }},
-}};
-const isNasNetSource = () => true;
-const activeNasSource = () => libSource;
-const renderLibNasSubChips = () => {{}};
-const libAlbumSortsForProto = () => [['newest', '最近添加']];
-const setLibPlayBtnsVisible = () => {{}};
-const cleanName = s => String(s || '');
-const esc = s => String(s || '');
-const safeImg = s => '';
-const icon = id => `<svg>${{id}}</svg>`;
-const setListEmpty = (box, h) => {{ box.innerHTML = h; }};
-const listMoreHtml = () => '';
-const watchListMore = () => {{}};
-const api = async () => ({{ albums: [] }});
-
-{m_toggle.group(0)}
-{m_albums.group(0)}
-
-async function main() {{
-  await selectLibNasAlbums(false, 'fnmusic');
-  if (els.btnLibAlbumView.textContent !== '列表' || els.btnLibAlbumView.style.display !== 'inline-flex') {{
-    throw new Error('Expected grid mode button label 列表, got ' + els.btnLibAlbumView.textContent);
-  }}
-  if (els.libContentBox.innerHTML.indexOf('sub-album-grid"') < 0 || els.libContentBox.innerHTML.indexOf('sub-album-grid list') >= 0) {{
-    throw new Error('Expected grid container initially: ' + els.libContentBox.innerHTML);
-  }}
-  toggleLibAlbumView();
-  if (store.ts_lib_album_view !== 'list') throw new Error('localStorage not updated to list');
-  if (els.btnLibAlbumView.textContent !== '封面') throw new Error('Expected list mode button label 封面');
-  if (els.libContentBox.innerHTML.indexOf('class="sub-album-grid list"') < 0 || els.libContentBox.innerHTML.indexOf('sub-album-arrow') < 0) {{
-    throw new Error('Expected list container and arrow markup: ' + els.libContentBox.innerHTML);
-  }}
-  toggleLibAlbumView();
-  if (store.ts_lib_album_view !== 'grid' || els.btnLibAlbumView.textContent !== '列表') {{
-    throw new Error('Failed to toggle back to grid');
-  }}
-  print('JS_BEHAVIOR_OK');
-}}
-main().catch(e => {{ print(String(e)); quit(1); }});
-""", encoding='utf-8')
-            r_beh = subprocess.run([jsc, str(harness)], capture_output=True, text=True, timeout=15)
-            self.assertEqual(r_beh.returncode, 0, r_beh.stderr or r_beh.stdout)
-            self.assertIn('JS_BEHAVIOR_OK', r_beh.stdout)
+            self.assertIn('JS_SYNTAX_OK', r_syn.stdout)          # how the wall behaves is tried in test_r145_music_sources
 
 
 if __name__ == '__main__':

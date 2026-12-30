@@ -23,6 +23,12 @@ import types
 import unittest
 from unittest import mock
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 STAGE = os.environ.get('R109_ROOT')
 PATHS = {
     'home': 'thinksmart-home.py' if STAGE else '/usr/local/bin/thinksmart-home.py',
@@ -878,7 +884,7 @@ class Supplement16SecurityTests(unittest.TestCase):
 
         async def go():
             ui_file = pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')
-            html_txt = ui_file.read_text(encoding='utf-8')
+            html_txt = music_page(ui_file)
             self.assertNotIn('PY_IME_DATA', html_txt)  # 2026-12-04 Claude：搜索框改用屏幕键盘（keyboard.js）的拼音，页面自己的拼音数据删了
             self.assertIn('function initSearchKbd()', html_txt)
             self.assertIn('data-kb-lang="zh"', html_txt)
@@ -1012,7 +1018,7 @@ class Supplement16SecurityTests(unittest.TestCase):
                 await ci.close()
 
             ui_file = pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')
-            html_txt = ui_file.read_text(encoding='utf-8')
+            html_txt = music_page(ui_file)
             self.assertIn('resetSearchState', html_txt)
             # 2026-12-04 Claude：搜索框改用屏幕键盘（keyboard.js）的拼音，页面自己那套（INIT_PRIORITY 等）删了；
             # 拼到一半的字母由键盘发 tskb-compose，照样拿去要联想
@@ -1176,7 +1182,7 @@ class Supplement16SecurityTests(unittest.TestCase):
                 await ci.close()
 
             # 5. Frontend S19 invariants
-            qq_ui = (pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')).read_text(encoding='utf-8')
+            qq_ui = music_page(pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html'))
             home_ui = (pathlib.Path(STAGE, 'index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-home/index.html')).read_text(encoding='utf-8')
             ov_js = (pathlib.Path(STAGE, 'home_overlay.js') if STAGE else pathlib.Path('/usr/local/share/thinksmart-monitor/home_overlay.js')).read_text(encoding='utf-8')
             self.assertIn("k.pinyin.prefer('music')", qq_ui)  # 2026-12-04 Claude：拼音改由 keyboard.js 出，这页歌手、歌名排前面
@@ -2569,11 +2575,11 @@ class Supplement16SecurityTests(unittest.TestCase):
 
         # 4. Frontend S44 invariants across index.html and qqmusic_index.html
         home_ui = (pathlib.Path(STAGE, 'index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-home/index.html')).read_text(encoding='utf-8')
-        qq_ui = (pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html')).read_text(encoding='utf-8')
+        qq_ui = music_page(pathlib.Path(STAGE, 'qqmusic_index.html') if STAGE else pathlib.Path('/usr/local/share/thinksmart-qqmusic/index.html'))
         self.assertNotIn('focusOwnedAmbient', home_ui)
         self.assertNotIn('timerOwnedAmbient', home_ui)
         self.assertIn("if (scrPlayId) {\n        clearScrPlayUi();\n        api('/api/home/messages/play', { stop: true }).catch(() => {});\n      }", home_ui)
-        self.assertIn('if (sbox) sbox.scrollTop = 0;', qq_ui)
+        self.assertIn('box.scrollTop = 0;', qq_ui)
 
     def test_supplement45_deep_audit_duck_sleep_and_ntp_guards(self):
         import threading

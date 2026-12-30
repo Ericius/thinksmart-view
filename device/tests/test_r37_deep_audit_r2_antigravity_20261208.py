@@ -61,6 +61,12 @@ import thinksmart_ota as ota  # noqa: E402
 import thinksmart_plugins as plugins_mod  # noqa: E402
 import thinksmart_subsonic as subsonic  # noqa: E402
 
+try:
+    from .music_page import music_page
+except ImportError:      # run as a single file
+    from music_page import music_page
+
+
 
 def _load_mod(name: str, path: Path):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
@@ -453,7 +459,7 @@ class Round2NasAndFrontendTests(unittest.TestCase):
     def test_frontend_js_syntax_and_r2_markers(self):
         app_js = CLIENT_APP_JS.read_text(encoding='utf-8')
         set_js = CLIENT_SET_JS.read_text(encoding='utf-8')
-        qq_html = QQ_HTML.read_text(encoding='utf-8')
+        qq_html = music_page(QQ_HTML)
         adm_html = ADMIN_HTML.read_text(encoding='utf-8')
 
         self.assertIn('ts-ota-changed', app_js)
