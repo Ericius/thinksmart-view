@@ -158,7 +158,9 @@
       const offline=items.filter(x=>x.unavailable && !x.missing && !unknown(x.state)).length;
       const missing=absent>0 || offline>0 || (!lockEventOnly && items.some(x=>x.unavailable && x.domain!=='button'));
       const is_on=separate?channels.some(x=>x.is_on && !x.unavailable):e.is_on;
-      return {...e,name,primary:e,members:items,groupKind,key:g?.key?'d:'+g.key:'e:'+e.entity_id,channels,recipes:R?.suggestions(e),area:g?.area||'',separate,is_on,alert,down,missing,absent,
+      // A television drops off the network whenever it is switched off. That is no fault.
+      const resting=d==='media_player' && e.state==='unavailable' && !absent && (cls(e)==='tv'||/电视|投影|\btv\b/i.test(name));
+      return {...e,name,primary:e,members:items,groupKind,resting,key:g?.key?'d:'+g.key:'e:'+e.entity_id,channels,recipes:R?.suggestions(e),area:g?.area||'',separate,is_on,alert,down,missing,absent,
         statusUnknown,offline,controllable:separate?channels.some(x=>x.controllable):e.controllable,
         unavailable:separate?channels.every(x=>x.unavailable):(lockEventOnly?false:e.unavailable)};
     });
@@ -186,7 +188,8 @@
     if (/温度|湿度|PM2[.]5|功率|水浸|烟雾|剩余时间|工作状态|洗涤阶段|程序运行节点|火焰/.test(n)) return 1;
     if (cls==='energy' || /用电量|电量统计/.test(n)) return 1.5;
     if (['temperature','humidity','pm25','moisture','smoke','power','door','window','opening','motion'].includes(cls)) return 2;
-    return cls==='battery'?4:3;
+    // A side reading that is offline never pushes away one that works.
+    return cls==='battery'?4:e.unavailable?5:3;
   }
   function readout(e) {
     if (e.missing) return '状态缺失';
@@ -327,7 +330,7 @@
   const isRunning=e=>isOn(e)&&e.domain!=='automation';
   // A lock may still report a battery level while its door state is unknown.
   // Include that reading in the review list without labelling the lock offline.
-  const needsAttention=c=>!!(c.alert||c.missing||c.unavailable||c.down||
+  const needsAttention=c=>!!(c.alert||!c.resting&&(c.missing||c.unavailable||c.down)||
     (c.statusUnknown&&c.members?.some(x=>x.domain!=='button'&&unknown(x.state))));
   // Artwork is a visual hint only. Never infer membership or command targets from a title.
   function sceneArt(name) {

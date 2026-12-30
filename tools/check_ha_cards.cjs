@@ -108,6 +108,7 @@ module.exports = async function checkHaCards(browser, openPage) {
     // Fan and swing have a key of their own on a card with enough room; it opens the details.
     await p.setViewportSize({width:800,height:1280});
     await tap('#haGrid [data-hc=fan_mode]');
+    assert.equal(await el('#hcSheet').getAttribute('data-hvac'),'cool');   // same colour as the card
     await send('#hcContent [data-command="fan_mode:medium"]','climate.a','set_fan_mode',{option:'medium'});
     await tap('#hcSheet [data-hc=close]');
     await tap('#haGrid [data-hc=swing_mode]');
@@ -116,6 +117,7 @@ module.exports = async function checkHaCards(browser, openPage) {
     await send('#haGrid [data-command=cooler]','climate.a','set_temperature',{temperature:26.5});
     await send('#haGrid [data-command="mode:heat"]','climate.a','set_hvac_mode',{hvac_mode:'heat'});
     await tap('#haGrid [data-kind=media] .hc-name');
+    assert.equal(await el('#hcSheet').getAttribute('data-hvac'),'');
     assert.equal(await el('#hcContent .hc-keys button').count(),6);
     assert.equal(await el('#hcContent button:enabled').count(),0);
     await tap('#hcSheet [data-hc=close]');

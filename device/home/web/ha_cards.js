@@ -249,7 +249,7 @@
       const word=e.controllable && !setting(e) && !['button','script'].includes(e.domain) && !c.separate?readout(e):'';
       head(c.name,[c.name.includes(place)?'':place,statusHint(c)||word].filter(Boolean).join(' · '),glyph(markOf(c)),
         single?`<div ${unit(e)}>${toggle(e,c.name)}</div>`:'',c.alert?'bad':isOn(c)?'on':'');
-      at('#hcSheet').dataset.kind=c.groupKind;
+      Object.assign(at('#hcSheet').dataset,{kind:c.groupKind,hvac:e.domain==='climate'?e.state:''});
       if (fx.keepView(c)) return;
       const y=body.scrollTop;
       fx.repaint(()=>fill(body,detail(c)));

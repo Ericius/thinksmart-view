@@ -479,7 +479,13 @@ def _spoken_card(items, title='', brief=False):
             return -1
         if x['domain'] in _SPOKEN_FIRST:
             return _SPOKEN_FIRST.index(x['domain'])
-        return 40 if x['domain'] in _SPOKEN_ACTION else 30 if _class_of(x) == 'battery' else 20
+        if x['domain'] in _SPOKEN_ACTION:
+            return 40
+        if _class_of(x) == 'battery':
+            return 30
+        # A side reading that is offline is told after the ones that work.
+        side = x.get('unavailable') and x['domain'] == 'sensor' and _class_of(x) in (None, 'enum')
+        return 35 if side and not _METRIC.search((x.get('device') or {}).get('label') or x['name']) else 20
     ordered = sorted(items, key=rank)
     best = ordered[0]
     # Name every channel of a wall switch or a double lamp. Two of four would be a wrong answer.

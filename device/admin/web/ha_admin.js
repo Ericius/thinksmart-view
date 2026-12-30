@@ -276,7 +276,6 @@
 
     put('#haBadgeConsole', state.enabled && devCards ? String(devCards) : '');
     put('#haBadgeLayout', deadCount ? `!${deadCount}` : '');
-    put('#haBadgePick', state.discovered.length ? String(state.discovered.length) : '');
 
     cardEl.querySelector('#haForm').disabled = !state.loaded || (!!state.busy && state.busy !== 'control');
     picker?.finding(!!state.finding);
@@ -589,7 +588,7 @@
 
       <div class="ha-subtabs" role="tablist" aria-label="智能家居后台分区">
         <button type="button" class="ha-subtab" role="tab" data-ha-tab="console" aria-selected="true">控制台<b id="haBadgeConsole"></b></button>
-        <button type="button" class="ha-subtab" role="tab" data-ha-tab="pick" aria-selected="false">选设备<b id="haBadgePick"></b></button>
+        <button type="button" class="ha-subtab" role="tab" data-ha-tab="pick" aria-selected="false">选设备</button>
         <button type="button" class="ha-subtab" role="tab" data-ha-tab="layout" aria-selected="false">排布<b id="haBadgeLayout"></b></button>
         <button type="button" class="ha-subtab" role="tab" data-ha-tab="connect" aria-selected="false">连接</button>
       </div>

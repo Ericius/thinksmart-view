@@ -118,6 +118,21 @@ class QuickTaps(unittest.TestCase):
           assert.equal(M.nextStep(thing('light.l','on'),'more'),null);
         ''')
 
+    def test_a_working_reading_leads_and_a_switched_off_tv_is_no_fault(self):
+        self.js(r'''
+          const part=(id,label,state,device_class,name,controllable=false)=>({...thing(id,state,{device_class}),name:label,controllable,
+            unavailable:state==='unavailable',device:{key:name,name,label,area:'书房'}});
+          const battery=part('sensor.b','电池电量','87','battery','标签');
+          assert(M.useful(battery)<M.useful(part('sensor.s','状态值','unavailable','enum','标签')));
+          // A thermometer without its temperature is offline, whatever its battery says.
+          assert(M.useful(part('sensor.t','温度','unavailable','temperature','标签'))<M.useful(battery));
+          const one=(...x)=>M.pack([part(...x,true)])[0], off='unavailable';
+          for (const c of [one('media_player.a','电视',off,'tv','书房大屏'),one('media_player.b','播放',off,undefined,'书房电视机')])
+            assert(c.down&&c.resting&&!M.needsAttention(c));
+          for (const c of [one('media_player.c','播放',off,'speaker','书房音箱'),one('light.d','灯',off,undefined,'书房灯')])
+            assert(!c.resting&&M.needsAttention(c));
+        ''')
+
 
 class Files(unittest.TestCase):
     SHEETS = ('ha_panel.css', 'ha_faces.css', 'ha_cards.css', 'ha_features.css')

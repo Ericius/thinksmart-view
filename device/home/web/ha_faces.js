@@ -245,7 +245,8 @@
         esc(join([readout(e),number(attrs(e).humidity)&&`湿度 ${Math.round(attrs(e).humidity)}%`])))};
       const others=lead=>[...list,...cells].filter(x=>x!==lead).slice(0,2).map(brief);
       if (e.unavailable&&e.controllable) return {face:figure(esc(readout(e)),others().join(' · '),true),said:readout(e)};
-      const lead=list.find(x=>!x.unavailable)||list[0]||(['sensor','binary_sensor'].includes(e.domain)?cells[0]:null);
+      const own=['sensor','binary_sensor'].includes(e.domain), first=own&&useful(list[0]||known[0]||e)>4?known[0]:list[0];
+      const lead=list.find(x=>!x.unavailable)||first||(own?cells[0]:null);
       if (!lead) return {face:figure(esc(readout(e)),esc(ago(e.since)),true),said:readout(e)};
       const word=readout(lead);
       if (!figures.test(word)) return {said:word,face:figure(esc(word),
@@ -272,7 +273,7 @@
     }
     function face(c) {
       const e=c.primary, d=e.domain;
-      if (c.down) return {face:figure('设备离线','请检查设备的电源和网络',true),said:'设备离线',solid:true};
+      if (c.down||c.resting) return {face:figure('设备离线',c.resting?'电视关机后也会离线':'请检查设备的电源和网络',true),said:'设备离线',solid:true};
       if (c.separate) return {...channels(c),solid:true};
       if (e.unavailable&&d!=='button') return {...status(c,e),solid:true};
       if (c.groupKind==='media') return media(c,e);

@@ -112,7 +112,7 @@ html[data-theme="light"] #haPage :is(.hc,#hcSheet) { --sunny:#f3ab3b; --on-sunny
 #haPage .hc-symbols button[data-command="mode:heat"]:not([aria-pressed=true]) svg { color:var(--hc-red); }
 #haPage .hc-symbols button[data-command="mode:dry"]:not([aria-pressed=true]) svg { color:var(--hc-gold); }
 #haPage .hc-symbols button[data-command="mode:fan_only"]:not([aria-pressed=true]) svg { color:var(--hc-mint); }
-#haPage #haGrid .hc-modes button[aria-pressed=true] { background:var(--tone); color:var(--ha-bg); }
+#haPage #haGrid .hc-modes button[aria-pressed=true] { background:var(--fill,var(--tone)); color:var(--on-fill,var(--ha-bg)); }
 #haPage #haGrid .hc-modes button[aria-pressed=true]:disabled { opacity:.7; }
 #haPage .hc-picks { display:none; gap:8px; }
 #haPage #haGrid .hc-picks button { height:50px; padding:0 16px; font-size:19px; font-weight:400; }

@@ -87,8 +87,10 @@ module.exports = async function checkHaLayout(browser, openPage) {
     await lampFace.tap();                  // the free area of a card opens the details
     assert(await at('[data-editor="light_kelvin"] input').isVisible());
     await tap('[data-hc="close"]');
+    // The television is only switched off: it is no fault, and "设备离线" below still finds it.
     await tap('[data-filter="需关注"]');
-    assert.equal(await at('#haGrid>.ha-unit').count(),2);
+    assert.equal(await at('#haGrid>.ha-unit').count(),1);
+    assert.equal(await at('#haGrid>[data-unit="media_player.tv"]').count(),0);
     await tap('[data-hc="types"]');
     for (const [name,id] of [['多路控制','light.m1'],['可调灯光','light.a'],['设备离线','media_player.tv']]) {
       await tap('[data-filter="find:'+name+'"]');

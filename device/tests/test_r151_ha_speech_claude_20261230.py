@@ -70,6 +70,17 @@ class SpokenHomeTest(unittest.TestCase):
         self.assertEqual(self.ask('阳台窗户')['text'], '阳台窗户已打开，电量12%。')
         self.assertEqual(self.ask('主卧温湿度')['text'], '主卧温湿度，温度25.8°C，湿度61%。')
 
+    def test_an_offline_side_reading_is_told_last(self):
+        battery = ('sensor.gb', '电池电量', '87', {'device_class': 'battery', **PERCENT})
+        rows = home(('标签', '书房', [('sensor.gs', '状态值', 'unavailable', {'device_class': 'enum', 'options': ['a']}), battery]),
+                    ('水温计', '书房', [('sensor.wt', '水温', 'unavailable', {'device_class': 'temperature'}),
+                                   (battery[0] + '2', *battery[1:])]))
+        ask = lambda query: cat.spoken_status(rows, query, ha.resolve_entity)['text']
+        self.assertEqual(ask('标签'), '标签，电量87%，状态值离线。')
+        self.assertTrue(ask('水温计').startswith('水温计，'), ask('水温计'))
+        self.assertLess(ask('水温计').index('离线'), ask('水温计').index('电量87%'))
+        self.assertIn('标签，电量87%', ask('书房'))
+
     def test_scenes_and_scripts_say_how_to_run_them(self):
         self.assertEqual(self.ask('回家')['text'], '回家是场景，需要时说“启动回家”就行。')
         self.assertIn('浇花是脚本', self.ask('浇花')['text'])
