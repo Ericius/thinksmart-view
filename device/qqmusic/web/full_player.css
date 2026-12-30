@@ -84,7 +84,7 @@ html[data-full]:root body .main-ctrls .ctrl-btn svg.i { width: 40px; height: 40p
 html[data-full]:root body #btnSleep { order: 4; } html[data-full]:root body #btnQueue { order: 5; }
 html[data-full]:root body .main-ctrls .play-main { width: 96px; height: 96px; border-radius: 50%; background: var(--solid); color: var(--on); }
 html[data-full]:root body #btnLikeList.liked svg.i { color: var(--love); fill: var(--love); }
-html[data-full]:root body #btnSleep.on { color: var(--t1); font-weight: 700; }
+html[data-full]:root body #btnSleep.on { color: var(--t1) !important; font-weight: 700; box-shadow: none !important; }
 html[data-full]:root body .vol-row { grid-area: 2 / 1 / 3 / -1; order: 9; width: 100%; display: flex; align-items: center; gap: 14px; background: none; border: 0; padding: 0; }
 html[data-full]:root body .vol-btn { width: 52px; height: 52px; border-radius: 50%; background: var(--ctl); border: 0; color: var(--t1); flex: none; }
 html[data-full]:root body .vol-slider { flex: 1; min-width: 0; }
@@ -118,6 +118,7 @@ html[data-full]:root body .song-list::-webkit-scrollbar-thumb { background: var(
 
 /* 光谱、窗景给这几样上过自己的颜色：在这一页都跟着封面走 */
 html[data-full]:root body .mode-btn { background: none !important; }
+html[data-full]:root body .mode-btn:not(.on) { color: var(--t2) !important; }      /* 四个小按钮的字一样深 */
 html[data-full]:root body .lrc-line.active { color: var(--t1) !important; }
 html[data-full]:root body .song-row.playing { background: var(--ctl) !important; }
 html[data-full]:root body #viewQueue .src-hd button { background: var(--ctl) !important; color: var(--t1) !important; border: 0; box-shadow: none; }
