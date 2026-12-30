@@ -41,9 +41,11 @@ module.exports = async function checkHaPicker(browser, openPage) {
     });
     await p.evaluate(w => {document.documentElement.dataset.theme=w===390?'light':'dark';location.hash='cfg-ha';},width);
     const by = s => p.locator(s);
+    const goTab = name => by(`[data-ha-tab="${name}"]`).click();
     const search = q => by('#haPickSearch').fill(q);
     const pick = id => by('[data-ha-pick="'+id+'"]');
     const groupsEl = by('.hp-group');
+    await goTab('pick');
     await by('#btnHaDiscover:enabled').click();
     await groupsEl.first().waitFor();
     assert.equal(await groupsEl.count(),5);
@@ -88,7 +90,9 @@ module.exports = async function checkHaPicker(browser, openPage) {
     assert.equal(await groupsEl.count(),3);
     await search('slot_223');
     await pick('switch.slot_223').uncheck();
+    await goTab('layout');
     await by('[data-ha-alias="'+long+'"]').fill('客厅温度');
+    await goTab('pick');
     await by('[data-hp-tab=selected]').click();
     assert.equal(await groupsEl.count(),2);
     assert.deepEqual(writes,[]);
@@ -97,7 +101,9 @@ module.exports = async function checkHaPicker(browser, openPage) {
     assert.deepEqual(writes,[{url:cfg.url,entities:[one,long],aliases:{[long]:'客厅温度'}}]);
     await search('客厅温度');
     assert.equal(await pick(long).isChecked(),true);
+    await goTab('layout');
     await by('[data-ha-del="'+long+'"]').click();
+    await goTab('pick');
     await search('温度');
     assert.equal(await pick(long).isChecked(),false);
     await by('[data-hp-tab=common]').click();
@@ -110,6 +116,7 @@ module.exports = async function checkHaPicker(browser, openPage) {
     await by('#hpRoom').selectOption('书房');
     await groupsEl.locator('[data-hp-common]').check();
     await by('#hpReset').click();
+    await goTab('layout');
     assert.equal(await by('.hp-current').count(),3);
     assert.equal(await by('.hp-current').nth(1).locator('.ha-sel-item').count(),2);
     assert.match(await by('#haCount').innerText(),/3 张卡/);
@@ -122,12 +129,16 @@ module.exports = async function checkHaPicker(browser, openPage) {
     if (process.env.HA_TEST_SHOTS) await by('.hp-current[open] summary').evaluateAll(nodes=>nodes.forEach(n=>n.parentElement.open=false));
     if (process.env.HA_TEST_SHOTS) await by('#haSelList').locator('..').screenshot({
       path:process.env.HA_TEST_SHOTS+'/selected-'+width+'.png'});
-    await by('#hpSave').click();
-    await by('#hpSave:enabled').waitFor();
+    await by('#btnHaSave').click();
+    await by('#btnHaSave:enabled').waitFor();
     assert.deepEqual(writes.at(-1).entities,['sensor.freezer','sensor.fridge',one,'sensor.study']);
+    await goTab('connect');
     await by('#hpConnect summary').click();
     await by('#haUrlInp').fill('http://other.local:8123');
+    await goTab('pick');
     assert.equal(await by('#haPickWrap').isVisible(),false);
+    await goTab('console');
+    assert.equal(await by('#haAdminCard').evaluate(d=>d.scrollWidth<=d.clientWidth+1),true);
     assert.deepEqual(controls,[]);
     assert.deepEqual(errors,[]);
     await p.close();

@@ -1638,7 +1638,10 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
         else:
             cfg = await io_runner(lambda: load_config(state_dir))
         en = _enabled()
-        st = ha.get_cached_status(cfg) if en else {'connected': False, 'entities': [], 'error': ''}
+        if en and request.method == 'GET' and request.query.get('refresh') == '1' and cfg['url'] and cfg['token'] and cfg['entities']:
+            st = await io_runner(lambda: ha.get_status(force=True))
+        else:
+            st = ha.get_cached_status(cfg) if en else {'connected': False, 'entities': [], 'error': ''}
         return web.json_response(
             {'ok': True, **sanitize_for_admin(cfg, enabled=en), 'status': st},
             headers={'Cache-Control': 'no-store'},
@@ -1728,10 +1731,11 @@ def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, jso
         ):
             if not cand.is_symlink() and cand.is_file():
                 picker = cand.with_name('ha_picker.js')
-                if picker.is_symlink() or not picker.is_file():
+                console = cand.with_name('ha_console.js')
+                if picker.is_symlink() or not picker.is_file() or console.is_symlink() or not console.is_file():
                     raise web.HTTPNotFound()
                 # Same authenticated, allowlisted endpoint for the LAN and remote admin.
-                return web.Response(body=picker.read_bytes() + b'\n' + cand.read_bytes(), headers={
+                return web.Response(body=picker.read_bytes() + b'\n' + console.read_bytes() + b'\n' + cand.read_bytes(), headers={
                     'Cache-Control': 'no-cache',
                     'Content-Type': 'application/javascript; charset=utf-8',
                     'X-Content-Type-Options': 'nosniff',
@@ -1757,8 +1761,8 @@ def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, jso
                 if not isinstance(data, dict):
                     data = {}
                 if resp.status != 200 or not data.get('ok'):
-                    st = resp.status if resp.status in (400, 403, 404, 409, 500, 502, 503, 504) else 502
-                    raise api_error_cls(data.get('error') or 'Home Assistant 操作失败', st)
+                    st = resp.status if resp.status in (400, 403, 404, 409, 500, 502, 503, 504) else (400 if data.get('text') else 502)
+                    raise api_error_cls(data.get('error') or data.get('text') or 'Home Assistant 操作失败', st)
                 return web.json_response(data, headers=no_store)
         except api_error_cls:
             raise
@@ -1768,7 +1772,8 @@ def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, jso
             raise api_error_cls('主页服务暂时不可用，请稍后重试', 502) from None
 
     app.router.add_get('/admin/ha_admin.js', ha_admin_js)
-    app.router.add_get('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings'))
+    app.router.add_get('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings' + ('?refresh=1' if req.query.get('refresh') == '1' else '')))
     app.router.add_post('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings', 131072))
     app.router.add_post('/admin/api/ha/discover', lambda req: _proxy(req, '/api/home/ha/discover', 8192))
     app.router.add_post('/admin/api/ha/call', lambda req: _proxy(req, '/api/home/ha/call', 4096))
+    app.router.add_post('/admin/api/ha/voice', lambda req: _proxy(req, '/api/home/ha/voice', 4096))

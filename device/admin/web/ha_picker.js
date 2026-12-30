@@ -123,8 +123,8 @@
     const n=g.name, map={speaker:'media',purifier:'fan',switch:'toggle',camera:'video',temperature:'sensor',humidity:'sensor',fridge:'appliance',
       laundry:'appliance',water_heater:'appliance',contact:'lock',humidifier:'sensor',air:'fan',battery:'energy',presence:'alarm',
       water:'sensor',sun:'light',number:'toggle',select:'toggle',valve:'lock',scene:'generic'};
-    const k=Object.hasOwn(paths,g.kind)?g.kind:Object.hasOwn(map,g.kind)?map[g.kind]:
-      /空调/.test(n)?'climate':/摄像/.test(n)?'video':/插座|插线/.test(n)?'plug':
+    const k=(g.kind==='sensor'&&/门锁|智能锁/.test(n))?'lock':Object.hasOwn(paths,g.kind)?g.kind:Object.hasOwn(map,g.kind)?map[g.kind]:
+      /门锁/.test(n)?'lock':/空调/.test(n)?'climate':/摄像/.test(n)?'video':/插座|插线/.test(n)?'plug':
       /灯/.test(n)?'light':/冰箱|洗衣|热水|干衣/.test(n)?'appliance':/温湿|传感/.test(n)?'sensor':/开关/.test(n)?'toggle':'generic';
     return `<span class="hp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg></span>`;
   }

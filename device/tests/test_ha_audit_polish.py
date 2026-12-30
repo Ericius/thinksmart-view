@@ -429,6 +429,51 @@ class SmartHomeAuditPolishTest(unittest.TestCase):
             asyncio.run(ha_mcp.dispatch_ha_tool('self.home_assistant.control', {'target': '加湿器', 'action': 'set_humidity', 'humidity': '1e309'}))
             self.assertEqual(captured['option'], '1e309')
 
+    def test_admin_console_bundle_and_css_house_rules(self):
+        import re
+        admin_dir = Path(__file__).resolve().parents[1] / 'admin' / 'web'
+        for name in ('ha_picker.js', 'ha_console.js', 'ha_admin.js'):
+            text = (admin_dir / name).read_text(encoding='utf-8')
+            self.assertIsNone(re.search(r'\d+\.\d+px', text), f'{name} has fractional px')
+            self.assertNotIn('backdrop-filter', text, f'{name} uses backdrop-filter')
+
+        app = mock.Mock()
+        get_routes, post_routes = {}, {}
+        app.router.add_get.side_effect = lambda p, h: get_routes.__setitem__(p, h)
+        app.router.add_post.side_effect = lambda p, h: post_routes.__setitem__(p, h)
+
+        class _ApiErr(Exception):
+            def __init__(self, msg, status=400):
+                super().__init__(msg)
+                self.status = status
+
+        class _FakeResp:
+            status = 200
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return False
+            async def text(self): return '{"ok": false, "text": "没有找到叫「不存在」的设备。"}'
+
+        admin = mock.Mock()
+        admin.sess.request.return_value = _FakeResp()
+        async def _json_body(_req, _max): return {'op': 'status', 'target': '不存在'}
+
+        ha.register_admin_routes(
+            app, admin, home_api='http://127.0.0.1:8095',
+            no_store={'Cache-Control': 'no-store'}, json_body_fn=_json_body, api_error_cls=_ApiErr,
+        )
+        self.assertIn('/admin/ha_admin.js', get_routes)
+        self.assertIn('/admin/api/ha/voice', post_routes)
+        resp = asyncio.run(get_routes['/admin/ha_admin.js'](None))
+        bundle = resp.body.decode('utf-8')
+        self.assertIn('tsHaPicker', bundle)
+        self.assertIn('tsHaConsole', bundle)
+        self.assertIn('tsHaAdmin', bundle)
+        fake_req = mock.Mock(method='POST', query={})
+        with self.assertRaises(_ApiErr) as cm:
+            asyncio.run(post_routes['/admin/api/ha/voice'](fake_req))
+        self.assertEqual(cm.exception.status, 400)
+        self.assertIn('没有找到叫「不存在」的设备', str(cm.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

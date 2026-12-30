@@ -107,6 +107,7 @@ module.exports = async function checkHaDock(browser, openPage) {
   const request = p.waitForRequest(r => r.url().includes('/api/home/ha/status'));
   await dock.click();
   await request;
+  await a.locator('[data-ha-tab="layout"]').click();
   await a.locator('[data-ha-del]').click();
   await check(true); // still a draft
   await a.locator('#btnHaSave').click();
@@ -116,9 +117,10 @@ module.exports = async function checkHaDock(browser, openPage) {
   assert(!await panel.isVisible());
   assert.equal(await dock.count(),0);
   slow = false;
+  await a.locator('[data-ha-tab="pick"]').click();
   await a.locator('#btnHaDiscover').click();
   await a.locator('[data-ha-pick]').first().check();
-  await a.locator('#btnHaSave').click();
+  await a.locator('#hpSave').click();
   await sw.waitFor();
   await check(true);
   await p.evaluate(() => setVisible(false));
