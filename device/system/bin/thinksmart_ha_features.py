@@ -434,3 +434,53 @@ def binary_word(kind: object, on: bool) -> str:
     key = 'opening' if kind in ('door', 'window', 'garage_door') else kind
     words = _BINARY_WORDS.get(key) if isinstance(key, str) else None
     return words[0 if on else 1] if words else ''
+
+
+_WEATHER_WORDS = {
+    'sunny': '晴', 'clear-night': '晴', 'partlycloudy': '多云', 'cloudy': '阴', 'fog': '雾', 'hail': '冰雹',
+    'lightning': '雷电', 'lightning-rainy': '雷阵雨', 'rainy': '雨', 'pouring': '大雨', 'snowy': '雪',
+    'snowy-rainy': '雨夹雪', 'windy': '大风', 'windy-variant': '大风', 'exceptional': '天气异常',
+}
+
+
+def state_text(domain: str, state: str, attrs: dict, words: dict[str, str]) -> str:
+    """The word for a state, in the terms of its own kind: an automation is enabled, not switched on."""
+    low = state.lower()
+    if low != 'unavailable':
+        if domain in ('scene', 'button', 'script'):
+            return {'scene': '场景', 'button': '按钮'}.get(domain) or ('运行中' if low == 'on' else '脚本')
+        if low != 'unknown':
+            if domain == 'sensor' or domain in VALUE_DOMAINS:
+                return reading(domain, state, str(attrs.get('unit_of_measurement') or '').strip()[:12],
+                               attrs.get('device_class'))
+            if domain == 'automation' and low in ('on', 'off'):
+                return '已启用' if low == 'on' else '已停用'
+            if domain == 'weather':
+                return _WEATHER_WORDS.get(low, state)
+            if domain == 'binary_sensor' and low in ('on', 'off'):
+                return binary_word(attrs.get('device_class'), low == 'on') or words[low]
+    return words.get(low, state)
+
+
+def short_note(domain: str, state: str, attrs: dict) -> str:
+    """The second half of a status line: target and measured temperature, or a level in percent."""
+    low = state.lower()
+    if domain in ('climate', 'water_heater'):
+        unit = '°F' if attrs.get('temperature_unit') == '°F' else '°C'
+        target = short_number(attrs.get('temperature'), unit) if low != 'off' else None
+        now = short_number(attrs.get('current_temperature'), unit)
+        return ' · '.join(([f'设定{target}{unit}'] if target else []) +
+                          ([f'{"水温" if domain == "water_heater" else "室内"}{now}{unit}'] if now else []))
+    key = {'light': 'brightness', 'fan': 'percentage', 'cover': 'current_position'}.get(domain)
+    value = attrs.get(key) if key and (low == 'on' or domain == 'cover') else None
+    if not num(value):
+        return ''
+    return f'{max(1, min(100, round(value * 100 / 255))) if domain == "light" else round(value)}%'
+
+
+def changed_at(raw: object) -> int:
+    """Seconds since 1970 of the last change of state, 0 when Home Assistant did not say."""
+    try:
+        return int(dt.datetime.fromisoformat(str(raw)).timestamp())
+    except (ValueError, OverflowError, OSError):
+        return 0

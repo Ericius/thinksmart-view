@@ -588,42 +588,6 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
     )
     unavailable = (st_low == 'unavailable') if domain in (_STATELESS_DOMAINS | {'camera'}) else (st_low in ('unavailable', 'unknown'))
 
-    unit = str(attrs.get('unit_of_measurement') or '').strip()[:12]
-    extra = ''
-    if domain in ('climate', 'water_heater'):
-        cur_t = attrs.get('current_temperature')
-        tgt_t = attrs.get('temperature')
-        temp_unit = '°F' if attrs.get('temperature_unit') == '°F' else '°C'
-        parts = []
-        if tgt_t is not None and st_low != 'off':
-            parts.append(f'设{tgt_t}{temp_unit}')
-        if cur_t is not None:
-            lbl = '水温' if domain == 'water_heater' else '室内'
-            parts.append(f'{lbl}{features.short_number(cur_t, temp_unit) or cur_t}{temp_unit}')
-        extra = ' · '.join(parts)
-    elif domain == 'light' and st_low == 'on' and attrs.get('brightness') is not None:
-        b_num = _finite_float(attrs.get('brightness'))
-        if b_num is not None:
-            pct = max(1, min(100, round(b_num * 100 / 255)))
-            extra = f'{pct}%'
-    elif domain == 'fan' and st_low == 'on' and attrs.get('percentage') is not None:
-        extra = f"{attrs['percentage']}%"
-    elif domain == 'cover' and attrs.get('current_position') is not None:
-        extra = f"{attrs['current_position']}%"
-
-    if domain in ('sensor', 'number', 'input_number', 'select', 'input_select') and st_low not in ('unavailable', 'unknown'):
-        state_text = features.reading(domain, state, unit, attrs.get('device_class'))
-    elif domain == 'scene' and st_low != 'unavailable':
-        state_text = '场景'
-    elif domain == 'button' and st_low != 'unavailable':
-        state_text = '按钮'
-    elif domain == 'script' and st_low == 'unknown':
-        state_text = '脚本'
-    elif domain == 'binary_sensor' and st_low in ('on', 'off'):
-        state_text = features.binary_word(attrs.get('device_class'), st_low == 'on') or _STATE_CN.get(st_low, state)
-    else:
-        state_text = _STATE_CN.get(st_low, state)
-
     safe_attrs: dict[str, object] = {}
     for k in (
         'friendly_name', 'unit_of_measurement', 'brightness', 'temperature', 'current_temperature',
@@ -658,13 +622,14 @@ def _format_entity(raw_state: dict, alias_map: dict[str, str] | None = None) -> 
         'name': name,
         'friendly_name': friendly[:96],
         'state': state,
-        'state_text': state_text[:24],
+        'state_text': features.state_text(domain, state, attrs, _STATE_CN)[:24],
         'is_on': is_on,
         'unavailable': unavailable,
         'controllable': controllable,
         'panel_controls': features.available(domain, safe_attrs) if controllable else [],
         'icon_kind': _ICON_BY_DOMAIN.get(domain, 'switch'),
-        'extra': extra[:32],
+        'extra': features.short_note(domain, state, attrs)[:32],
+        'since': features.changed_at(raw_state.get('last_changed')) if domain in ('binary_sensor', 'lock') else 0,
         'attributes': safe_attrs,
     }
 

@@ -417,43 +417,121 @@ def _spoken_label(text):
     return re.sub(r'[\s·_\-的]', '', str(text or '').casefold())
 
 
-def _spoken_card(items):
+_SPOKEN_LEVEL = {'light': '亮度', 'fan': '风速', 'cover': '开合度'}
+_SPOKEN_ACTION = {'scene': ('场景', '启动'), 'script': ('脚本', '执行'), 'button': ('按钮', '按一下')}
+_SPOKEN_FIRST = ('climate', 'water_heater', 'media_player', 'light', 'fan', 'vacuum',
+                 'humidifier', 'cover', 'lock', 'valve', 'alarm_control_panel', 'camera')
+
+
+def _class_of(e):
+    kind = e.get('attributes', {}).get('device_class')
+    return 'opening' if kind in ('door', 'window', 'garage_door') else kind
+
+
+def _in_alarm(e):
+    return e['domain'] == 'binary_sensor' and e.get('state') == 'on' and _class_of(e) in _ALARMS
+
+
+def _low_battery(e):
+    try:
+        return (_class_of(e) == 'battery' and e['attributes'].get('unit_of_measurement') == '%' and
+                0 <= float(e['state']) <= 20)
+    except ValueError:
+        return False
+
+
+def _spoken_state(e):
+    a, note = e.get('attributes') or {}, (e.get('extra') or '').replace(' · ', '，')
+    if note:
+        note = _SPOKEN_LEVEL.get(e['domain'], '') + note
+    elif e['domain'] == 'media_player' and e.get('state') == 'playing':
+        note = str(a.get('media_title') or '')[:40]
+    elif e['domain'] == 'vacuum' and a.get('battery_level') is not None:
+        note = f'电量{a["battery_level"]}%'
+    elif e['domain'] == 'humidifier' and e.get('is_on'):
+        note = '，'.join(f'{word}{a[key]}%' for word, key in (('湿度', 'current_humidity'), ('目标', 'humidity'))
+                        if a.get(key) is not None)
+    return e['state_text'] + ('，' + note if note else '')
+
+
+def _spoken_part(e, title):
+    """One reading. A label that the device name already says is left out."""
+    meta, kind = e.get('device') or {}, _class_of(e)
+    label = str(meta.get('alias') or meta.get('label') or '').removeprefix(title).strip()
+    if _in_alarm(e):
+        return (label or '传感器') + '异常'
+    if kind == 'battery' or '剩余电量百分比' in label:
+        label = '电量'
+    elif kind == 'opening':
+        label = label.removesuffix('状态')
+    said = label in title and kind not in ('temperature', 'humidity') or label in ('状态', '工作状态', '开关', '电源')
+    return ('' if said else label) + _spoken_state(e)
+
+
+def _spoken_card(items, title='', brief=False):
     device = items[0].get('device') or {}
-    title = device.get('name') or items[0]['name']
+    title = title or device.get('name') or items[0]['name']
     if all(x.get('state') == 'unavailable' for x in items):
         return title + '离线'
-    priority = ('climate', 'water_heater', 'media_player', 'light', 'fan', 'vacuum',
-                'humidifier', 'cover', 'lock', 'valve', 'alarm_control_panel', 'camera')
+
     def rank(x):
-        if x['domain'] == 'binary_sensor' and x.get('state') == 'on' and x.get('attributes', {}).get('device_class') in _ALARMS:
+        if _in_alarm(x):
             return -1
-        if x['domain'] in priority:
-            return priority.index(x['domain'])
-        if x['domain'] in ('button', 'script', 'scene'):
-            return 40
-        if x.get('attributes', {}).get('device_class') == 'battery':
-            return 30
-        return 20
+        if x['domain'] in _SPOKEN_FIRST:
+            return _SPOKEN_FIRST.index(x['domain'])
+        return 40 if x['domain'] in _SPOKEN_ACTION else 30 if _class_of(x) == 'battery' else 20
     ordered = sorted(items, key=rank)
     best = ordered[0]
-    if rank(best) < 20 and rank(best) >= 0 and sum(x['domain']==best['domain'] for x in ordered)==1:
-        text = (best.get('device') or {}).get('alias') or title
-        if device.get('kind') in ('hub','camera') and best['domain']=='light':
-            text += '灯光'
-        return text + best['state_text'] + ('，' + best['extra'] if best.get('extra') else '')
-    parts = []
-    for e in ordered[:2]:
-        meta = e.get('device') or {}
-        label = meta.get('alias') or meta.get('label') or ''
-        if label.startswith(title):
-            label = label[len(title):].strip()
-        if '剩余电量百分比' in label:
-            label = '电量'
-        if e['domain'] == 'binary_sensor' and rank(e) == -1:
-            parts.append((label or '传感器') + '异常')
-        elif rank(e) < 40 or not parts:
-            parts.append(label + e['state_text'])
-    return title + '，' + '，'.join(parts)
+    # Name every channel of a wall switch or a double lamp. Two of four would be a wrong answer.
+    channels = [x for x in ordered if x['domain'] == (best['domain'] if 0 <= rank(best) < 20 else 'switch')]
+    if len(channels) > 1 and rank(best) >= 0 and channels[0]['controllable']:
+        groups = [[(x.get('device') or {}).get('alias') or (x.get('device') or {}).get('label') or x['name']
+                   for x in channels if bool(x.get('is_on')) is on and not x.get('unavailable')] for on in (True, False)]
+        text = '，'.join('、'.join(names[:8]) + word for names, word in zip(groups, ('开着', '关着')) if names)
+        return f'{title}，{text or "离线"}'
+    if 0 <= rank(best) < 20:
+        name = device_alias if (device_alias := (best.get('device') or {}).get('alias')) and not brief else title
+        if device.get('kind') in ('hub', 'camera') and best['domain'] == 'light':
+            name += '灯光'
+        wanted = {'lock': ('opening', 'battery'), 'fan': ('pm25',)}.get(best['domain'], ())
+        more = [x for x in ordered[1:] if _class_of(x) in wanted and not x.get('unavailable')]
+        return '，'.join([name + _spoken_state(best)] + ([] if brief else [_spoken_part(x, '') for x in more[:2]]))
+    parts = [_spoken_part(x, title) for i, x in enumerate(ordered)
+             if not i or rank(x) < (30 if brief and not _low_battery(x) else 40)][:2 if brief else 3]
+    glue = '' if parts[0].startswith(best['state_text']) else '，'
+    return title + glue + '，'.join(parts)
+
+
+def _spoken_overview(groups, names, room):
+    """What needs a look, what is running, then the readings. A room is told in full, a whole home in short."""
+    urgent, running, readings, on, idle = [], [], [], [], []
+    for group in groups:
+        name = names(group)
+        works = [x for x in group if x.get('controllable') and x['domain'] not in _SPOKEN_ACTION]
+        busy = [x for x in works if x.get('is_on')]
+        if any(_in_alarm(x) or _low_battery(x) for x in group):
+            urgent.append(_spoken_card(group, name, brief=True))
+        elif busy and not room and not any(x['domain'] in ('climate', 'vacuum') for x in busy):
+            on.append(name)
+        elif busy:
+            running.append(_spoken_card(group, name, brief=True))
+        elif works and all(x.get('state') in ('off', 'closed') for x in works):
+            idle.append(name)
+        elif any(x['domain'] not in _SPOKEN_ACTION for x in group):
+            kinds = {_class_of(x) for x in group} | {x['domain'] for x in group}
+            order = 0 if 'temperature' in kinds else 1 if 'lock' in kinds else 2
+            readings.append((order, len(readings), _spoken_card(group, name, brief=True)))
+    readings = [text for *_, text in sorted(readings)]
+    shown, rest = (12, 0) if room else (4, len(idle))
+    lines = urgent[:4] + (readings[:shown] + running[:shown] if room else running[:shown])
+    if on:
+        lines.append('、'.join(on[:8]) + (f'等{len(on)}台' if len(on) > 8 else '') + '开着')
+    if room and idle:
+        lines.append('、'.join(idle[:8]) + (f'等{len(idle)}台' if len(idle) > 8 else '') + '关着')
+    if not room:
+        lines += readings[:shown]
+    rest += sum(max(0, len(x) - n) for x, n in ((urgent, 4), (running, shown), (readings, shown)))
+    return '；'.join(lines) + (f'；另有{rest}台可在屏上查看' if rest and lines else '')
 
 
 def spoken_status(entities, query, resolve, prefix=''):
@@ -464,28 +542,32 @@ def spoken_status(entities, query, resolve, prefix=''):
         key = meta.get('key') or e['entity_id']
         groups.setdefault(key, []).append(e)
     norm = _spoken_label(query)
+
     def single():
         e, err = resolve(query, entities, require_controllable=False)
         if e is None:
             return {'ok': False, 'text': err}
-        extra = e.get('extra') or ''
-        hint = f'（{extra}）' if extra and extra != e.get('state_text') else ''
-        return {'ok': True, 'text': f'{prefix}{e["name"]}当前{e["state_text"]}{hint}。', 'entity': e}
+        if e['domain'] in _SPOKEN_ACTION and not e.get('unavailable'):
+            kind, verb = _SPOKEN_ACTION[e['domain']]
+            return {'ok': True, 'text': f'{prefix}{e["name"]}是{kind}，需要时说“{verb}{e["name"]}”就行。', 'entity': e}
+        return {'ok': True, 'text': f'{prefix}{e["name"]}当前{_spoken_state(e)}。', 'entity': e}
 
+    def called(group):
+        return (group[0].get('device') or {}).get('name') or group[0]['name']
     if not query:
-        titles = [(g[0].get('device') or {}).get('name') for g in groups.values()]
-        lines = []
-        for g in list(groups.values())[:8]:
-            device = g[0].get('device') or {}
-            area = device.get('area', '') if titles.count(device.get('name'))>1 else ''
-            lines.append(area + _spoken_card(g))
-        answer = '，'.join(lines) + (f'，另有{len(groups)-8}台可在屏上查看' if len(groups)>8 else '')
-        return {'ok': True, 'text': prefix + answer + '。', 'entities': entities}
+        titles = [called(g) for g in groups.values()]
+
+        def full(group):
+            area = (group[0].get('device') or {}).get('area', '') if titles.count(called(group)) > 1 else ''
+            return area + called(group)
+        text = _spoken_overview(list(groups.values()), full, False)
+        return {'ok': True, 'text': prefix + (text or '目前只配置了场景和按钮') + '。', 'entities': entities}
     # Keep ID, exact entity names and aliases on the original resolver.
     if not norm or any(norm == _spoken_label((e.get('device') or {}).get('alias')) or
                        norm == _spoken_label(e.get('name')) or query.casefold() == e['entity_id'] for e in entities):
         return single()
-    found = []
+    found, room = [], []
+    asked = re.sub(r'(?:里面|里|房间)?(?:全部|所有)?(?:设备|情况|状态)?$', '', norm)
     for group in groups.values():
         device = group[0].get('device') or {}
         if not device:
@@ -495,6 +577,8 @@ def spoken_status(entities, query, resolve, prefix=''):
         if device.get('kind') == 'temperature' and '温湿度' in device['name']:
             names.add('温湿度')
         places = {area, area.split(' · ')[-1]}
+        if asked and asked in {_spoken_label(p) for p in places}:
+            room.append(group)
         if any(norm == _spoken_label(p+n) for p in places | {''} for n in names):
             found.append(group)
             continue
@@ -519,6 +603,16 @@ def spoken_status(entities, query, resolve, prefix=''):
         return result
     if found:
         return {'ok': False, 'text': '有多台同名设备，请说出完整区域和设备名称。'}
+    if room:
+        areas = {g[0]['device']['area'] for g in room}
+        place = areas.copy().pop() if len(areas) == 1 else ''
+        leaf = place.split(' · ')[-1]
+
+        def inside(group):
+            name = called(group)
+            return (name.removeprefix(leaf) or name) if leaf else group[0]['device']['area'] + name
+        text = re.sub(r'(^|；)温湿度(?:传感器|计)?，(?=温度|湿度)', r'\1', _spoken_overview(room, inside, True))
+        return {'ok': True, 'text': f'{prefix}{place + "：" if place else ""}{text}。', 'entities': [e for g in room for e in g]}
     return single()
 
 
