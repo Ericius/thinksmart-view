@@ -4,7 +4,6 @@
   window.__tsHaAdminInit = true;
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const READONLY_RE = /^(sensor|binary_sensor|weather|person|camera|lock|valve|alarm_control_panel|number|input_number|select|input_select)\./;
 
   function showToast(msg) {
     if (typeof window.toast === 'function') window.toast(msg);
@@ -24,6 +23,7 @@
       headers,
       body: payload,
       credentials: 'same-origin',
+      signal: opts?.signal,
     });
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
@@ -34,7 +34,7 @@
     if (document.getElementById('haAdminStyle')) return;
     const st = document.createElement('style');
     st.id = 'haAdminStyle';
-    st.textContent = window.tsHaPicker.style + (window.tsHaConsole?.style || '') + `
+    st.textContent = window.tsHaPicker.style + window.tsHaConsole.style + window.tsHaLayout.style + `
 #haAdminCard .card + .card,#haAdminCard fieldset{margin:12px 0 0}
 #haAdminCard fieldset{border:0;min-width:0;padding:0}
 #haAdminCard .ha-head{flex-wrap:nowrap}
@@ -113,6 +113,13 @@
     userPickedTab: false,
     enabled: null,
     liveConnected: false,
+    liveError: '',
+    liveIds: new Set(),
+    updatedAt: 0,
+    groups: new Map(),
+    revision: '',
+    favorites: null,
+    favoritesEdited: false,
     url: '',
     discoveredUrl: '',
     tokenSet: false,
@@ -127,7 +134,7 @@
   });
 
   let state = initialState();
-  let cardEl = null, picker = null, consoleView = null;
+  let cardEl = null, picker = null, consoleView = null, live = null, layout = null;
   window.addEventListener('beforeunload', ev => {
     if (cardEl && (state.dirty || state.rawDirty)) {
       ev.preventDefault();
@@ -145,8 +152,10 @@
     for (const p of cardEl.querySelectorAll('[data-ha-pane]')) {
       p.hidden = p.dataset.haPane !== state.tab;
     }
-    if (state.tab === 'console') consoleView?.render();
-    if (state.tab === 'layout') renderVoiceSuggestions();
+    if (state.tab === 'console') { consoleView?.render(); if (userAction) live?.kick(); }
+    else { consoleView?.clearTyping(); live?.stop(); }
+    if (state.tab === 'layout') renderSelected();
+    if (state.tab === 'pick' && userAction) picker.render();
   }
 
   function missingIds() {
@@ -158,6 +167,7 @@
 
   function markDirty() {
     state.dirty = true;
+    live?.stop();
     picker.update();
     syncHeader();
     consoleView?.render();
@@ -174,7 +184,6 @@
       if (samples.length >= 6) break;
       if (c.domain === 'climate') {
         samples.push({ label: `查${c.name}`, op: 'status', target: c.name });
-        samples.push({ label: `${c.name} 26°C`, op: 'control', target: c.name, action: 'set_temperature', temperature: 26 });
       } else if (c.domain === 'light') {
         samples.push({ label: `查${c.name}`, op: 'status', target: c.name });
       } else if (!c.controllable) {
@@ -187,6 +196,7 @@
 
   function renderSelected() {
     if (!cardEl) return;
+    layout?.render();
     const box = cardEl.querySelector('#haSelList');
     const rawTa = cardEl.querySelector('#haRawEntities');
     const cards = picker.cards();
@@ -208,7 +218,6 @@
       renderVoiceSuggestions();
       return;
     }
-    const savedConnection = !urlChanged() && !state.clearToken && !cardEl.querySelector('#haTokInp').value;
     const movable = new Set(cards.flatMap(g => g.ids.slice(1)));
     const rows = state.entities.map(eid => {
       const live = state.liveById[eid] || state.discovered.find(x => x.entity_id === eid);
@@ -217,9 +226,6 @@
         : live ? `${live.state_text}${live.extra && live.domain !== 'sensor' ? ' · ' + live.extra : ''}` : '';
       const defName = live?.friendly_name || live?.name || '';
       const aliasVal = state.aliases[eid] || '';
-      const canCtrl = !missingInHa && !READONLY_RE.test(eid) && !!live?.controllable && !live.unavailable && !/^(button|scene|script|automation)\./.test(eid);
-      const isSaved = state.savedEntities.has(eid);
-      const ctlLabel = typeof live?.is_on === 'boolean' ? (live.is_on ? '关闭' : '开启') : '切换';
       return `<div class="ha-sel-item" data-eid="${esc(eid)}">
         <div class="ha-sel-meta">
           <div><b>${esc(aliasVal || defName || eid)}</b>${stTxt ? `<span class="ha-sel-st${missingInHa ? ' warn' : ''}">${esc(stTxt)}</span>` : ''}</div>
@@ -227,7 +233,6 @@
         </div>
         <input class="inp ha-alias-inp" type="text" maxlength="32" placeholder="${esc(defName || '中文别名(可选)')}" value="${esc(aliasVal)}" data-ha-alias="${esc(eid)}" aria-label="中文别名">
         <div class="ha-tools">
-          ${canCtrl && savedConnection && state.enabled && state.tokenSet && isSaved ? `<button type="button" class="btn sm" data-ha-test-ctl="${esc(eid)}">${ctlLabel}</button>` : ''}
           ${movable.has(eid) ? `<button type="button" class="btn sm" data-ha-up="${esc(eid)}" aria-label="在设备内上移该功能">↑</button>` : ''}
           <button type="button" class="btn sm" data-ha-del="${esc(eid)}" aria-label="移除">移除</button>
         </div>
@@ -271,7 +276,7 @@
     const bLay = cardEl.querySelector('#haBadgeLayout');
     const bPick = cardEl.querySelector('#haBadgePick');
     if (bCon) bCon.textContent = state.savedEntities.size ? String(devCards) : '';
-    if (bLay) bLay.textContent = deadCount ? `!${deadCount}` : (state.entities.length ? String(state.entities.length) : '');
+    if (bLay) bLay.textContent = deadCount ? `!${deadCount}` : '';
     if (bPick) bPick.textContent = state.discovered.length ? String(state.discovered.length) : '';
 
     cardEl.querySelector('#haForm').disabled = !state.loaded || !!state.busy;
@@ -315,6 +320,10 @@
     if (!value) {
       state.liveById = {};
       state.liveConnected = false;
+      state.liveIds.clear();
+      state.liveError = '';
+      state.updatedAt = 0;
+      live?.stop();
     } else if (!Object.keys(state.liveById).length && state.discovered.length) {
       state.liveById = Object.fromEntries(state.discovered.map(e => [e.entity_id, e]));
     }
@@ -325,6 +334,7 @@
     if (state.busy || typeof state.enabled !== 'boolean') return;
     if (typeof plgBusy !== 'undefined' && plgBusy) return showToast('正在更新其他功能，请稍后再试');
     const view = cardEl, next = !state.enabled;
+    live.stop();
     state.busy = 'switch';
     syncHeader();
     try {
@@ -337,15 +347,7 @@
       }
       if (typeof actual !== 'boolean') throw new Error();
       setEnabled(actual);
-      if (actual && state.url && state.tokenSet && state.savedEntities.size) {
-        try {
-          const fresh = await haApi('api/ha?refresh=1');
-          if (view === cardEl && Array.isArray(fresh?.status?.entities)) {
-            state.liveConnected = !!fresh.status.connected;
-            for (const e of fresh.status.entities) state.liveById[e.entity_id] = e;
-          }
-        } catch (_) {}
-      }
+      if (actual) state.liveConnected = false;
       renderSelected();
       consoleView?.render();
       if (result && !result.error) showToast(actual === next ? (actual ? '已开启智能家居' : '已关闭智能家居') : '开关未生效，请稍后再试');
@@ -354,29 +356,7 @@
       state.enabled = null;
       state.error = '没有读到开关状态，请重新读取。';
     } finally {
-      if (view === cardEl) { state.busy = ''; syncHeader(); consoleView?.render(); }
-    }
-  }
-
-  async function refreshLive(quiet = false) {
-    if (!cardEl || !state.loaded || state.busy || !state.enabled || !state.url || !state.tokenSet || !state.savedEntities.size) return;
-    const view = cardEl;
-    state.busy = 'live';
-    syncHeader();
-    consoleView?.render();
-    try {
-      const j = await haApi('api/ha?refresh=1');
-      if (view !== cardEl) return;
-      state.liveConnected = !!j?.status?.connected;
-      if (Array.isArray(j?.status?.entities)) {
-        for (const e of j.status.entities) state.liveById[e.entity_id] = e;
-      }
-      renderSelected();
-      if (!quiet) showToast(state.liveConnected ? '已刷新实时状态' : (j?.status?.error || 'HA 暂未响应，已显示缓存'));
-    } catch (err) {
-      if (view === cardEl && !quiet) showToast(err.message || '刷新实时状态失败');
-    } finally {
-      if (view === cardEl) { state.busy = ''; syncHeader(); consoleView?.render(); }
+      if (view === cardEl) { state.busy = ''; syncHeader(); consoleView?.render(); live.kick(); }
     }
   }
 
@@ -384,6 +364,10 @@
     const prevUrl = state.url;
     const normUrl = s => String(s || '').trim().replace(/\/+$/, '').toLowerCase();
     state.loaded = true;
+    state.revision = j.revision || '';
+    state.favorites = Array.isArray(j.favorites) ? j.favorites.slice() : null;
+    state.favoritesEdited = false;
+    layout.reset();
     state.dirty = state.rawDirty = state.clearToken = false;
     state.url = j.url || '';
     state.tokenSet = !!j.token_set;
@@ -395,15 +379,14 @@
     const matchesDiscovered = state.discoveredUrl && normUrl(state.discoveredUrl) === normUrl(state.url);
     if (!state.tokenSet || (prevUrl && normUrl(state.url) !== normUrl(prevUrl) && !matchesDiscovered)) {
       state.discovered = [];
+      state.groups.clear();
       state.discoveredUrl = '';
       picker.clear();
     }
     state.liveById = state.discovered.length ? Object.fromEntries(state.discovered.map(e => [e.entity_id, e])) : {};
     setEnabled(!!j.enabled);
-    state.liveConnected = !!j.status?.connected;
-    if (state.enabled && Array.isArray(j.status?.entities)) {
-      for (const e of j.status.entities) state.liveById[e.entity_id] = e;
-    }
+    live.receive(state.enabled ? j.status : null);
+    if (prevUrl !== state.url) consoleView.reset();
     cardEl.querySelector('#haUrlInp').value = state.url;
     const connected = !!(state.url && state.tokenSet);
     cardEl.querySelector('#hpConnect').open = !connected;
@@ -423,6 +406,7 @@
   async function loadConfig() {
     if (!cardEl || state.busy) return;
     const view = cardEl;
+    live.stop();
     state.error = '';
     state.busy = 'read';
     syncHeader();
@@ -445,10 +429,7 @@
         state.busy = '';
         syncHeader();
         consoleView?.render();
-        // Hydrate live states in background when cache is empty and HA is active
-        if (state.loaded && state.enabled && state.url && state.tokenSet && state.savedEntities.size && !state.liveConnected && !state.dirty) {
-          refreshLive(true);
-        }
+        live.kick();
       }
     }
   }
@@ -468,9 +449,12 @@
       entities: state.entities,
       aliases: state.aliases,
     };
+    if (state.revision) body.revision = state.revision;
+    if (state.favoritesEdited) body.favorites = state.favorites.filter(id=>state.entities.includes(id));
     const token = cardEl.querySelector('#haTokInp').value.trim();
     if (token) body.token = token;
     else if (state.clearToken) body.clear_token = true;
+    live.stop();
     state.busy = 'save';
     syncHeader();
     try {
@@ -485,7 +469,7 @@
     } catch (err) {
       if (view === cardEl) showToast(err.message || '保存失败');
     } finally {
-      if (view === cardEl) { state.busy = ''; syncHeader(); consoleView?.render(); }
+      if (view === cardEl) { state.busy = ''; syncHeader(); consoleView?.render(); live.kick(); }
     }
   }
 
@@ -517,10 +501,8 @@
       if (view !== cardEl) return;
       state.discovered = Array.isArray(j.entities) ? j.entities : [];
       state.discoveredUrl = urlVal;
-      state.liveConnected = true;
-      for (const e of state.discovered) {
-        state.liveById[e.entity_id] = { ...(state.liveById[e.entity_id] || {}), ...e };
-      }
+      // Discovery is a compact catalogue and can describe an unsaved server.
+      state.groups = new Map((j.groups || []).map(g => [g.id,g]));
       picker.load(j);
       renderSelected();
       consoleView?.render();
@@ -538,59 +520,11 @@
     }
   }
 
-  async function sendCmd(payload, verbHint) {
-    if (!cardEl || state.busy || !state.enabled || urlChanged() || state.clearToken) return;
-    const view = cardEl, eid = payload.entity_id;
-    const live = state.liveById[eid] || state.discovered.find(x => x.entity_id === eid);
-    const dom = eid.split('.')[0];
-    const dc = live?.attributes?.device_class || '';
-    const gated = dom === 'cover' && payload.action !== 'stop' && ['door', 'garage', 'garage_door', 'gate'].includes(dc);
-    const needConfirm = gated || /^(input_)?(number|select)$/.test(dom) ||
-      (dom === 'scene' && live?.attributes?.member_count !== 1) ||
-      (dom === 'script') ||
-      (dom === 'button' && !/播放|暂停|音量|静音|频道|上一|下一|play|pause|volume|mute|next|prev/i.test(`${live?.friendly_name || ''} ${live?.name || ''}`));
-    const labelTxt = state.aliases[eid] || live?.friendly_name || live?.name || eid;
-    if (needConfirm && !window.confirm(`确认对「${labelTxt}」执行「${verbHint || payload.action}」？`)) return;
-    state.busy = 'control';
-    syncHeader();
-    consoleView?.render();
-    try {
-      const j = await haApi('api/ha/call', { method: 'POST', json: payload });
-      if (view !== cardEl) return;
-      if (Array.isArray(j.status?.entities)) {
-        state.liveConnected = !!j.status.connected;
-        for (const row of j.status.entities) state.liveById[row.entity_id] = row;
-      }
-      if (j.entity) {
-        state.liveById[eid] = j.entity;
-        const dIdx = state.discovered.findIndex(x => x.entity_id === eid);
-        if (dIdx >= 0) {
-          state.discovered[dIdx] = {
-            ...state.discovered[dIdx],
-            state_text: j.entity.state_text,
-            extra: j.entity.extra,
-            unavailable: j.entity.unavailable,
-            controllable: j.entity.controllable,
-            is_on: j.entity.is_on,
-          };
-        }
-        picker.patch?.(j.entity);
-      }
-      showToast(j.message || '操作已发送');
-      renderSelected();
-      picker.render();
-      consoleView?.render();
-    } catch (err) {
-      if (view === cardEl) showToast(err.message || '操作失败');
-    } finally {
-      if (view === cardEl) { state.busy = ''; syncHeader(); consoleView?.render(); }
-    }
-  }
-
   async function runVoiceTest(payload) {
     if (!cardEl || state.busy) return;
     if (!state.enabled) return showToast('请先打开顶部「智能家居」开关');
-    if (payload.op === 'control' && !window.confirm(`确认通过语音接口执行控制「${payload.target}」？`)) return;
+    if (state.dirty || state.rawDirty) return showToast('请先保存或撤销排布修改');
+    if (payload.op !== 'status') return;
     const out = cardEl.querySelector('#haVoiceRes');
     out.hidden = false;
     out.className = 'ha-voice-res';
@@ -598,7 +532,6 @@
     try {
       const j = await haApi('api/ha/voice', { method: 'POST', json: payload });
       out.textContent = j.text || '执行完成';
-      if (payload.op === 'control') refreshLive(true);
     } catch (err) {
       out.className = 'ha-voice-res err';
       out.textContent = err.message || '语音测试失败';
@@ -622,6 +555,17 @@
     markDirty();
     renderSelected();
     showToast(mode === 'room' ? '已按房间归类排序，请点击保存生效' : '已将空调、灯光等常用电器置顶，请点击保存生效');
+  }
+
+  function jumpToCard(key) {
+    const g = picker.cards().find(c => c.key === key);
+    const target = [...cardEl.querySelectorAll('#haSelList .hp-current[data-card]')].find(el => el.dataset.card === key);
+    if (target) target.open = true;
+    const input = (target || cardEl.querySelector('#haSelList'))?.querySelector('input[data-ha-alias]');
+    if (g && input) {
+      (target || input).scrollIntoView({ block: 'center' });
+      input.focus({ preventScroll: true });
+    }
   }
 
   function mountCard() {
@@ -664,14 +608,15 @@
           <div class="card">
             <div class="card-hd"><h2>大屏卡片排布与别名</h2><span class="sub" id="haCount"></span></div>
             <p class="lead" id="haLayoutHint">点名称展开功能、改别名或移除。箭头调整大屏卡片顺序。</p>
+            <div id="haLayoutStudio" hidden></div>
             <div class="ha-toolbar">
               <button type="button" class="btn sm" id="btnHaSortRoom">按房间归类</button>
               <button type="button" class="btn sm" id="btnHaSortCommon">常用电器置顶</button>
               <button type="button" class="btn sm bad" id="btnHaCleanMissing" hidden>清理失效项</button>
             </div>
             <details class="ha-voice-box" id="haVoiceBox">
-              <summary>语音喊话速查与实测</summary>
-              <p class="ha-hint" style="margin-top:6px">点击示例或输入设备名，立即预览小智语音如何查询与识别你的设备。</p>
+              <summary>语音查询测试</summary>
+              <p class="ha-hint" style="margin-top:6px">点示例或输入设备名，查看小智会如何回答。这里只查询状态。</p>
               <div class="ha-voice-chips" id="haVoiceChips"></div>
               <div class="ha-voice-row">
                 <input class="inp" id="haVoiceInp" type="text" placeholder="输入设备名，如：客厅空调、万达温湿度" maxlength="48">
@@ -776,18 +721,20 @@
 
     consoleView = window.tsHaConsole.mount(cardEl, esc, {
       getState: () => state,
-      sendCmd,
-      refreshLive: () => refreshLive(false),
+      showToast,
+      sendCmd: (data,verb) => live.send(data,verb),
+      refreshLive: () => live.refresh(),
       goTab: t => setTab(t, true),
       jumpToCard: key => {
         setTab('layout', true);
-        const target = [...cardEl.querySelectorAll('#haSelList .hp-current[data-card]')].find(el => el.dataset.card === key);
-        if (target) {
-          target.open = true;
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          target.querySelector('input[data-ha-alias]')?.focus({ preventScroll: true });
-        }
+        jumpToCard(key);
       },
+    });
+    layout = window.tsHaLayout.mount(cardEl,state,esc,markDirty,jumpToCard);
+    const mounted = cardEl;
+    live = window.tsHaLive.mount(cardEl,state,{
+      active: () => cardEl === mounted, api: haApi, toast: showToast, sync: syncHeader,
+      paint: renderSelected, redraw: () => picker.render(), view: consoleView, picker, load: loadConfig,
     });
 
     cardEl.querySelector('.ha-subtabs').addEventListener('click', ev => {
@@ -833,8 +780,13 @@
     });
     function connectionEdited() {
       state.discovered = [];
+      state.groups.clear();
       state.liveById = {};
       state.liveConnected = false;
+      state.liveIds.clear();
+      state.liveError = '';
+      state.updatedAt = 0;
+      live?.stop();
       picker.clear();
       cardEl.querySelector('#hpConnected').textContent = '待保存';
       markDirty();
@@ -900,6 +852,7 @@
         const sumB = cardBox.querySelector('summary .hp-meta b');
         if (sumB) sumB.textContent = nextTitle;
       }
+      layout.render();
       markDirty();
     });
     cardEl.querySelector('#haSelList').addEventListener('click', async e => {
@@ -938,13 +891,6 @@
           dest?.querySelector('summary')?.scrollIntoView({ block: 'nearest' });
         }
         return;
-      }
-      const ctlBtn = e.target.closest('[data-ha-test-ctl]');
-      if (ctlBtn && !state.busy && state.enabled && !urlChanged() && !state.clearToken) {
-        const eid = ctlBtn.dataset.haTestCtl;
-        const live = state.liveById[eid] || state.discovered.find(x => x.entity_id === eid);
-        const explicitAction = typeof live?.is_on === 'boolean' ? (live.is_on ? 'turn_off' : 'turn_on') : 'toggle';
-        sendCmd({ entity_id: eid, action: explicitAction }, ctlBtn.textContent);
       }
     });
     cardEl.querySelector('#btnHaApplyRaw').addEventListener('click', () => {
@@ -1050,9 +996,12 @@
   function reset() {
     if (cardEl) {
       cardEl.querySelector('#haTokInp').value = '';
+      live?.destroy();
+      live = null;
       cardEl.remove();
       cardEl = null;
       picker = null;
+      layout = null;
       consoleView = null;
     }
     state = initialState();

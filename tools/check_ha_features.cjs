@@ -235,3 +235,6 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     assert.deepEqual(errors,[]);
   } finally {await p.close();}
 };
+
+// Shared offline projection for the web console's interaction tests.
+module.exports.project=project;

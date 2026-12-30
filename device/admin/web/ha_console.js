@@ -14,6 +14,7 @@
 #haAdminCard .hc-sc-btn{flex:0 0 auto;min-height:46px;padding:8px 16px;border-radius:16px;border:0;font-size:14px;font-weight:700;display:inline-flex;align-items:center;gap:8px;color:#fff;background:linear-gradient(115deg,#8b5a34,#b87a4b)}
 #haAdminCard .hc-sc-btn[data-art=movie]{background:linear-gradient(115deg,#43487d,#656db0)}
 #haAdminCard .hc-sc-btn[data-art=night]{background:linear-gradient(115deg,#254c66,#3f789a)}
+#haAdminCard .hc-sc-btn[data-art=away]{background:linear-gradient(115deg,#195451,#25766d)}
 #haAdminCard .hc-sc-btn:disabled{opacity:.45;cursor:default}
 #haAdminCard .hc-bar-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
 #haAdminCard .hc-pills{display:flex;gap:6px;overflow:auto hidden;scrollbar-width:none;flex:1 1 200px;min-width:0}
@@ -55,9 +56,9 @@
 #haAdminCard .hc-step button{width:42px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:18px;font-weight:700;display:grid;place-items:center;flex:none}
 #haAdminCard .hc-step b{font-size:18px;font-variant-numeric:tabular-nums;text-align:center;flex:1;min-width:0}
 #haAdminCard .hc-chips{display:flex;flex-wrap:wrap;gap:6px}
-#haAdminCard .hc-chips:has(>button:nth-child(5):last-child){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+#haAdminCard .hc-hvac:has(>button:nth-child(5):last-child){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
 #haAdminCard .hc-chips button{flex:1 1 56px;min-height:36px;padding:0 6px;border-radius:11px;border:1px solid var(--line);background:var(--surface-2);font-size:13px;font-weight:700;white-space:nowrap}
-#haAdminCard .hc-chips:has(>button:nth-child(5):last-child) button{padding:0 3px;font-size:12px}
+#haAdminCard .hc-hvac:has(>button:nth-child(5):last-child) button{padding:0 3px;font-size:13px}
 #haAdminCard .hc-chips button[aria-pressed=true]{background:var(--accent);color:var(--on-fill);border-color:transparent}
 #haAdminCard .hc-slider-row{display:flex;align-items:center;gap:10px}
 #haAdminCard .hc-slider-row input[type=range]{flex:1;min-width:0;accent-color:var(--hc-tone);height:32px;cursor:pointer}
@@ -86,27 +87,86 @@
  #haAdminCard .hc-kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}
  #haAdminCard .hc-swatches{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
+#haAdminCard .hc-top{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#haAdminCard .hc-top h2{margin-right:auto}
+#haAdminCard .hc-top .sub{font-variant-numeric:tabular-nums}
+#haAdminCard .hc-ident{display:flex;flex:1;align-items:center;gap:10px;background:none;padding:0;border:0;min-width:0;text-align:left;color:inherit}
+#haAdminCard .hc-ident .hc-meta b,#haAdminCard .hc-ident .hc-meta small{white-space:normal;overflow-wrap:anywhere}
+#haAdminCard .hc-ident .hc-meta b{font-size:16px}
+#haAdminCard .hc-ident .hc-meta small{font-size:13px;margin-top:3px}
+#haAdminCard .hc-drawer>*{min-width:0}
+#haAdminCard .hc-card[hidden],#haAdminCard .hc-grid[hidden],#haAdminCard .ha-empty[hidden]{display:none!important}
+#haAdminCard .hc-card .hc-hd{scroll-margin-top:90px}
+#haAdminCard .hc-card .hc-more-btn{width:40px;height:40px;font-size:18px}
+#haAdminCard .hc-card .hc-m b,#haAdminCard .hc-card .hc-m span,#haAdminCard .hc-card .hc-br span,#haAdminCard .hc-note{white-space:normal;overflow-wrap:anywhere}
+#haAdminCard .hc-card .hc-m span,#haAdminCard .hc-dlbl,#haAdminCard .hc-br small{font-size:13px}
+#haAdminCard .hc-expand{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:40px;padding:5px 12px;border:0;border-radius:12px;background:var(--surface-2);color:var(--text);font-size:14px;font-weight:700;margin-top:auto}
+#haAdminCard .hc-expand span{font-size:20px;color:var(--muted)}
+#haAdminCard .hc-sc-btn{max-width:min(100%,290px);overflow-wrap:anywhere}
+#haAdminCard .hc-sc-btn svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2}
+#haAdminCard .hc-sc-btn span{min-width:0;line-height:1.35;text-align:left}
+#haAdminCard .hc-find{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,28%);gap:8px;margin-top:10px}
+#haAdminCard :is(.hc-find,.hc-card) .inp{width:100%;max-width:100%;min-width:0;min-height:42px;font-size:15px}
+#haAdminCard .hc-pills{margin-top:10px}
+#haAdminCard .hc-pills .hc-pill{min-height:40px;max-width:95%;overflow:hidden;text-overflow:ellipsis}
+#haAdminCard .hc-sub{display:grid;gap:8px;min-width:0}
+#haAdminCard .hc-br small{display:block;margin:3px 0 0}
+#haAdminCard .hc-step small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
+#haAdminCard .hc-step b{padding:4px;overflow-wrap:anywhere}
+#haAdminCard .hc-slider-row{font-size:13px;color:var(--muted);font-weight:700;min-height:42px}
+#haAdminCard .hc-slider-row input[type=range]{width:0;height:38px;margin:0}
+#haAdminCard .hc-slider-row output{color:var(--text);white-space:nowrap}
+#haAdminCard .hc-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:6px;font-size:13px;color:var(--muted)}
+#haAdminCard .hc-pair input{margin-top:5px}
+#haAdminCard .hc-pair button{background:var(--accent);color:var(--on-fill);border-radius:12px;padding:0 14px;min-height:42px;white-space:nowrap}
+#haAdminCard .hc-chips button,#haAdminCard .hc-step button{min-height:42px;overflow-wrap:anywhere}
+#haAdminCard .hc-chips.hc-options{display:flex;flex-wrap:wrap}
+#haAdminCard .hc-chips.hc-options button{font-size:14px;flex-basis:72px}
+#haAdminCard .hc-card button:disabled{opacity:.5;cursor:default}
+#haAdminCard .hc-swatches button{height:40px}
+#haAdminCard .hc-grid{align-items:stretch}
+#haAdminCard .hc-grid:has(.is-open){align-items:start}
+#haAdminCard .hc-card.is-open .hc-meta :is(b,small){white-space:normal;overflow-wrap:anywhere}
+#haAdminCard .hc-card.is-open .hc-hd{align-items:flex-start}
+#haAdminCard .hc-card.is-open .hc-ident{align-items:flex-start}
+#haAdminCard .hc-m>span svg{width:16px;height:16px;fill:none;stroke:var(--hc-tone);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;margin-right:4px}
+#haAdminCard .hc-card.readings>.hc-metrics{flex:1;min-height:68px}
+#haAdminCard .hc-card.readings>.hc-metrics .hc-m{display:flex;flex-direction:column;justify-content:center;gap:3px}
+#haAdminCard .hc-card.readings>.hc-metrics .hc-m b{font-size:21px}
+#haAdminCard .hc-card.readings>.hc-metrics .hc-m b.long{font-size:16px}
+#haAdminCard .hc-card .hc-note:empty{display:none}
+#haAdminCard .hc-card .hc-hd .plg-sw{position:relative}
+#haAdminCard .hc-card .hc-hd .plg-sw:before{content:"";position:absolute;inset:-7px -2px}
+#haAdminCard .hc-card.is-lead .hc-step{background:var(--hc-soft)}
+#haAdminCard .hc-dsec{grid-template-columns:minmax(0,1fr)}
+#haAdminCard .hc-dlbl span{overflow-wrap:anywhere}
+@media(min-width:1050px){
+ #haAdminCard .hc-grid>.hc-card.readings>.hc-metrics .hc-m{padding:14px}
+ #haAdminCard .hc-grid>.hc-card.readings>.hc-metrics .hc-m b:not(.long){font-size:26px}
+ #haAdminCard .hc-grid>.hc-card.readings>.hc-metrics .hc-m span{font-size:15px}
+ #haAdminCard .hc-grid>.hc-card.is-lead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}
+ #haAdminCard .hc-grid>.hc-card.is-lead>:is(.hc-hd,.hc-drawer,.hc-expand,.hc-hvac){grid-column:1/-1}
+ #haAdminCard .hc-grid>.hc-card.is-lead .hc-hvac button{font-size:14px}
+}
+@media(max-width:480px){
+ #haAdminCard .hc-card{padding:12px;gap:9px}
+ #haAdminCard .hc-top .sub{font-size:12px}
+ #haAdminCard .hc-kpi-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+ #haAdminCard .hc-kpi{padding:8px 2px;align-items:center}
+ #haAdminCard .hc-meta b{font-size:15px}
+ #haAdminCard .hc-hd,#haAdminCard .hc-ident{gap:6px}
+ #haAdminCard .hc-card .hc-ic{width:34px;height:36px}
+ #haAdminCard .hc-step button{width:44px}
+ #haAdminCard .hc-find .inp{font-size:16px;padding-left:8px}
+}
+@media(max-width:360px){
+ #haAdminCard .hc-top .sub{order:4;flex-basis:100%}
+ #haAdminCard .hc-card .hc-hd-act{gap:4px}
+ #haAdminCard .hc-card .hc-hvac{display:flex;flex-wrap:wrap}
+ #haAdminCard .hc-hvac button{flex:1 1 60px}
+}
 `;
 
-  const MODES = {
-    auto:'自动',cool:'制冷',heat:'制热',dry:'除湿',fan_only:'送风',heat_cool:'冷暖',
-    high:'高风',medium:'中风',middle:'中风',mid:'中风',low:'低风',silent:'静音',quiet:'静音',
-    diffuse:'柔风',turbo:'强劲',vertical:'上下',horizontal:'左右',both:'上下左右',on:'开启',off:'关闭',
-    eco:'节能',none:'无',sleep:'睡眠',comfort:'舒适',boost:'强劲',away:'离家',home:'在家',
-    normal:'标准',standard:'标准',natural:'自然风',nature:'自然风',breeze:'微风',smart:'智能',
-    favorite:'最爱',idle:'待机',standby:'待机',performance:'高效',high_demand:'强力',
-    electric:'电加热',gas:'燃气',heat_pump:'热泵',forward:'正转',reverse:'反转',
-    one:'单曲',all:'列表',left:'向左',right:'向右',center:'居中',error:'异常',
-  };
-  const modeTxt = v => { const k = String(v || '').toLowerCase(); return Object.hasOwn(MODES, k) ? MODES[k] : String(v || ''); };
-  const BINARY = {
-    smoke:['检测到烟雾','正常'],moisture:['检测到水浸','正常'],gas:['检测到气体','正常'],
-    carbon_monoxide:['一氧化碳报警','正常'],heat:['过热','正常'],tamper:['防拆报警','正常'],
-    safety:['异常','正常'],problem:['异常','正常'],battery:['低电量','正常'],connectivity:['已连接','已断开'],
-    opening:['已打开','已关闭'],occupancy:['有人','无人'],presence:['在家','离家'],motion:['有移动','无移动'],
-    lock:['未锁定','已锁定'],running:['运行中','已停止'],plug:['已插入','已拔出'],vibration:['有振动','无振动'],
-  };
-  const HAZARD = new Set(['smoke','moisture','gas','carbon_monoxide','problem','tamper','safety','heat']);
   const PATHS = {
     light:'M9 18h6M10 21h4M9 15c0-2-3-3-3-7a6 6 0 0 1 12 0c0 4-3 5-3 7z',
     climate:'M4 4h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M5 14v-3h14v3M8 17l-1 3m5-3v4m4-4 1 3',
@@ -123,6 +183,17 @@
     plug:'M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v3',
     switch:'M12 3v9m-5-6a8 8 0 1 0 10 0',
     temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v8',
+    humidity:'M12 2C9 6 5 10 5 15a7 7 0 1 0 14 0c0-5-4-9-7-13M9 17l6-6M9 11v.2m6 5.6v.2',
+    air:'M3 8h12a3 3 0 1 0-3-3M3 12h16a2 2 0 1 0-2-2M5 16h9a3 3 0 1 1-3 3',
+    battery:'M4 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M23 10v4M6 10v4m4-4v4m4-4v4',
+    presence:'M15 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M5 21v-5a7 7 0 0 1 14 0v5',
+    contact:'M4 3h12v18H4zM12 11v2m7-7h2v12h-2',
+    sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+    hub:'M5 18h14a2 2 0 1 0 0-4H5a2 2 0 1 0 0 4M5 6a10 10 0 0 1 14 0M8 9a6 6 0 0 1 8 0m-4 2v.2',
+    speaker:'M5 3h14v18H5zM12 7v.2M16 14a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+    cooking:'M4 8h16v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3zM2 8h20M9 5h6M4 12H2m18 0h2',
+    script:'M5 3v18l15-9z',
+    button:'M8 6h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 6ZM8 11h.1M12 11h.1M16 11h.1',
     energy:'M14 2 4 14h7l-1 8 10-12h-7z',
     fridge:'M5 2h14v20H5zM5 10h14M8 6v1M8 13v3',
     laundry:'M4 2h16v20H4zM4 7h16M16 14a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
@@ -130,585 +201,238 @@
     number:'M3 8h5m4 0h9M3 16h10m4 0h4M8 5v6h4V5zM13 13v6h4v-6z',
     select:'M3 5h18v14H3zM8 10l4 4 4-4',
     scene:'M10 3l2.5 6.5L19 12l-6.5 2.5L10 21l-2.5-6.5L1 12l6.5-2.5z',
+    away:'M11 4H4v16h7M9 12h12m-5-5 5 5-5 5',
+    night:'M20.5 14.2a9 9 0 0 1-10.8-11A9 9 0 1 0 20.5 14.2Z',
+    movie:'M3 4h18v14H3zM9 21h6M10 8l5 3-5 3z',
     warn:'M12 3 2 21h20ZM12 9v5m0 3v.1',
   };
-  const COLORS = [[255,74,59,'红'],[255,146,32,'橙'],[255,226,60,'黄'],[67,211,96,'绿'],[28,210,218,'青'],[35,117,255,'蓝'],[148,74,255,'紫'],[255,67,153,'粉']];
-
-  const num = v => v != null && v !== '' && Number.isFinite(Number(v));
-  const attrs = e => e?.attributes || {};
-  const cls = e => String(attrs(e).device_class || '').replace(/^(door|window|garage_door)$/, 'opening');
-  const rawLbl = e => e?.device?.label || e?.friendly_name || e?.name || '';
-  const isStrictAux = e => /指示灯|提示音|蜂鸣器|静音|童锁|定时|工作日|时段|闹钟|屏显|断电记忆|(?:^|[ _-])(?:indicator|backlight|child lock|beep|mute|status[ _-]?led|power[ _-]?led|indicator[ _-]?led|led[ _-]?indicator|timer)(?:$|[ _-])/i.test(rawLbl(e));
-  const isAux = e => isStrictAux(e) || /夜灯|氛围灯|灯效|电辅热|负离子|防直吹|自清洁|节能模式|睡眠模式|干燥|杀菌|除菌|除湿|新风|加湿|净化|除味|警戒|移动侦测|录像|隐私/.test(rawLbl(e));
-  const isSetting = e => /^(input_)?(number|select)$/.test(e.domain);
-  const supports = (e, bit) => attrs(e).supported_features == null || !!(attrs(e).supported_features & bit);
-  const hasCtrl = (e, k) => Array.isArray(e.panel_controls) && e.panel_controls.includes(k);
-  const tempUnit = e => attrs(e).temperature_unit === '°F' ? '°F' : '°C';
-  const iconSvg = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[k] || PATHS.sensor}"/></svg>`;
-
-  function cleanLabel(e) {
-    if (e.device?.alias) return e.device.alias;
-    const n = rawLbl(e).replace(/^(?:温湿度传感器|环境参数|电视控制|BLE本地控制|播放控制|智能音箱|摄像机控制|开关) +/i, '');
-    if (/^(电源|总开关|开关|开关机状态|开关状态|开关机|power|onoff|outlet|switch|main switch)$/i.test(n)) return '电源';
-    if (/剩余电量百分比/.test(n)) return '电池电量';
-    if (/^门 工作状态/.test(n)) return '门状态';
-    if (/^室内PM2[.]5实际值/i.test(n)) return 'PM2.5';
-    if (/^室内PM2[.]5等级/i.test(n)) return 'PM2.5等级';
-    return n.replace(/^温度值$/, '温度').replace(/^当前室内温度$/, '室温').replace(/^相对湿度$/, '湿度')
-      .replace(/^目标温度$/, '设定温度').replace(/功能状态$/, '') || e.name || e.entity_id;
-  }
-
-  function readout(e) {
-    if (e.missing) return '未在 HA 找到';
-    if (e.state === 'unknown') return '未知';
-    if (e.unavailable) return '离线';
-    const k = cls(e);
-    if (e.domain === 'binary_sensor' && ['on', 'off'].includes(e.state) && Object.hasOwn(BINARY, k))
-      return BINARY[k][e.state === 'on' ? 0 : 1];
-    if (e.domain === 'lock' && e.state === 'jammed') return '锁舌卡住';
-    if (e.domain === 'vacuum' && e.state === 'error') return '设备异常';
-    if (e.domain === 'water_heater' && (!e.state_text || e.state_text === e.state)) return modeTxt(e.state);
-    return e.state_text || e.state || '未知';
-  }
-
-  function lowBat(e) {
-    const a = attrs(e);
-    return !e.unavailable && e.domain === 'sensor' && a.unit_of_measurement === '%' &&
-      (cls(e) === 'battery' || /电量|电池/.test(rawLbl(e))) && num(e.state) && +e.state >= 0 && +e.state <= 20;
-  }
-
-  function warnOf(e) {
-    if (e.unavailable) return '';
-    const k = cls(e);
-    if (lowBat(e)) return '电量偏低';
-    if (e.domain === 'binary_sensor' && e.state === 'on' && (HAZARD.has(k) || k === 'battery')) return readout(e);
-    if (e.domain === 'alarm_control_panel' && e.state === 'triggered') return '警报触发';
-    if (e.domain === 'lock' && e.state === 'jammed') return '锁舌卡住';
-    if (e.domain === 'vacuum' && e.state === 'error') return '设备异常';
-    return '';
-  }
-
-  function rankOf(e) {
-    const d = e.domain;
-    if (d === 'climate') return 0;
-    if (['lock','camera','alarm_control_panel','valve','water_heater','vacuum','cover','humidifier','media_player','fan'].includes(d)) return 1;
-    if (d === 'light' && !isAux(e)) return 2;
-    if (d === 'switch' && !isAux(e) && /^(?:power|main switch|开关|电源|总开关|开关机状态|开关机)$/i.test(rawLbl(e))) return 3;
-    if (d === 'light' || d === 'switch') return isAux(e) ? 6 : 5;
-    if (isSetting(e)) return 7;
-    if (d === 'button') return 9;
-    return 8;
-  }
-
-  function kindOf(e, name, items) {
-    const d = e.domain;
-    if (d === 'media_player' || (items.some(x => x.domain === 'button' && /播放控制|电视控制/.test(rawLbl(x))) && /电视|音箱|音响|播放器/.test(name))) return 'media';
-    if (['camera','lock','valve','climate','water_heater','fan','vacuum','cover','humidifier'].includes(d)) return d;
-    if (d === 'alarm_control_panel') return 'alarm';
-    if (d === 'light' && !isAux(e)) return 'light';
-    if (e.device?.kind && !['scene','media'].includes(e.device.kind)) return e.device.kind;
-    if (/门锁/.test(name)) return 'lock';
-    if (/冰箱/.test(name)) return 'fridge';
-    if (/洗衣|干衣|洗碗/.test(name)) return 'laundry';
-    if (d === 'switch' && (cls(e) === 'outlet' || /排插|插座/.test(name))) return 'plug';
-    if (isSetting(e)) return d.replace(/^input_/, '');
-    if (items.some(x => x.domain === 'binary_sensor' && HAZARD.has(cls(x))) || /水浸|烟雾/.test(name)) return 'alarm';
-    if (items.some(x => cls(x) === 'temperature') || /温湿度/.test(name)) return 'temperature';
-    if (['energy','power','current','voltage'].includes(cls(e))) return 'energy';
-    return e.icon_kind || d;
-  }
-
+  Object.assign(PATHS,{water:PATHS.humidifier,purifier:PATHS.air,opening:PATHS.contact,automation:PATHS.hub,
+    power:PATHS.energy,voltage:PATHS.energy,pm25:PATHS.air,input_boolean:PATHS.switch});
+  const M=window.tsHaModel, controls=window.tsHaControls;
+  const iconSvg=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${Object.hasOwn(PATHS,k)?PATHS[k]:PATHS.sensor}"/></svg>`;
+  const sceneIcon=art=>iconSvg(art==='home'?'scene':art);
   function packCards(rows) {
-    const map = new Map();
-    const scenes = [];
-    for (const e of rows) {
-      if (e.domain === 'scene') { scenes.push(e); continue; }
-      const k = e.device?.key ? 'd:' + e.device.key : 'e:' + e.entity_id;
-      if (!map.has(k)) map.set(k, []);
-      map.get(k).push(e);
-    }
-    const cards = [...map.values()].map(items => {
-      const e = items.reduce((p, x) => rankOf(x) < rankOf(p) ? x : p);
-      const d = e.domain, g = e.device;
-      const switches = items.filter(x => x.domain === 'switch');
-      const rawCh = items.filter(x => x.domain === d);
-      const nonAuxCh = rawCh.filter(x => !(rawCh.length > 1 ? isAux(x) : isStrictAux(x)));
-      const channels = nonAuxCh.length ? nonAuxCh : rawCh;
-      const multi = channels.length > 1 && ['light','cover','fan','climate'].includes(d);
-      const mainSw = x => /^(?:电源|开关|总开关|开关机状态|开关状态|开关机|电源开关|插座|插口|power|main switch|switch|onoff|outlet|plug|socket|relay|channel)$/i.test(rawLbl(x));
-      const baseKind = kindOf(e, g?.name || e.name || '', items);
-      const nonAuxSw = switches.filter(x => !(switches.length > 1 ? isAux(x) : isStrictAux(x)));
-      const singlePlug = d === 'switch' && nonAuxSw.length === 1 && !isStrictAux(e) && (['plug','switch'].includes(baseKind) || cls(e) === 'outlet') && !/速冻|速冷|童锁|定时/.test(rawLbl(e));
-      const separate = multi || (d === 'switch' && !singlePlug && ((nonAuxSw.length > 1 && !/总开关|main switch/i.test(rawLbl(e))) || !mainSw(e) || isAux(e)));
-      let name = g?.name || e.name || e.entity_id;
-      if (g?.alias && !separate && (items.length === 1 || (e.controllable && d !== 'button'))) name = g.alias;
-      if (!g?.alias && /电视$/.test(name) && name.length > 7 && !/客厅|卧室|书房|餐厅/.test(name)) name = '电视';
-      if (g?.area && !g.alias && /^(温湿度传感器|温湿度)$/.test(name)) {
-        const place = g.area.split(' · ').pop();
-        if (place && place.length <= 6) name = place + '温湿度';
-      }
-      const groupKind = kindOf(e, name, items);
-      const fault = items.find(x => warnOf(x) && cls(x) !== 'battery') || items.find(warnOf);
-      const alert = fault ? warnOf(fault) : '';
-      const absent = items.filter(x => x.missing).length;
-      const down = items.every(x => x.unavailable && !x.missing && x.state !== 'unknown');
-      const lockEventOnly = groupKind === 'lock' && items.some(x => !x.unavailable && !x.missing) && !items.some(x => x.missing || (x.unavailable && x.state !== 'unknown'));
-      const missing = absent > 0 || (!lockEventOnly && items.some(x => x.unavailable && x.domain !== 'button'));
-      const is_on = separate ? channels.some(x => x.is_on && !x.unavailable) : !!e.is_on;
-      const controllable = separate ? channels.some(x => x.controllable) : !!e.controllable;
-      const unavailable = separate ? channels.every(x => x.unavailable) : (lockEventOnly ? false : !!e.unavailable);
-      const area = (g?.area || '').split(' · ').pop() || '';
-      return {
-        key: g?.key ? 'd:' + g.key : 'e:' + e.entity_id,
-        entity_id: e.entity_id, domain: d, name, area, primary: e, members: items, channels,
-        groupKind, separate, is_on, alert, down, missing, absent, controllable, unavailable,
-      };
+    const cards=M.pack(rows,true),areaFor=M.roomNames(cards);
+    for (const c of cards) c.room=areaFor(c);
+    return {cards,scenes:rows.filter(e=>e.domain==='scene')};
+  }
+  function selectedRows(s) {
+    const discovered=new Map(s.discovered.map(e=>[e.entity_id,e]));
+    return s.entities.map(id=>{
+      const e=s.liveById[id]||discovered.get(id);
+      const dom=id.split('.')[0],alias=s.aliases[id]||'';
+      if (!e) return {entity_id:id,domain:dom,name:alias||id,state:'unknown',state_text:'待读取',unavailable:true,waiting:true};
+      const group=s.groups?.get(e.group);
+      let meta=e.device;
+      if (!meta&&group&&!group.other&&!/^(scene|automation|script|input_boolean)$/.test(dom))
+        meta={key:group.id,name:group.name,area:group.area,label:e.label,kind:group.kind};
+      const lost=s.liveConnected&&s.savedEntities.has(id)&&!s.liveIds.has(id);
+      return {...e,...(lost?{missing:true,unavailable:true,is_on:false,state:'unknown',attributes:{}}:{}),
+        domain:dom,name:alias||e.friendly_name||e.name||id,device:meta?{...meta,alias}:null};
     });
-    return { cards, scenes };
   }
-
-  function fanSpeeds(e) {
-    const step = Number(attrs(e).percentage_step);
-    const count = step > 0 ? Math.round(100 / step) : 3;
-    if (!supports(e, 1) || count < 2 || (!num(attrs(e).percentage) && attrs(e).supported_features == null)) return [];
-    if (count === 2) return [50, 100];
-    return [Math.max(1, Math.round(count / 3)), Math.round(2 * count / 3), count].map(n => Math.max(1, Math.floor(n * 100 / count)));
+  function tone(c) {
+    if (c.alert||c.absent) return 'red';
+    if (c.down) return 'muted';
+    if (c.domain==='climate'&&c.primary.state==='heat') return 'gold';
+    if (['light','energy','sun'].includes(c.groupKind)) return 'gold';
+    if (['climate','temperature','humidity','fan','fridge','purifier','water_heater','water','air'].includes(c.groupKind)) return 'blue';
+    if (['lock','alarm','media','camera','speaker','presence','contact'].includes(c.groupKind)) return 'lilac';
+    return 'mint';
   }
-
-  function climateRange(e) {
-    const a = attrs(e), f = tempUnit(e) === '°F';
-    const lo = num(a.min_temp) ? Math.max(f ? 41 : 5, +a.min_temp) : (f ? 61 : 16);
-    const hi = num(a.max_temp) ? Math.min(f ? 100 : 38, +a.max_temp) : (f ? 90 : 32);
-    const step = num(a.target_temp_step) && +a.target_temp_step >= 0.5 && +a.target_temp_step <= 2 ? +a.target_temp_step : 1;
-    return { lo, hi, step };
+  function subline(c) {
+    const e=c.primary;
+    if (e.waiting) return '等待读取';
+    const hint=M.statusHint(c);
+    if (hint) return hint;
+    if (c.separate&&c.channels.length>1) {
+      const n=c.channels.filter(M.isOn).length;
+      return `${n} / ${c.channels.length} 路开启${c.missing?' · 部分离线':''}`;
+    }
+    if (e.domain==='button'&&e.state==='unknown') return '按键';
+    if (c.missing&&!e.unavailable) return '部分状态不可用';
+    if (e.unavailable) return M.readout(e);
+    if (c.separate) return M.label(e)+' · '+M.readout(e);
+    if (e.controllable||e.domain==='lock'||e.domain==='camera'||e.domain==='valve'||e.domain==='alarm_control_panel') return M.readout(e);
+    return c.members.length>1?c.members.length+' 项读数':'只读';
   }
-
-  function mount(root, esc, { getState, sendCmd, refreshLive, goTab, jumpToCard }) {
-    let filter = 'all', areaFilter = '', expanded = new Set();
-
-    function toneOf(c) {
-      if (c.alert || c.absent) return 'red';
-      if (c.down) return 'muted';
-      if (c.domain === 'climate' && c.primary.state === 'heat') return 'gold';
-      if (['light','energy'].includes(c.groupKind)) return 'gold';
-      if (['climate','temperature','fan','fridge','purifier','water_heater'].includes(c.groupKind)) return 'blue';
-      if (['lock','alarm','media','camera'].includes(c.groupKind)) return 'lilac';
-      return 'mint';
-    }
-
-    function cardTypeBadge(c) {
-      if (['lock','camera','alarm_control_panel','valve'].includes(c.domain) || (c.groupKind === 'lock' && !c.controllable)) return '只读安全卡';
-      if (c.domain === 'climate' && !c.separate) return '大屏主卡';
-      if (c.separate) return '分路控制卡';
-      if (!c.controllable) return '传感器卡';
-      return '标准控制卡';
-    }
-
-    function toggleBtn(e, name, off) {
-      if (isSetting(e) || !e.controllable || ['button','cover','vacuum','script','automation'].includes(e.domain)) return '';
-      if (e.domain === 'media_player' && (!supports(e, e.state === 'off' ? 128 : 256) || ['playing','paused'].includes(e.state))) return '';
-      const on = e.domain === 'media_player' ? !['off','unknown','unavailable'].includes(e.state) : !!e.is_on;
-      const act = on ? 'turn_off' : 'turn_on';
-      return `<button type="button" class="plg-sw${on ? ' on' : ''}" role="switch" aria-checked="${on}"
-        aria-label="${esc((on ? '关闭' : '开启') + name)}" data-hc-act="${act}" data-hc-eid="${esc(e.entity_id)}"${off ? ' disabled' : ''}></button>`;
-    }
-
-    function renderDrawer(c, off) {
-      const e = c.primary, a = attrs(e), d = e.domain, id = esc(e.entity_id);
-      const secs = [];
-      const chips = (title, act, list, cur, isFx = true, mapFn = modeTxt) => {
-        if (!Array.isArray(list) || !list.length) return;
-        secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>${esc(title)}</span><span>${esc(mapFn(cur) || '')}</span></div>
-          <div class="hc-chips">${list.slice(0, 12).map(v => `<button type="button" data-hc-act="${esc(act)}" data-hc-eid="${id}"
-            data-hc-opt="${esc(JSON.stringify(v))}"${isFx ? ' data-hc-fx="1"' : ''} aria-pressed="${v === cur}"${off || (e.state === 'off' && act !== 'heater_mode' && d !== 'light' && !isSetting(e)) ? ' disabled' : ''}>${esc(mapFn(v))}</button>`).join('')}</div></div>`);
-      };
-      if (d === 'climate') {
-        chips('风速', 'set_fan_mode', a.fan_modes, a.fan_mode, false);
-        chips('摆风', 'set_swing_mode', a.swing_modes, a.swing_mode, false);
-        if (hasCtrl(e, 'climate_swing_h')) chips('左右摆风', 'climate_swing_h', a.swing_horizontal_modes, a.swing_horizontal_mode);
-        if (hasCtrl(e, 'climate_preset')) chips('温控预设', 'climate_preset', a.preset_modes, a.preset_mode);
-        if (hasCtrl(e, 'climate_humidity')) {
-          const hlo = num(a.min_humidity) ? Math.max(0, Math.ceil(+a.min_humidity)) : 30;
-          const hhi = num(a.max_humidity) ? Math.min(100, Math.floor(+a.max_humidity)) : 99;
-          const hv = num(a.humidity) ? Math.round(+a.humidity) : 50;
-          secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>目标湿度</span><output>${hv}%</output></div>
-            <div class="hc-slider-row"><input type="range" min="${hlo}" max="${hhi}" step="1" value="${hv}" data-hc-range="climate_humidity" data-hc-eid="${id}"${off || e.state === 'off' ? ' disabled' : ''}></div></div>`);
-        }
-      }
-      if (d === 'light') {
-        if (hasCtrl(e, 'light_kelvin') && num(a.min_color_temp_kelvin) && num(a.max_color_temp_kelvin)) {
-          const klo = Math.ceil(+a.min_color_temp_kelvin), khi = Math.floor(+a.max_color_temp_kelvin);
-          const kv = num(a.color_temp_kelvin) ? Math.round(+a.color_temp_kelvin) : Math.round((klo + khi) / 2);
-          secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>色温 (${klo}–${khi} K)</span><output>${kv} K</output></div>
-            <div class="hc-slider-row"><input type="range" min="${klo}" max="${khi}" step="50" value="${kv}" data-hc-range="light_kelvin" data-hc-eid="${id}"${off ? ' disabled' : ''}></div></div>`);
-        }
-        if (hasCtrl(e, 'light_rgb')) {
-          const cur = Array.isArray(a.rgb_color) && a.rgb_color.length >= 3 ? a.rgb_color : null;
-          secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>快捷颜色</span><span>${e.state === 'on' && a.color_mode === 'color_temp' ? '当前色温' : ''}</span></div>
-            <div class="hc-swatches">${COLORS.map(([r,g,b,n]) => {
-              const active = cur && Math.abs(cur[0]-r)<=18 && Math.abs(cur[1]-g)<=18 && Math.abs(cur[2]-b)<=18;
-              return `<button type="button" aria-label="${n}色" aria-pressed="${!!active}" style="--sw:rgb(${r},${g},${b})"
-                data-hc-act="light_rgb" data-hc-eid="${id}" data-hc-opt="${esc(JSON.stringify([r,g,b]))}" data-hc-fx="1"${off ? ' disabled' : ''}></button>`;
-            }).join('')}</div></div>`);
-        }
-        if (hasCtrl(e, 'light_effect')) chips('灯效', 'light_effect', a.effect_list, a.effect, true, x => x);
-      }
-      if (d === 'cover') {
-        if (hasCtrl(e, 'cover_position')) {
-          const pos = num(a.current_position) ? Math.round(+a.current_position) : null;
-          secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>快捷开合</span><span>${pos != null ? pos + '%' : ''}</span></div>
-            <div class="hc-chips">${[[0,'全关'],[25,'25%'],[50,'50%'],[75,'75%'],[100,'全开']].map(([v,t]) =>
-              `<button type="button" data-hc-act="cover_position" data-hc-eid="${id}" data-hc-opt="${v}" data-hc-fx="1" aria-pressed="${pos === v}"${off ? ' disabled' : ''}>${t}</button>`).join('')}</div></div>`);
-        }
-        if (hasCtrl(e, 'cover_tilt')) {
-          const tv = num(a.current_tilt_position) ? Math.round(+a.current_tilt_position) : 50;
-          secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>叶片角度</span><output>${tv}%</output></div>
-            <div class="hc-slider-row"><input type="range" min="0" max="100" step="5" value="${tv}" data-hc-range="cover_tilt" data-hc-eid="${id}"${off ? ' disabled' : ''}></div></div>`);
-        }
-      }
-      if (d === 'fan') {
-        if (num(a.percentage_step) && +a.percentage_step > 0 && +a.percentage_step <= 25 && supports(e, 1)) {
-          const fs = Math.max(1, Math.round(+a.percentage_step)), exact = 100 % fs === 0;
-          const pv = num(a.percentage) ? Math.round(+a.percentage) : (exact ? fs : 50);
-          secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>风速百分比</span><output>${pv}%</output></div>
-            <div class="hc-slider-row"><input type="range" min="${exact ? fs : 1}" max="100" step="${exact ? fs : 1}" value="${pv}" data-hc-range="set_percentage" data-hc-eid="${id}"${off || !e.is_on ? ' disabled' : ''}></div></div>`);
-        }
-        if (hasCtrl(e, 'fan_oscillate')) chips('摇头', 'fan_oscillate', [true, false], a.oscillating, true, v => v ? '开' : '关');
-        if (hasCtrl(e, 'fan_preset')) chips('风扇模式', 'fan_preset', a.preset_modes, a.preset_mode);
-        if (hasCtrl(e, 'fan_direction')) chips('风向', 'fan_direction', ['forward', 'reverse'], a.direction);
-      }
-      if (d === 'water_heater' && hasCtrl(e, 'heater_mode')) chips('加热模式', 'heater_mode', a.operation_list, a.operation_mode || e.state);
-      if (d === 'humidifier' && hasCtrl(e, 'humidifier_mode')) chips('运行模式', 'humidifier_mode', a.available_modes, a.mode);
-      if (d === 'vacuum') {
-        if (hasCtrl(e, 'vacuum_power')) chips('清扫吸力', 'vacuum_power', a.fan_speed_list, a.fan_speed);
-        if (supports(e, 8)) secs.push(`<div class="hc-chips"><button type="button" data-hc-act="stop" data-hc-eid="${id}"${off || ['docked','idle'].includes(e.state) ? ' disabled' : ''}>停止清扫</button></div>`);
-      }
-      if (c.groupKind === 'media') {
-        const btns = c.members.filter(x => x.domain === 'button');
-        if (btns.length) {
-          secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>遥控按键</span></div>
-            <div class="hc-chips">${btns.map(b => `<button type="button" data-hc-act="press" data-hc-eid="${esc(b.entity_id)}"${off || b.unavailable ? ' disabled' : ''}>${esc(cleanLabel(b))}</button>`).join('')}</div></div>`);
-        }
-        if (d === 'media_player') {
-          if (hasCtrl(e, 'media_volume')) {
-            const vv = Math.round(100 * (Number(a.volume_level) || 0));
-            secs.push(`<div class="hc-dsec"><div class="hc-dlbl"><span>音量</span><output>${vv}%</output></div>
-              <div class="hc-slider-row"><input type="range" min="0" max="100" step="2" value="${vv}" data-hc-range="media_volume" data-hc-eid="${id}"${off || e.state === 'off' ? ' disabled' : ''}></div></div>`);
-          }
-          if (hasCtrl(e, 'media_source')) chips('输入源', 'media_source', a.source_list, a.source, true, x => x);
-          if (hasCtrl(e, 'media_sound')) chips('声音模式', 'media_sound', a.sound_mode_list, a.sound_mode, true, x => x);
-          const extras = [];
-          if (hasCtrl(e, 'media_mute')) extras.push(`<button type="button" data-hc-act="media_mute" data-hc-eid="${id}" data-hc-opt="${!a.is_volume_muted}" data-hc-fx="1" aria-pressed="${!!a.is_volume_muted}"${off || e.state === 'off' ? ' disabled' : ''}>静音 · ${a.is_volume_muted ? '开' : '关'}</button>`);
-          if (hasCtrl(e, 'media_shuffle')) extras.push(`<button type="button" data-hc-act="media_shuffle" data-hc-eid="${id}" data-hc-opt="${!a.shuffle}" data-hc-fx="1" aria-pressed="${!!a.shuffle}"${off || e.state === 'off' ? ' disabled' : ''}>随机 · ${a.shuffle ? '开' : '关'}</button>`);
-          if (extras.length) secs.push(`<div class="hc-chips">${extras.join('')}</div>`);
-        }
-      }
-      if (c.separate && c.channels.length > 0 && c.members.some(x => !x.controllable)) {
-        // E.g. fridge/laundry: show sub-switches inside drawer
-        const sws = c.members.filter(x => x.controllable);
-        if (sws.length) {
-          secs.push(`<div class="hc-branches">${sws.map(x => `<div class="hc-br"><span>${esc(cleanLabel(x))}<small>${esc(readout(x))}</small></span>${toggleBtn(x, cleanLabel(x), off || x.unavailable)}</div>`).join('')}</div>`);
-        }
-      }
-      const subSensors = c.members.filter(x => !x.controllable && x !== e);
-      if (subSensors.length > 2) {
-        secs.push(`<div class="hc-metrics">${subSensors.slice(2, 6).map(x => `<div class="hc-m${warnOf(x) ? ' alert' : ''}"><span>${esc(cleanLabel(x))}</span><b>${esc(readout(x))}</b></div>`).join('')}</div>`);
-      }
-      secs.push(`<div class="hc-foot"><span>大屏样式：${cardTypeBadge(c)} · ${c.members.length} 项</span>
-        <button type="button" class="btn sm" data-hc-edit-card="${esc(c.key)}">改名 / 调序 ›</button></div>`);
-      return `<div class="hc-drawer">${secs.join('')}</div>`;
-    }
-
-    function renderCard(c, s, lead) {
-      const e = c.primary, a = attrs(e), d = c.domain, id = esc(e.entity_id);
-      const off = !!s.busy || !s.enabled || c.down || !s.savedEntities.has(e.entity_id);
-      const isOpen = expanded.has(c.key);
-      const tone = toneOf(c);
-      const isOffCard = c.controllable && !c.is_on && !c.down && !['scene','button','script'].includes(d) && !isSetting(e) && !(d === 'media_player' && ['paused','idle','standby'].includes(e.state));
-      const summary = c.down ? '设备离线' : c.alert || (c.absent ? `缺少 ${c.absent} 项` : '') ||
-        (c.separate ? (c.channels.length > 1 ? `${c.channels.filter(x => x.is_on && !x.unavailable).length} / ${c.channels.length} 项开启` : `${cleanLabel(e)} · ${readout(e)}`) :
-        d === 'vacuum' && num(a.battery_level) ? `${readout(e)} · 电量 ${Math.round(+a.battery_level)}%` :
-        c.controllable ? readout(e) : '');
-      const subTxt = [summary, c.area && !c.name.includes(c.area) ? c.area : ''].filter(Boolean).join(' · ');
-
-      let rightAct = '';
-      if (['lock','camera','alarm_control_panel','valve'].includes(d) || (c.groupKind === 'lock' && !c.controllable)) {
-        rightAct = '<span class="hc-ro-tag">只读</span>';
-      } else if (!c.separate && !c.down && !e.unavailable) {
-        rightAct = toggleBtn(e, c.name, off);
-        if (!rightAct && d === 'media_player' && ['playing','paused'].includes(e.state) && supports(e, e.state === 'playing' ? 1 : 16384)) {
-          rightAct = `<button type="button" class="btn sm tint" data-hc-act="media_play_pause" data-hc-eid="${id}"${off ? ' disabled' : ''}>${e.state === 'playing' ? '暂停' : '播放'}</button>`;
-        }
-      }
-
-      let body = '';
-      if (c.separate) {
-        const sensors = c.members.filter(x => !x.controllable);
-        if (sensors.length) {
-          body = `<div class="hc-metrics">${sensors.slice(0, 2).map(x => `<div class="hc-m${warnOf(x) ? ' alert' : ''}"><span>${esc(cleanLabel(x))}</span><b>${esc(readout(x))}</b></div>`).join('')}</div>`;
-        } else {
-          body = `<div class="hc-branches">${c.channels.slice(0, 4).map(x => `<div class="hc-br"><span>${esc(cleanLabel(x))}<small>${esc(readout(x))}</small></span>${toggleBtn(x, cleanLabel(x), off || x.unavailable || !s.savedEntities.has(x.entity_id))}</div>`).join('')}</div>`;
-        }
-      } else if (d === 'climate') {
-        const indoor = c.members.find(x => x.domain === 'sensor' && /室内温度|current.*temp/i.test(rawLbl(x)));
-        const pm = c.members.find(x => cls(x) === 'pm25' || (/PM2[.]?5/i.test(rawLbl(x)) && !/等级|grade/i.test(rawLbl(x))));
-        const grade = c.members.find(x => /PM2[.]?5.*(等级|grade)/i.test(rawLbl(x)));
-        const curT = num(a.current_temperature) ? `${a.current_temperature}${tempUnit(e)}` : (indoor ? readout(indoor) : '');
-        const mList = [];
-        if (curT) mList.push(`<div class="hc-m"><span>室内温度</span><b>${esc(curT)}</b></div>`);
-        if (pm) mList.push(`<div class="hc-m"><span>PM2.5</span><b>${esc(readout(pm))}${grade ? ' ' + esc(readout(grade)) : ''}</b></div>`);
-        if (mList.length) body += `<div class="hc-metrics">${mList.join('')}</div>`;
-        if (num(a.temperature)) {
-          const { lo, hi, step } = climateRange(e), cur = Number(a.temperature);
-          const dis = off || !e.is_on || e.state === 'fan_only';
-          const loVal = Math.round((cur - step) * 10) / 10, hiVal = Math.round((cur + step) * 10) / 10;
-          body += `<div class="hc-step">
-            <button type="button" aria-label="降温" data-hc-act="set_temperature" data-hc-eid="${id}" data-hc-temp="${loVal}"${dis || loVal < lo ? ' disabled' : ''}>−</button>
-            <b>${cur}${tempUnit(e)}</b>
-            <button type="button" aria-label="升温" data-hc-act="set_temperature" data-hc-eid="${id}" data-hc-temp="${hiVal}"${dis || hiVal > hi ? ' disabled' : ''}>＋</button>
-          </div>`;
-        }
-        const hModes = (Array.isArray(a.hvac_modes) ? a.hvac_modes : []).filter(m => ['auto','cool','heat','dry','fan_only','heat_cool'].includes(m));
-        if (hModes.length) {
-          body += `<div class="hc-chips">${hModes.map(m => `<button type="button" data-hc-act="set_hvac_mode" data-hc-eid="${id}" data-hc-mode="${esc(m)}" aria-pressed="${e.state === m}"${off ? ' disabled' : ''}>${esc(modeTxt(m))}</button>`).join('')}</div>`;
-        }
-      } else if (d === 'light') {
-        const cues = [];
-        let dotHtml = '';
-        if (e.is_on) {
-          if (['rgb','rgbw','rgbww','hs','xy'].includes(String(a.color_mode || '')) && Array.isArray(a.rgb_color) && a.rgb_color.length >= 3) {
-            dotHtml = `<i class="hc-dot" style="--dot:rgb(${a.rgb_color.slice(0,3).join(',')})"></i>彩色`;
-          } else if (num(a.color_temp_kelvin)) cues.push(`${Math.round(+a.color_temp_kelvin)} K`);
-          if (a.effect && !/^(none|off)$/i.test(String(a.effect))) cues.push(a.effect);
-        }
-        if (dotHtml || cues.length) body += `<div class="hc-note">${dotHtml}${dotHtml && cues.length ? ' · ' : ''}${esc(cues.join(' · '))}</div>`;
-        if (e.is_on && num(a.brightness)) {
-          const pct = Math.min(100, Math.max(1, Math.round(Number(a.brightness) * 100 / 255)));
-          body += `<div class="hc-slider-row"><input type="range" min="1" max="100" step="1" value="${pct}" aria-label="${esc(c.name)}亮度" data-hc-range="set_brightness" data-hc-eid="${id}"${off ? ' disabled' : ''}><output>${pct}%</output></div>`;
-        } else if (hasCtrl(e, 'light_kelvin')) {
-          body += '<div class="hc-spec" aria-hidden="true"></div>';
-        }
-      } else if (d === 'cover') {
-        const pos = num(a.current_position) ? Math.min(100, Math.max(0, Math.round(+a.current_position))) : null;
-        if (pos != null) {
-          body += `<div class="hc-prog-wrap"><div class="hc-prog-lbl"><span>开合度</span><b>${pos}%</b></div><div class="hc-prog"><i style="width:${pos}%"></i></div></div>`;
-        }
-        if (supports(e, 1) || supports(e, 2) || supports(e, 8)) {
-          const mov = ['opening','closing'].includes(e.state);
-          body += `<div class="hc-chips">
-            <button type="button" data-hc-act="turn_on" data-hc-eid="${id}"${off || !supports(e, 1) || e.state === 'opening' || (pos === 100 && !mov) ? ' disabled' : ''}>开</button>
-            <button type="button" data-hc-act="stop" data-hc-eid="${id}"${off || !supports(e, 8) ? ' disabled' : ''}>停</button>
-            <button type="button" data-hc-act="turn_off" data-hc-eid="${id}"${off || !supports(e, 2) || e.state === 'closing' || (pos === 0 && !mov) ? ' disabled' : ''}>关</button>
-          </div>`;
-        }
-      } else if (d === 'fan') {
-        const pm = c.members.find(x => cls(x) === 'pm25' || (/PM2[.]?5/i.test(rawLbl(x)) && !/等级|grade/i.test(rawLbl(x))));
-        const notes = [];
-        if (pm && !pm.unavailable) notes.push('PM2.5 ' + readout(pm));
-        if (e.is_on && a.preset_mode) notes.push(modeTxt(a.preset_mode));
-        if (e.is_on && typeof a.oscillating === 'boolean') notes.push(a.oscillating ? '摇头中' : '定向');
-        if (notes.length) body += `<div class="hc-note">${esc(notes.join(' · '))}</div>`;
-        const sp = fanSpeeds(e);
-        if (sp.length) {
-          const cur = num(a.percentage) ? sp.reduce((l, r) => Math.abs(l - +a.percentage) <= Math.abs(r - +a.percentage) ? l : r) : -1;
-          body += `<div class="hc-chips">${sp.map((pct, i) => `<button type="button" data-hc-act="set_percentage" data-hc-eid="${id}" data-hc-pct="${pct}" aria-pressed="${e.is_on && +a.percentage > 0 && cur === pct}"${off || !e.is_on ? ' disabled' : ''}>${(sp.length === 2 ? '低高' : '低中高')[i]}速</button>`).join('')}</div>`;
-        }
-      } else if (d === 'water_heater' || d === 'humidifier') {
-        const isH = d === 'humidifier', u = isH ? '%' : tempUnit(e);
-        const cur = isH ? a.current_humidity : a.current_temperature;
-        if (num(cur)) body += `<div class="hc-note">当前 ${cur}${u}</div>`;
-        const val = isH ? a.humidity : a.temperature;
-        if (num(val)) {
-          const lo = isH ? (num(a.min_humidity) ? +a.min_humidity : 0) : (num(a.min_temp) ? +a.min_temp : 10);
-          const hi = isH ? (num(a.max_humidity) ? +a.max_humidity : 100) : (num(a.max_temp) ? +a.max_temp : 65);
-          const step = !isH && num(a.target_temp_step) && +a.target_temp_step > 0 ? Math.min(+a.target_temp_step, 5) : 1;
-          const dn = Math.round((+val - step) * 10) / 10, up = Math.round((+val + step) * 10) / 10;
-          const dis = off || e.state === 'off';
-          body += `<div class="hc-step">
-            <button type="button" data-hc-act="${isH ? 'set_humidity' : 'set_temperature'}" data-hc-eid="${id}" ${isH ? `data-hc-opt="${dn}"` : `data-hc-temp="${dn}"`}${dis || dn < lo ? ' disabled' : ''}>−</button>
-            <b>${val}${u}</b>
-            <button type="button" data-hc-act="${isH ? 'set_humidity' : 'set_temperature'}" data-hc-eid="${id}" ${isH ? `data-hc-opt="${up}"` : `data-hc-temp="${up}"`}${dis || up > hi ? ' disabled' : ''}>＋</button>
-          </div>`;
-        }
-      } else if (d === 'vacuum') {
-        if (a.fan_speed) body += `<div class="hc-note">吸力 ${esc(modeTxt(a.fan_speed))}</div>`;
-        body += `<div class="hc-chips">
-          ${supports(e, 8192) ? `<button type="button" data-hc-act="turn_on" data-hc-eid="${id}"${off || e.state === 'cleaning' ? ' disabled' : ''}>清扫</button>` : ''}
-          ${supports(e, 4) ? `<button type="button" data-hc-act="pause" data-hc-eid="${id}"${off || !['cleaning','returning'].includes(e.state) ? ' disabled' : ''}>暂停</button>` : ''}
-          ${supports(e, 16) ? `<button type="button" data-hc-act="turn_off" data-hc-eid="${id}"${off || ['docked','returning'].includes(e.state) ? ' disabled' : ''}>回充</button>` : ''}
-        </div>`;
-      } else if (c.groupKind === 'media') {
-        const now = c.down ? '' : [a.media_title, a.media_artist].filter(Boolean).join(' · ');
-        if (now) body += `<div class="hc-note">${esc(now)}</div>`;
-        if (d === 'media_player' && !c.down) {
-          const mpOff = off || e.state === 'off';
-          const btns = [];
-          if (hasCtrl(e, 'media_previous')) btns.push(`<button type="button" data-hc-act="media_previous" data-hc-eid="${id}" data-hc-fx="1"${mpOff ? ' disabled' : ''}>上一首</button>`);
-          if (supports(e, e.state === 'playing' ? 1 : 16384) && attrs(e).supported_features != null)
-            btns.push(`<button type="button" data-hc-act="media_play_pause" data-hc-eid="${id}"${mpOff ? ' disabled' : ''}>${e.state === 'playing' ? '暂停' : '播放'}</button>`);
-          if (hasCtrl(e, 'media_next')) btns.push(`<button type="button" data-hc-act="media_next" data-hc-eid="${id}" data-hc-fx="1"${mpOff ? ' disabled' : ''}>下一首</button>`);
-          if (supports(e, 1024) || supports(e, 4)) {
-            btns.push(`<button type="button" data-hc-act="volume_down" data-hc-eid="${id}"${mpOff ? ' disabled' : ''}>音量−</button>`);
-            btns.push(`<button type="button" data-hc-act="volume_up" data-hc-eid="${id}"${mpOff ? ' disabled' : ''}>音量+</button>`);
-          }
-          if (btns.length) body += `<div class="hc-chips">${btns.join('')}</div>`;
-        }
-      } else if (isSetting(e)) {
-        if (d.endsWith('select') && Array.isArray(a.options) && a.options.length) {
-          body = `<div class="hc-chips">${a.options.slice(0, 6).map(v => `<button type="button" data-hc-act="${d}_value" data-hc-eid="${id}" data-hc-opt="${esc(JSON.stringify(v))}" data-hc-fx="1" aria-pressed="${e.state === v}"${off ? ' disabled' : ''}>${esc(modeTxt(v))}</button>`).join('')}</div>`;
-        } else if (d.endsWith('number') && num(a.min) && num(a.max)) {
-          const st = num(a.step) && +a.step > 0 ? +a.step : 1, cur = num(e.state) ? +e.state : +a.min;
-          const dn = Math.max(+a.min, +(cur - st).toFixed(4)), up = Math.min(+a.max, +(cur + st).toFixed(4));
-          body = `<div class="hc-step">
-            <button type="button" data-hc-act="${d}_value" data-hc-eid="${id}" data-hc-opt="${dn}" data-hc-fx="1"${off || cur <= +a.min ? ' disabled' : ''}>−</button>
-            <b>${esc(readout(e))}</b>
-            <button type="button" data-hc-act="${d}_value" data-hc-eid="${id}" data-hc-opt="${up}" data-hc-fx="1"${off || cur >= +a.max ? ' disabled' : ''}>＋</button>
-          </div>`;
-        }
-      } else if (d === 'button' || d === 'script' || d === 'automation') {
-        const act = d === 'button' ? 'press' : d === 'script' ? 'turn_on' : 'toggle';
-        body = `<div class="hc-chips"><button type="button" data-hc-act="${act}" data-hc-eid="${id}"${off ? ' disabled' : ''}>${d === 'automation' ? '切换自动化' : '立即执行'}</button></div>`;
-      } else {
-        const sensors = c.members.filter(x => !x.controllable);
-        if (sensors.length) {
-          body = `<div class="hc-metrics">${sensors.slice(0, 2).map(x => `<div class="hc-m${warnOf(x) ? ' alert' : ''}"><span>${esc(cleanLabel(x))}</span><b>${esc(readout(x))}</b></div>`).join('')}</div>`;
-        }
-      }
-
-      const clsList = ['hc-card', c.is_on ? 'is-on' : '', isOffCard ? 'is-off' : '', c.down ? 'is-muted' : '', lead ? 'is-lead' : ''].filter(Boolean).join(' ');
-      return `<article class="${clsList}" data-tone="${tone}" data-hc-card="${esc(c.key)}">
+  function mount(root,esc,{getState,sendCmd,refreshLive,goTab,jumpToCard,showToast}) {
+    const box=root.querySelector('#haConsolePanel'), ui=controls.create(esc);
+    const expanded=new Set();
+    let filter='all',areaFilter='',query='',kind='',drag=false,typing=false;
+    function renderCard(c,s,lead){
+      const e=c.primary,open=expanded.has(c.key);
+      const on=M.isOn(c), key=esc(c.key);
+      const cls=['hc-card',on?'is-on':c.controllable&&!c.down&&!c.alert&&!M.setting(e)&&!['scene','script','button'].includes(e.domain)?'is-off':'',
+        c.down?'is-muted':'',lead?'is-lead':'',open?'is-open':'',!c.controllable?'readings':''].filter(Boolean).join(' ');
+      const name=esc(c.name);
+      const summary=[subline(c),c.room&&!c.name.includes(c.room)?c.room:''].filter(Boolean).join(' · ');
+      const power=!c.separate&&!e.unavailable&&!e.missing?ui.power(e,c.name,s):'';
+      const passive=['lock','camera','alarm_control_panel','valve'].includes(c.domain)||(c.groupKind==='lock'&&!c.controllable);
+      const {face,drawer,caption}=ui.contents(c,s,open);
+      const button=`data-hc-toggle="${key}" aria-expanded="${open}"`;
+      const hint=open?'收起':'展开';
+      return `<article class="${cls}" data-tone="${tone(c)}" data-hc-card="${key}" aria-label="${name}">
         <div class="hc-hd">
-          <span class="hc-ic">${iconSvg(c.alert ? 'warn' : c.groupKind)}</span>
-          <div class="hc-meta"><b>${esc(c.name)}</b><small>${esc(subTxt || '正常')}</small></div>
-          <div class="hc-hd-act">${rightAct}
-            <button type="button" class="hc-more-btn" data-hc-toggle="${esc(c.key)}" aria-expanded="${isOpen}" aria-label="展开${esc(c.name)}更多控制">⋯</button>
-          </div>
+          <button type="button" class="hc-ident" ${button} aria-label="${hint}${name}的详情">
+            <span class="hc-ic">${iconSvg(c.alert?'warn':c.groupKind)}</span>
+            <span class="hc-meta"><b>${name}</b><small>${esc(summary)}</small></span>
+          </button>
+          <div class="hc-hd-act">${power||(passive?'<span class="hc-ro-tag">只读</span>':'')}
+            <button type="button" class="hc-more-btn" ${button} aria-label="${hint}${name}更多功能">${open?'−':'⋯'}</button></div>
         </div>
-        ${body}
-        ${isOpen ? renderDrawer(c, off) : ''}
+        ${face}
+        ${caption&&!open?`<button type="button" class="hc-expand" ${button}>${esc(caption)}<span>›</span></button>`:''}
+        ${open?`<div class="hc-drawer">${drawer}<div class="hc-foot"><span>${c.members.length} 项功能</span>
+          <button type="button" class="btn sm" data-hc-edit-card="${key}">改名 / 调序 ›</button></div></div>`:''}
       </article>`;
     }
-
-    function render() {
-      const box = root.querySelector('#haConsolePanel');
-      if (!box) return;
-      const s = getState();
-      if (!s.url || !s.tokenSet) {
-        box.innerHTML = `<div class="card"><div class="ha-empty">还没有连接 Home Assistant。先填好地址和访问令牌，就能在手机和联想大屏同步控制全屋设备。<div class="ha-acts"><button type="button" class="btn sm solid" data-hc-go="connect">去配置连接</button></div></div></div>`;
+    const match=(name,words)=>words.every(x=>name.includes(x));
+    function refreshGrid(){
+      const grid=box.querySelector('#hcAdminGrid');
+      if (!grid) return;
+      const words=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const allowed=filter==='scenes';
+      const empty=box.querySelector('#hcEmpty');
+      let shown=0,last;
+      for(const card of grid.querySelectorAll('article')){
+        const visible=!allowed && match(card._search,words) && (!kind||card._type===kind);
+        card.hidden=!visible;
+        if (visible) {++shown;last=card;}
+        card.style.gridColumn='';
+      }
+      if(shown===1) last.style.gridColumn='1/-1';
+      grid.hidden=!shown;
+      if (empty) {
+        empty.hidden=shown>0||allowed;
+        empty.textContent=words.length||kind||areaFilter?'没有符合条件的设备。':filter==='need'?'目前没有需关注的设备。':filter==='on'?'目前没有开启的设备。':'只有快捷场景，尚未选择设备。';
+      }
+    }
+    function render(){
+      const s=getState();
+      if (!box||s.tab!=='console') return;
+      if (!s.url||!s.tokenSet||!s.entities.length){
+        const connect=!s.url||!s.tokenSet;
+        box.innerHTML=`<div class="card"><div class="ha-empty">${connect?'先配置 Home Assistant 地址和访问令牌。':'还没有给本屏选择设备。'}
+          <div class="ha-acts"><button type="button" class="btn sm solid" data-hc-go="${connect?'connect':'pick'}">${connect?'配置连接':'选择设备'}</button></div></div></div>`;
         return;
       }
-      if (!s.entities.length) {
-        box.innerHTML = `<div class="card"><div class="ha-empty">已连上 Home Assistant，但还没有给本屏选择设备。<div class="ha-acts"><button type="button" class="btn sm solid" data-hc-go="pick">去选择设备</button></div></div></div>`;
-        return;
+      const {cards,scenes}=packCards(selectedRows(s));
+      const areas=[...new Set(cards.map(c=>c.room).filter(Boolean))];
+      const totalOn=cards.filter(M.isOn).length, need=cards.filter(c=>!c.primary.waiting&&M.needsAttention(c)).length;
+      if (areaFilter&&!areas.includes(areaFilter)) areaFilter='';
+      if (filter==='scenes'&&!scenes.length) filter='all';
+      const sceneView=filter==='scenes';
+      const shown=cards.filter(c=>(filter!=='on'||M.isOn(c))&&(filter!=='need'||(!c.primary.waiting&&M.needsAttention(c)))&&(!areaFilter||c.room===areaFilter));
+      const types=[...new Set(shown.map(c=>M.typeOf(c)))];
+      if (kind&&!types.includes(kind)) kind='';
+      const lead=shown.length%2===1&&shown[0].domain==='climate'&&!shown[0].separate?shown[0]:null;
+      const preview=s.dirty||s.rawDirty;
+      const stale=!s.liveConnected;
+      const warning=!s.enabled?'总开关已关闭，屏幕入口已隐藏。':preview?'正在预览未保存的排布。保存或撤销后可控制设备。':
+        s.liveError||(!s.busy&&stale?'暂未读到实时状态，请刷新后再试。':'');
+      const stamp=s.updatedAt?new Date(s.updatedAt*1000).toLocaleTimeString('zh-CN',{hour12:false}):'';
+      const liveLabel=s.busy==='live'?'刷新中…':s.busy==='control'?'执行中…':!s.enabled?'已关闭':preview?'排布预览':stale?'未同步':(stamp?'更新于 '+stamp:'已同步');
+      const kpi=(k,n,t,klass='')=>`<button type="button" class="hc-kpi ${klass}" data-hc-flt="${k}" aria-pressed="${filter===k&&!(k==='all'&&areaFilter)}"${k==='scenes'&&!n?' disabled':''}><strong>${n}</strong><span>${t}</span></button>`;
+      const stats=kpi('all',cards.length,'全部设备')+kpi('on',totalOn,'已开启','ok')+kpi('need',need,'需关注',need?'warn':'')+kpi('scenes',scenes.length,'场景');
+      const quick=(sceneView||filter==='all'&&!areaFilter)&&scenes.length?`<div class="hc-scenes" aria-label="快捷场景">${scenes.map(sc=>{
+        const art=M.sceneArt(sc.name);
+        return `<button type="button" class="hc-sc-btn" data-art="${art}" data-hc-act="turn_on" data-hc-eid="${esc(sc.entity_id)}"${controls.available(s,sc)?'':' disabled'}>${sceneIcon(art)}<span>${esc(sc.name)}</span></button>`;
+      }).join('')}</div>`:'';
+      const areaPills=areas.length?`<div class="hc-pills">${['',...areas].map(x=>`<button type="button" class="hc-pill" data-hc-area="${esc(x)}" aria-pressed="${areaFilter===x}">${esc(x||'全部区域')}</button>`).join('')}</div>`:'';
+      const search=cards.length>=7||query||kind?`<div class="hc-find">
+        <input id="hcSearch" class="inp" type="search" placeholder="搜索设备、房间或功能" aria-label="搜索设备" value="${esc(query)}">
+        <select class="inp" id="hcType" aria-label="设备分类"><option value="">全部分类</option>${types.map(t=>`<option value="${esc(t)}"${kind===t?' selected':''}>${esc(t)}</option>`).join('')}</select>
+      </div>`:'';
+      const left=box.querySelector('.hc-pills')?.scrollLeft||0,sl=box.querySelector('.hc-scenes')?.scrollLeft||0;
+      const current=document.activeElement;
+      const focus=box.contains(current)?current:null;
+      const oldCard=focus?.closest('[data-hc-card]')?.dataset.hcCard;
+      const tabs='button,input,select';
+      const index=oldCard?[...focus.closest('[data-hc-card]').querySelectorAll(tabs)].indexOf(focus):-1;
+      box.innerHTML=`<div class="card">
+        <div class="card-hd hc-top"><h2>设备控制</h2><span class="sub" role="status">${esc(liveLabel)}</span>
+          <button type="button" class="btn sm" id="btnHaLiveRefresh"${!s.enabled||s.busy||preview?' disabled':''}>刷新</button></div>
+        ${warning?`<div class="note warn" role="status">${esc(warning)}</div>`:''}
+        <div class="hc-kpi-row">${stats}</div>${quick}
+        ${sceneView?'':areaPills+search+`<div class="hc-grid" id="hcAdminGrid">${shown.map(c=>renderCard(c,s,c===lead)).join('')}</div><div id="hcEmpty" class="ha-empty" hidden></div>`}
+      </div>`;
+      const pills=box.querySelector('.hc-pills'),rail=box.querySelector('.hc-scenes');
+      if (pills) pills.scrollLeft=left;
+      if (rail) rail.scrollLeft=sl;
+      let refocus=null;
+      box.querySelectorAll('article').forEach((el,i)=>{
+        const c=shown[i];
+        el._search=[c.name,c.room,c.area,M.typeOf(c),...c.members.flatMap(e=>[e.entity_id,M.label(e),e.name,e.friendly_name])].join(' ').toLowerCase();
+        el._type=M.typeOf(c);
+        if (oldCard===c.key && index>=0) refocus=el.querySelectorAll(tabs)[index];
+      });
+      refreshGrid();
+      if (refocus) refocus.focus({preventScroll:true});
+      else if (focus?.id) root.querySelector('#'+focus.id)?.focus({preventScroll:true});
+    }
+    async function issue(el){
+      let payload;
+      try { payload=controls.command(el); }catch(e){showToast(e.message);return;}
+      const hint=el.getAttribute('aria-label')||el.textContent.trim();
+      const accepted=await sendCmd(payload,hint);
+      if (!accepted) render();
+    }
+    box.addEventListener('click',ev=>{
+      const b=ev.target.closest('button');
+      if (!b||b.disabled||!box.contains(b)) return;
+      const ds=b.dataset;
+      if (ds.hcGo) return goTab(ds.hcGo);
+      if (ds.hcEditCard) return jumpToCard(ds.hcEditCard);
+      if (b.id==='btnHaLiveRefresh') return refreshLive();
+      if (ds.hcFlt) {
+        filter=ds.hcFlt;areaFilter=kind=query='';
+        render();
+        box.querySelector('[data-hc-flt="'+filter+'"]')?.focus({preventScroll:true});
+      } else if (ds.hcArea!=null) {
+        areaFilter=ds.hcArea;
+        render();
+        const next=[...box.querySelectorAll('[data-hc-area]')].find(v=>v.dataset.hcArea===areaFilter);
+        next?.focus({preventScroll:true});
+        next?.scrollIntoView({block:'nearest',inline:'nearest'});
+      } else if (ds.hcToggle){
+        const k=ds.hcToggle;
+        typing=false;
+        if (expanded.has(k)) expanded.delete(k);else expanded.add(k);
+        render();
+        const card=[...box.querySelectorAll('[data-hc-card]')].find(v=>v.dataset.hcCard===k);
+        card?.querySelector('.hc-more-btn')?.focus({preventScroll:true});
+        if (expanded.has(k)&&card?.getBoundingClientRect().bottom>innerHeight)
+          card.querySelector('.hc-hd').scrollIntoView({block:'start'});
+      } else if (ds.hcAct) {
+        if (b.getAttribute('aria-pressed')==='true'&&!['media_mute','media_shuffle'].includes(ds.hcAct)) return;
+        issue(b);
       }
-      const liveRows = s.entities.map(id => {
-        const e = s.liveById[id] || s.discovered.find(x => x.entity_id === id);
-        if (e) return e;
-        return { entity_id: id, domain: id.split('.')[0], name: s.aliases[id] || id, state: 'unavailable', state_text: s.enabled ? '读取中' : '未开启', unavailable: true, controllable: false };
-      });
-      const { cards, scenes } = packCards(liveRows);
-      const onCount = cards.filter(c => c.controllable && c.is_on && !c.down).length;
-      const needCount = cards.filter(c => c.alert || c.missing || c.down).length;
-      const areas = [...new Set(cards.map(c => c.area).filter(Boolean))];
-      if (areaFilter && !areas.includes(areaFilter)) areaFilter = '';
-
-      const shown = cards.filter(c => {
-        if (filter === 'on' && !(c.controllable && c.is_on && !c.down)) return false;
-        if (filter === 'need' && !(c.alert || c.missing || c.down)) return false;
-        if (areaFilter && c.area !== areaFilter) return false;
-        return true;
-      });
-      const lead = shown.length >= 2 && shown[0].domain === 'climate' && !shown[0].separate ? shown[0] : null;
-      const offNote = !s.enabled ? `<div class="note warn" style="margin-top:10px">智能家居总开关当前已关闭，大屏入口已隐藏。打开顶部开关后即可实时遥控。</div>` : '';
-
-      const kpiHtml = `<div class="hc-kpi-row">
-        <button type="button" class="hc-kpi" data-hc-flt="all" aria-pressed="${filter === 'all' && !areaFilter}"><strong>${cards.length}</strong><span>设备卡片</span></button>
-        <button type="button" class="hc-kpi ok" data-hc-flt="on" aria-pressed="${filter === 'on'}"><strong>${onCount}</strong><span>已开启</span></button>
-        <button type="button" class="hc-kpi${needCount ? ' warn' : ''}" data-hc-flt="need" aria-pressed="${filter === 'need'}"><strong>${needCount}</strong><span>需关注</span></button>
-        <button type="button" class="hc-kpi" data-hc-go="layout"><strong>${scenes.length}</strong><span>快捷场景</span></button>
-      </div>`;
-
-      const sceneHtml = scenes.length ? `<div class="hc-scenes" aria-label="快捷场景">${scenes.map(sc => {
-        const art = /晚安|睡眠|离家|夜间|night/i.test(sc.name) ? 'night' : /观影|电影|影院|movie/i.test(sc.name) ? 'movie' : 'home';
-        const dis = !!s.busy || !s.enabled || sc.unavailable || !s.savedEntities.has(sc.entity_id);
-        return `<button type="button" class="hc-sc-btn" data-art="${art}" data-hc-act="turn_on" data-hc-eid="${esc(sc.entity_id)}"${dis ? ' disabled' : ''}>${iconSvg('scene')}<span>${esc(sc.name)}</span></button>`;
-      }).join('')}</div>` : '';
-
-      const filterBar = `<div class="hc-bar-row">
-        <div class="hc-pills">
-          <button type="button" class="hc-pill" data-hc-area="" aria-pressed="${!areaFilter && filter === 'all'}">全部</button>
-          ${areas.map(ar => `<button type="button" class="hc-pill" data-hc-area="${esc(ar)}" aria-pressed="${areaFilter === ar}">${esc(ar)}</button>`).join('')}
-        </div>
-        <button type="button" class="btn sm" id="btnHaLiveRefresh"${!s.enabled || s.busy ? ' disabled' : ''}>${s.busy === 'live' ? '刷新中…' : '刷新状态'}</button>
-      </div>`;
-
-      const gridHtml = shown.length
-        ? `<div class="hc-grid" id="hcAdminGrid">${shown.map(c => renderCard(c, s, c === lead)).join('')}</div>`
-        : `<div class="ha-empty" style="margin-top:12px">${filter === 'need' ? '当前所有设备状态正常，没有需要关注的告警。' : filter === 'on' ? '目前没有处于开启状态的设备。' : '当前筛选下没有设备卡片。'}</div>`;
-
-      box.innerHTML = `<div class="card">
-        <div class="card-hd"><h2>实时卡片控制台</h2><span class="sub">${s.enabled ? (s.liveConnected ? '已实时同步' : '待刷新') : '总开关已关闭'}</span></div>
-        ${offNote}${kpiHtml}${sceneHtml}${filterBar}${gridHtml}
-      </div>`;
+    });
+    box.addEventListener('input',ev=>{
+      const el=ev.target;
+      if (el.id==='hcSearch'){query=el.value;refreshGrid();return;}
+      if (el.dataset.hcRange) el.closest('label').querySelector('output').textContent=controls.fmt(el.dataset.hcRange,+el.value);
+      if (el.type==='number') typing=true;
+    });
+    box.addEventListener('change',ev=>{
+      const el=ev.target;
+      if (el.id==='hcType'){kind=el.value;refreshGrid();return;}
+      if (el.disabled||!box.contains(el)) return;
+      if ((el.dataset.hcRange&&el.value!==el.defaultValue)||(el.tagName==='SELECT'&&el.dataset.hcAct)) issue(el);
+    });
+    box.addEventListener('pointerdown',()=>{drag=true});
+    function release(ev){
+      if (!drag) return;
+      drag=false;
+      if (ev.type==='pointercancel'&&ev.target?.type==='range') render();
     }
-
-    function bind() {
-      root.addEventListener('click', ev => {
-        const panel = root.querySelector('#haConsolePanel');
-        if (!panel || !panel.contains(ev.target)) return;
-        const go = ev.target.closest('[data-hc-go]');
-        if (go) { goTab(go.dataset.hcGo); return; }
-        const editCard = ev.target.closest('[data-hc-edit-card]');
-        if (editCard) { jumpToCard(editCard.dataset.hcEditCard); return; }
-        if (ev.target.closest('#btnHaLiveRefresh')) { refreshLive(); return; }
-        const flt = ev.target.closest('[data-hc-flt]');
-        if (flt) { filter = flt.dataset.hcFlt; if (filter === 'all') areaFilter = ''; render(); return; }
-        const ar = ev.target.closest('[data-hc-area]');
-        if (ar) { areaFilter = ar.dataset.hcArea; if (!areaFilter) filter = 'all'; render(); return; }
-        const tog = ev.target.closest('[data-hc-toggle]');
-        if (tog) {
-          const k = tog.dataset.hcToggle;
-          if (expanded.has(k)) expanded.delete(k); else expanded.add(k);
-          render();
-          return;
-        }
-        const btn = ev.target.closest('[data-hc-act]');
-        if (!btn || btn.disabled) return;
-        const eid = btn.dataset.hcEid, act = btn.dataset.hcAct;
-        const payload = { entity_id: eid, action: act };
-        if (btn.dataset.hcTemp != null) payload.temperature = Number(btn.dataset.hcTemp);
-        if (btn.dataset.hcMode != null) payload.hvac_mode = btn.dataset.hcMode;
-        if (btn.dataset.hcPct != null) payload.percentage = Number(btn.dataset.hcPct);
-        if (btn.dataset.hcOpt != null) {
-          try { payload.option = JSON.parse(btn.dataset.hcOpt); }
-          catch (_) { payload.option = btn.dataset.hcOpt; }
-        }
-        sendCmd(payload, btn.textContent.trim() || btn.getAttribute('aria-label') || '');
-      });
-      root.addEventListener('input', ev => {
-        const inp = ev.target.closest('#haConsolePanel input[data-hc-range]');
-        if (!inp) return;
-        const out = inp.closest('.hc-slider-row')?.querySelector('output') || inp.closest('.hc-dsec')?.querySelector('output');
-        if (!out) return;
-        const k = inp.dataset.hcRange;
-        out.textContent = k === 'light_kelvin' ? `${inp.value} K` : `${inp.value}%`;
-      });
-      root.addEventListener('change', ev => {
-        const inp = ev.target.closest('#haConsolePanel input[data-hc-range]');
-        if (!inp || inp.disabled) return;
-        const eid = inp.dataset.hcEid, k = inp.dataset.hcRange, val = Number(inp.value);
-        const payload = { entity_id: eid, action: k };
-        if (k === 'set_brightness') payload.brightness_pct = Math.round(val);
-        else if (k === 'set_percentage') payload.percentage = Math.round(val);
-        else if (k === 'media_volume') payload.option = Math.round(val) / 100;
-        else payload.option = Math.round(val);
-        sendCmd(payload, '调节参数');
-      });
+    for (const ev of ['pointerup','pointercancel','blur']) window.addEventListener(ev,release,true);
+    function destroy(){
+      for (const ev of ['pointerup','pointercancel','blur']) window.removeEventListener(ev,release,true);
     }
-
-    bind();
-    return { render, packCards };
+    return {render,packCards,destroy,interacting:()=>drag||typing||box.contains(document.activeElement)&&document.activeElement.matches('input[type=number],select:focus-visible'),
+      clearTyping:()=>{typing=false;},reset:()=>{filter='all';areaFilter=kind=query='';expanded.clear();drag=typing=false;}};
   }
-
-  window.tsHaConsole = { style, mount, packCards };
+  window.tsHaConsole={style,mount,packCards,selectedRows,iconSvg,sceneIcon,tone,subline};
 })();

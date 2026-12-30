@@ -42,6 +42,15 @@
       <path d="M25 83Q51 69 82 70Q103 68 116 65Q138 58 168 67V85Z" fill="#84604c"/>
       <path d="M76 67L85 38L93 67ZM144 71L154 31L164 71Z" fill="#626551"/>
     </svg>`,
+    away: `<svg data-scene="away" viewBox="0 0 168 82" fill="none" aria-hidden="true">
+      <circle cx="124" cy="27" r="17" fill="#ffe2a0"/>
+      <path d="M65 23h27m-15-5h12m50 8h18" stroke="#d5f5ed" stroke-width="3" stroke-linecap="round"/>
+      <path d="M0 78L72 32l23 13 14-7 18 8 26-15 20 7v45H0Z" fill="#84bfb8"/>
+      <path d="M17 82Q84 32 132 49L168 40V82Z" fill="#48978d"/>
+      <path d="M102 49Q137 54 115 60T106 83H65Q67 71 100 62T102 49Z" fill="#ffe1aa"/>
+      <path d="M48 76l14-37 14 37Zm17-4 8-20 9 20Zm73-3 12-36 12 36Zm-17 12 14-31 14 31Z" fill="#205859"/>
+      <path d="M98 80Q143 63 170 66V83H98Z" fill="#256862"/>
+    </svg>`,
     movie: `<svg data-scene="movie" viewBox="0 0 168 82" fill="none" aria-hidden="true">
       <path d="M165 9L67 32V48L165 72Z" fill="#dcdaf5" opacity=".34"/>
       <path d="M81 11L151 15L146 64L76 60Z" fill="#fff" opacity=".24"/>
@@ -104,67 +113,28 @@
   let rows = [], filter = '常用', trigger = null, epoch = 0, revision = 0;
   let polling = 0, messageTimer = 0, messageAt = 0, activeRead = null, refreshPending = false;
   let offset = 0, draft = null, pending = null, sliding = null, followUp = 0, followUpAt = 0;
-  let pins = null, pointer = null;
+  let pins = null, pointer = null, configRev = '', pinWrite = null;
   const pendingLevels = new Map();
   const opened = () => !page.hidden;
   const available = () => enabled && ready;
   const awake = () => !document.hidden && !document.body.classList.contains('paused');
   const momentary = e => ['scene', 'script', 'button'].includes(e.domain);
-  const isOn = e => !!(e.controllable && !e.unavailable && !momentary(e) && e.is_on);
+  const {isOn,needsConfirm,roomNames,fanSpeeds,climateRange,supports}=window.tsHaModel;
   const entity = id => rows.find(e => e.entity_id === id);
   const devices = () => cards ? cards.pack(rows) : rows.filter(e => e.domain !== 'scene');
   const categories = ['灯光', '电器', '传感器', '场景'];
   const category = e => e.groupKind==='media' ? '电器' : !e.controllable ? '传感器' : momentary(e) ? '场景' :
     e.domain === 'light' ? '灯光' : '电器';
-  // A display alias such as "茶室·壁灯" can override the usual room prefix.
-  const KNOWN_ROOMS = /^(客厅|起居室|卧室|主卧|次卧|儿童房|老人房|客房|书房|餐厅|厨房|卫生间|浴室|阳台|玄关|门厅|走廊|车库|庭院|露台)/;
-  function room(e) {
-    if (e.area && !e.device?.alias) return e.area.split(' · ').pop();
-    for (const label of [e.name, e.friendly_name]) {
-      const s = String(label || '').trim();
-      const known = s.match(KNOWN_ROOMS);
-      if (known) return known[1];
-      const match = s.match(/^([^·｜|:：]{1,6})[·｜|:：]/);
-      if (match && !/灯|空调|风扇|窗帘|电视|音箱|开关|插座|传感器|冰箱|洗衣机/.test(match[1])) return match[1].trim();
-    }
-    return e.area?.split(' · ').pop() || '';
-  }
   function loadPins() {
     try {
       const data = JSON.parse(localStorage.getItem(favoritesKey));
       if (Array.isArray(data)) pins = [...new Set(data.filter(id => typeof id === 'string'))].slice(0, limit);
     } catch (_) { /* The panel still works without persistent storage. */ }
   }
-  function favorites(list) {
-    const valid = [...new Set((pins || []).map(id => list.find(e => e.entity_id === id || e.members?.some(m => m.entity_id === id))).filter(Boolean))];
-    if (valid.length) return valid;
-    const fav = list.slice(0,limit);
-    const ac = fav.find(x=>x.domain==='climate' && x.device && !x.separate) || fav.find(x=>x.domain==='climate' && x.device);
-    return ac && fav.length<=5 ? [ac,...fav.filter(x=>x!==ac)] : fav;
-  }
+  const favorites=list=>window.tsHaModel.favorites(list,pins,limit);
   const finite = n => n != null && n !== '' && Number.isFinite(Number(n));
-  const supports = (e, bit) => e.attributes?.supported_features == null ||
-    !!(e.attributes.supported_features & bit);
-  const locked = e => !online || e.unavailable || busy.has(e.entity_id) || !e.controllable;
+  const locked = e => !online || e.missing || e.unavailable || busy.has(e.entity_id) || !e.controllable;
   const moving = e => ['opening','closing'].includes(e.state);
-  function fanSpeeds(e) {
-    const step = Number(e.attributes?.percentage_step);
-    const count = step > 0 ? Math.round(100 / step) : 3;
-    if (!supports(e, 1) || count < 2 || (!finite(e.attributes?.percentage) && e.attributes?.supported_features == null)) return [];
-    if (count === 2) return [50, 100];
-    return [Math.max(1,Math.round(count/3)), Math.round(2*count/3), count].map(n => Math.max(1, Math.floor(n * 100 / count)));
-  }
-  function climateRange(e) {
-    const a = e?.attributes || {};
-    const loRaw = a.min_temp != null && a.min_temp !== '' ? Number(a.min_temp) : NaN;
-    const hiRaw = a.max_temp != null && a.max_temp !== '' ? Number(a.max_temp) : NaN;
-    const stepRaw = a.target_temp_step != null && a.target_temp_step !== '' ? Number(a.target_temp_step) : NaN;
-    const f=a.temperature_unit==='°F';
-    const lo = Number.isFinite(loRaw) ? Math.max(f?41:5,loRaw) : f?61:16;
-    const hi = Number.isFinite(hiRaw) ? Math.min(f?100:38,hiRaw) : f?90:32;
-    const step = (Number.isFinite(stepRaw) && stepRaw >= 0.5 && stepRaw <= 2) ? stepRaw : 1;
-    return { lo, hi, step };
-  }
   function message(text) {
     clearTimeout(messageTimer);
     messageAt = performance.now();
@@ -247,8 +217,7 @@
       </div>${adjustable ? `<div class="ha-adjust${e.controllable ? '' : ' metrics'}">${adjustable}</div>` : ''}</article>`;
   }
   function shortcut(e) {
-    const style = /晚安|睡眠|睡觉|离家|夜间|night/i.test(e.name) ? 'night' :
-      /观影|电影|影音|追剧|影院|movie/i.test(e.name) ? 'movie' : 'home';
+    const style = window.tsHaModel.sceneArt(e.name);
     return `<button class="ha-scene" data-unit="${esc(e.entity_id)}" data-command="main" data-art="${style}"
        aria-label="执行${esc(e.name)}场景" ${locked(e) ? 'disabled' : ''}>${art[style]}<span>${esc(e.name)}</span></button>`;
   }
@@ -296,7 +265,8 @@
     edit.hidden = !!draft || list.length < 2;
     refresh.hidden = !!draft;
     save.hidden = !draft;
-    save.disabled = !draft?.length;
+    save.disabled = !draft?.length || !!pinWrite;
+    back.disabled = !!pinWrite;
     back.setAttribute('aria-label',draft ? '取消编辑' : '返回桌面');
     fill(back, draft ? icons.back + '<span>取消</span>' : icons.back);
     page.classList.toggle('editing', !!draft);
@@ -304,15 +274,9 @@
     if (!scenes.hidden) fill(scenes,quick.map(shortcut).join(''));
     filters.hidden = !!draft || list.length < 2;
     const groups = new Map([['常用',fav], ['全部',list]]);
-    const locations=new Map();
+    const locationOf=roomNames(list);
     for (const e of list) {
-      const label=room(e), all=locations.get(label)||new Set();
-      if (e.area) all.add(e.area);
-      locations.set(label,all);
-    }
-    for (const e of list) {
-      const label=room(e);
-      const place=locations.get(label).size>1 && e.area ? e.area : label;
+      const place=locationOf(e);
       if (!place) continue;
       const key = 'room:' + place;
       if (!groups.has(key)) groups.set(key,[]);
@@ -364,6 +328,9 @@
     refreshPending = false;
   }
   function clearView() {
+    pinWrite?.abort();
+    pinWrite = null;
+    configRev = '';
     clearTimeout(followUp);
     followUp = 0; followUpAt = 0;
     dismiss();
@@ -409,6 +376,11 @@
       return;
     }
     if (!Array.isArray(data.entities)) return;
+    if (typeof data.revision==='string') {
+      if (configRev && configRev!==data.revision) clearView();
+      configRev=data.revision;
+      if (Array.isArray(data.favorites)) pins=data.favorites;
+    }
     rows = data.entities;
     if (online && !data.connected) clearTimeout(followUp);
     online = !!data.connected && !data.stale;
@@ -416,7 +388,7 @@
     lastError = typeof data.error === 'string' ? data.error : '';
   }
   async function read(force = false) {
-    if (!enabled || !awake()) return;
+    if (!enabled || !awake() || pinWrite) return;
     if (activeRead) { if (opened() && force) refreshPending = true; return; }
     const full = opened();
     if (!full && integrated) return;
@@ -471,8 +443,6 @@
     prompt.hidden = true;
     if (focus?.isConnected && opened()) focus.focus({preventScroll:true});
   }
-  const SAFE_REMOTE_MEDIA = /播放|暂停|音量|静音|频道|上一|下一|play|pause|volume|mute|channel|next|prev/i;
-  const SAFE_REMOTE_NAV = /主页|返回|菜单|方向|确认|home|back|menu/i;
   function requestCommand(e, op, btn) {
     if (pending || draft || locked(e)) return;
     if (btn?.getAttribute('aria-pressed') === 'true' && (btn.dataset.fv != null && !btn.closest('.hf-transport'))) return;
@@ -480,11 +450,7 @@
       ['door','garage','garage_door','gate'].includes(e.attributes?.device_class);
     const area=op.startsWith('fx:["vacuum_area"');
     const editing=op.startsWith('fx:') && /^(input_)?(number|select)$/.test(e.domain);
-    const btnText = `${e.device?.label||''} ${e.friendly_name||''} ${e.name||''}`;
-    const isMediaCtx = ['media','speaker'].includes(e.device?.kind) || /电视|音箱|音响|播放器|影院|遥控|tv|media/i.test(`${e.device?.name||''} ${btnText}`);
-    const safeRemoteBtn = e.domain === 'button' && (SAFE_REMOTE_MEDIA.test(btnText) || (isMediaCtx && SAFE_REMOTE_NAV.test(btnText))) && !/关机|开机|电源|power|turn_off|turn_on/i.test(`${btnText} ${e.entity_id||''}`);
-    const once = momentary(e) && !safeRemoteBtn && !(e.domain === 'scene' && e.attributes?.member_count === 1);
-    if (once || gated || area || editing) {
+    if (needsConfirm(e,area?'vacuum_area':op)) {
       pending = {id:e.entity_id, op, focus:btn};
       $ha('#haQuestion').textContent = `${gated ? (op === 'open' ? '打开' : '关闭') : '执行'}「${e.name}」？`;
       $ha('#haConfirm p').textContent = gated ? '请确认门口安全。' : e.domain==='button' ? '将向这台设备发送指令。' : '此操作可能同时改变多台设备的状态。';
@@ -551,7 +517,7 @@
     try {
       const r = await fetch('/api/home/ha/call', {
         method: 'POST', headers: {'Content-Type':'application/json'}, signal:controller.signal,
-        body: JSON.stringify(data),
+        body: JSON.stringify(configRev?{...data,revision:configRev}:data),
       });
       const result = await r.json();
       if (gen !== epoch || view !== revision) return;
@@ -674,7 +640,7 @@
     if (b.dataset.command && id) {
       const e = entity(id);
       if (e) requestCommand(e,b.dataset.command,b);
-    } else if (draft && b.dataset.order && id) {
+    } else if (draft && !pinWrite && b.dataset.order && id) {
       const i = draft.indexOf(id), op = b.dataset.order;
       const y = body.scrollTop;
       if (op === 'add' && i < 0 && draft.length < limit) draft.push(id);
@@ -745,20 +711,54 @@
     if (pointer == null) finishLevel(event.target,true);
   });
   edit.onclick = () => {
+    if (busy.size || pinWrite) return message('正在更新，请稍后再试');
     draft = favorites(devices()).map(e => e.entity_id);
     showGroup('常用');
   };
-  save.onclick = () => {
-    if (!draft?.length) return;
-    pins = draft;
+  save.onclick = async () => {
+    if (!draft?.length || pinWrite) return;
+    const selection=draft.slice();
+    if (configRev) {
+      cancelRead();
+      const controller=pinWrite=new AbortController();
+      const timer=setTimeout(()=>controller.abort(),6000);
+      render();
+      try {
+        const r=await fetch('/api/home/ha/favorites',{
+          method:'POST',headers:{'Content-Type':'application/json','X-TS-HA-View':'1'},
+          body:JSON.stringify({favorites:selection,revision:configRev}),signal:controller.signal
+        });
+        if (pinWrite!==controller) return;
+        if (r.status===409) {
+          pinWrite=null;
+          draft=null;
+          message('排布已更新，请重新选择常用设备');
+          read();
+          return;
+        }
+        const j=await r.json();
+        if (pinWrite!==controller) return;
+        if (!r.ok||!j.ok||!j.revision) throw new Error();
+        if (integrated && stamp===configRev) stamp=j.revision;
+        configRev=j.revision;
+      } catch(_) {
+        if (pinWrite===controller) message('未能保存常用设备，请刷新后再试');
+        return;
+      } finally {
+        clearTimeout(timer);
+        if (pinWrite===controller) {pinWrite=null;render();}
+      }
+    }
+    pins = selection;
     draft = null;
     try { localStorage.setItem(favoritesKey,JSON.stringify(pins)); }
-    catch (_) { message('存储不可用，本次使用期间保留排序'); }
+    catch (_) { if (!configRev) message('存储不可用，本次使用期间保留排序'); }
     filters.scrollLeft = 0;
     showGroup('常用');
     edit.focus({preventScroll:true});
   };
   function goBack() {
+    if (pinWrite) return;
     if (pending) dismiss();
     else if (cards?.scope()) cards.hide();
     else if (draft) { draft = null; showGroup('常用'); edit.focus({preventScroll:true}); }

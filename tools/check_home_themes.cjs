@@ -66,7 +66,8 @@ async function openPage(browser, app, width, handle, framed = false, clock = day
     const local = path.join(device, dir, 'web', (url.pathname.match(/^\/(wx|vista)\//) || [, ''])[1], file);
     if (/^[\w.-]+\.(html|js|css|svg|json|png|webp|ttf)$/.test(file)) {
       if (app === 'admin' && file === 'ha_admin.js') {
-        const pieces = ['ha_picker.js','ha_console.js','ha_admin.js'].map(name => fs.readFileSync(path.join(device, 'admin/web', name),'utf8'));
+        const pieces = ['ha_picker.js','ha_controls.js','ha_live.js','ha_console.js','ha_layout.js','ha_admin.js'].map(name => fs.readFileSync(path.join(device, 'admin/web', name),'utf8'));
+        pieces.unshift(fs.readFileSync(path.join(device, 'home/web/ha_model.js'),'utf8'));
         return route.fulfill({contentType:'application/javascript',body:pieces.join('\n')});
       }
       if (fs.existsSync(local)) return route.fulfill({ path: local });
@@ -1021,6 +1022,7 @@ async function checkStore(browser, width) {
     await require('./check_ha_layout.cjs')(browser, openPage);
     await require('./check_ha_resilience.cjs')(browser, openPage);
     await require('./check_ha_features.cjs')(browser, openPage);
+    await require('./check_ha_console.cjs')(browser, openPage);
     await checkVistaWake(browser);
     await checkSpectrumLayer(browser);
     for (const width of [390, 1440]) await checkStore(browser, width);

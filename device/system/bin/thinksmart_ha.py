@@ -5,7 +5,6 @@ MIT License, Copyright (c) 2026 ThinkSmart HomeView Contributors).
 """
 from __future__ import annotations
 
-import asyncio
 import concurrent.futures
 import contextlib
 import functools
@@ -28,6 +27,8 @@ from typing import Any
 
 import thinksmart_ha_catalog as catalog
 import thinksmart_ha_features as features
+from thinksmart_ha_web import (LayoutChanged, config_lock, register_admin_routes,
+                               register_favorites, with_favorites)
 
 HA_CONFIG_FILENAME = 'ha.json'
 CACHE_TTL_SEC = 15.0
@@ -389,7 +390,8 @@ def load_config(state_dir: Path) -> dict:
                     if len(entities) >= MAX_ENTITIES:
                         break
         aliases = normalize_aliases(raw.get('aliases'), entities)
-        return {'url': url, 'token': token, 'entities': entities, 'aliases': aliases}
+        return with_favorites({'url': url, 'token': token, 'entities': entities, 'aliases': aliases},
+                              raw.get('favorites'))
     except Exception:
         return default
 
@@ -418,8 +420,15 @@ def panel_revision(state_dir: Path) -> str:
 
 
 def save_config(state_dir: Path, patch: dict, *, panel=False) -> dict:
+    with config_lock:
+        return _save_config(state_dir, patch, panel=panel)
+
+
+def _save_config(state_dir: Path, patch: dict, *, panel=False) -> dict:
     if not isinstance(patch, dict):
         raise ValueError('配置格式无效')
+    if 'revision' in patch and patch['revision'] != panel_revision(state_dir):
+        raise LayoutChanged()
     cur = load_config(state_dir)
     url = cur['url']
     url_changed = False
@@ -448,6 +457,12 @@ def save_config(state_dir: Path, patch: dict, *, panel=False) -> dict:
         aliases = normalize_aliases(aliases, entities)
 
     cfg = {'url': url, 'token': token, 'entities': entities, 'aliases': aliases}
+    if 'favorites' in patch:
+        cfg = with_favorites(cfg, patch['favorites'], strict=True)
+    elif not url_changed:
+        cfg = with_favorites(cfg, cur.get('favorites'))
+    elif cur['url']:
+        cfg['favorites'] = []
     dst = _config_path(state_dir)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.is_symlink():
@@ -483,6 +498,7 @@ def sanitize_for_admin(cfg: dict, *, enabled: bool = False) -> dict:
         'token_hint': hint,
         'entities': list(cfg.get('entities') or []),
         'aliases': dict(cfg.get('aliases') or {}),
+        'favorites': cfg.get('favorites'),
     }
 
 
@@ -531,9 +547,11 @@ def restore_backup_config(parsed: dict, old_obj: dict | None, *, preserve_secret
                 if len(ents_clean) >= MAX_ENTITIES:
                     break
     aliases_clean = normalize_aliases(parsed.get('aliases'), ents_clean)
+    pins = parsed.get('favorites')
     tok_clean = parsed['token'] if url_clean else ''
     parsed.clear()
     parsed.update({'url': url_clean, 'token': tok_clean, 'entities': ents_clean, 'aliases': aliases_clean})
+    parsed.update(with_favorites(parsed, pins))
     return parsed
 
 
@@ -849,7 +867,7 @@ class HomeAssistantClient:
             if self._cache_cfg_sig == sig and self._cached_entities:
                 return {
                     'connected': self._last_connected,
-                    'stale': not self._last_connected,
+                    'stale': not self._last_connected or time.monotonic() - self._cache_at >= CACHE_TTL_SEC,
                     'error': self._last_error,
                     'updated_at': self._last_updated,
                     'entities': [dict(e) for e in self._cached_entities],
@@ -861,6 +879,8 @@ class HomeAssistantClient:
                     if eid in by_id:
                         ent = by_id[eid]
                         ent['name'] = (aliases.get(eid) or ent.get('friendly_name') or eid)[:32]
+                        if ent.get('device'):
+                            ent['device'] = {**ent['device'], 'alias': aliases.get(eid) or ''}
                         reordered.append(ent)
                 if reordered:
                     return {
@@ -1195,8 +1215,11 @@ class HomeAssistantClient:
         percentage: int | None = None,
         option: Any = None,
         from_voice: bool = False,
+        expected_revision: str | None = None,
     ) -> dict:
         cfg = load_config(self.state_dir)
+        if expected_revision is not None and expected_revision != panel_revision(self.state_dir):
+            raise LayoutChanged()
         if not cfg['url'] or not cfg['token']:
             raise ValueError('Home Assistant 尚未配置，请先在管理后台填写地址和访问令牌。')
         if not cfg['entities']:
@@ -1447,6 +1470,8 @@ class HomeAssistantClient:
             # A status lookup can take seconds. Recheck permission before sending a command.
             if self._enabled is not None and not self._enabled():
                 raise ValueError('智能家居已关闭')
+            if expected_revision is not None and expected_revision != panel_revision(self.state_dir):
+                raise LayoutChanged()
             if load_config(self.state_dir) != cfg:
                 raise ValueError('智能家居配置已更改，请刷新后重试')
 
@@ -1597,7 +1622,10 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
             # A slow reply for a previous server or selection must never reopen its controls.
             en = _enabled()
             if en and panel_revision(state_dir) == rev:
-                return web.json_response({'ok': True, 'enabled': True, **st}, headers=headers)
+                pins = load_config(state_dir).get('favorites')
+                if rev == panel_revision(state_dir):
+                    return web.json_response({'ok': True, 'enabled': True, **st,
+                                              'revision': rev, 'favorites': pins}, headers=headers)
         return web.json_response(
             {'ok': True, 'enabled': en, 'configured': False, 'connected': False, 'entities': []},
             headers=headers,
@@ -1617,33 +1645,53 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
                 temperature=data.get('temperature'),
                 brightness_pct=data.get('brightness_pct'),
                 hvac_mode=str(data.get('hvac_mode') or ''),
+                expected_revision=data.get('revision'),
             ))
             return web.json_response({'ok': True, **res}, headers={'Cache-Control': 'no-store'})
+        except LayoutChanged as exc:
+            return web.json_response({'ok': False, 'error': str(exc)}, status=409)
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=400)
         except RuntimeError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=502)
+
+    def selection(data=None):
+        with config_lock:
+            cfg = load_config(state_dir) if data is None else save_config(state_dir, data, panel=True)
+            return cfg, panel_revision(state_dir)
+
+    def save_favorites(data):
+        with config_lock:
+            if not _enabled() or not panel_revision(state_dir):
+                raise LayoutChanged()
+            return selection(data)[1]
+
+    register_favorites(app, _enabled, save_favorites, body_of, io_runner)
 
     async def handle_settings(request):
         internal_check(request)
         if request.method == 'POST':
             data = await body_of(request, 131072)
             try:
-                cfg = await io_runner(lambda: save_config(state_dir, data, panel=True))
+                cfg, rev = await io_runner(lambda: selection(data))
                 ha.invalidate()
+            except LayoutChanged as exc:
+                return web.json_response({'ok': False, 'error': str(exc)}, status=409)
             except ValueError as exc:
                 return web.json_response({'ok': False, 'error': str(exc)}, status=400)
             except OSError:
                 return web.json_response({'ok': False, 'error': '保存 Home Assistant 配置失败'}, status=500)
         else:
-            cfg = await io_runner(lambda: load_config(state_dir))
+            cfg, rev = await io_runner(selection)
         en = _enabled()
         if en and request.method == 'GET' and request.query.get('refresh') == '1' and cfg['url'] and cfg['token'] and cfg['entities']:
             st = await io_runner(lambda: ha.get_status(force=True))
         else:
             st = ha.get_cached_status(cfg) if en else {'connected': False, 'entities': [], 'error': ''}
+        if rev != panel_revision(state_dir) or en != _enabled():
+            return web.json_response({'ok': False, 'error': str(LayoutChanged())}, status=409)
         return web.json_response(
-            {'ok': True, **sanitize_for_admin(cfg, enabled=en), 'status': st},
+            {'ok': True, **sanitize_for_admin(cfg, enabled=en), 'status': st, 'revision': rev},
             headers={'Cache-Control': 'no-store'},
         )
 
@@ -1705,7 +1753,7 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
 
     features.register(app, ha, lambda: load_config(state_dir), _enabled, lambda: panel_revision(state_dir),
                       _check_resolved_host_safe, io_runner, body_of)
-    for asset in ('ha_recipes.js', 'ha_features.js', 'ha_cards.js', 'ha_panel.js',
+    for asset in ('ha_recipes.js', 'ha_model.js', 'ha_features.js', 'ha_cards.js', 'ha_panel.js',
                   'ha_features.css', 'ha_cards.css', 'ha_panel.css'):
         app.router.add_get('/' + asset, static_file(asset, 'text/css' if asset.endswith('.css') else 'application/javascript'))
     app.router.add_get('/api/home/ha/status', get_status)
@@ -1717,63 +1765,3 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
     for p in ('/api/home/ha/status', '/api/home/ha/call'):
         app.router.add_route('OPTIONS', p, preflight)
     return ha
-
-
-def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, json_body_fn, api_error_cls) -> None:
-    """Attach Admin UI asset & proxy endpoints for Home Assistant onto thinksmart-admin."""
-    import aiohttp
-    from aiohttp import web
-
-    async def ha_admin_js(_request):
-        for cand in (
-            Path('/usr/local/share/thinksmart-admin/ha_admin.js'),
-            Path(__file__).resolve().parents[2] / 'admin/web/ha_admin.js',
-        ):
-            if not cand.is_symlink() and cand.is_file():
-                picker = cand.with_name('ha_picker.js')
-                console = cand.with_name('ha_console.js')
-                if picker.is_symlink() or not picker.is_file() or console.is_symlink() or not console.is_file():
-                    raise web.HTTPNotFound()
-                # Same authenticated, allowlisted endpoint for the LAN and remote admin.
-                return web.Response(body=picker.read_bytes() + b'\n' + console.read_bytes() + b'\n' + cand.read_bytes(), headers={
-                    'Cache-Control': 'no-cache',
-                    'Content-Type': 'application/javascript; charset=utf-8',
-                    'X-Content-Type-Options': 'nosniff',
-                })
-        raise web.HTTPNotFound()
-
-    async def _proxy(request, target_path: str, max_bytes: int = 16384):
-        body = await json_body_fn(request, max_bytes) if request.method == 'POST' else None
-        try:
-            async with admin.sess.request(
-                request.method,
-                f'{home_api}{target_path}',
-                headers={'X-TS-Internal': '1'},
-                json=body,
-                allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=25, sock_connect=2),
-            ) as resp:
-                raw = await resp.text()
-                try:
-                    data = json.loads(raw) if raw else {}
-                except ValueError:
-                    data = {}
-                if not isinstance(data, dict):
-                    data = {}
-                if resp.status != 200 or not data.get('ok'):
-                    st = resp.status if resp.status in (400, 403, 404, 409, 500, 502, 503, 504) else (400 if data.get('text') else 502)
-                    raise api_error_cls(data.get('error') or data.get('text') or 'Home Assistant 操作失败', st)
-                return web.json_response(data, headers=no_store)
-        except api_error_cls:
-            raise
-        except asyncio.TimeoutError:
-            raise api_error_cls('Home Assistant 服务响应超时，请稍后重试', 504) from None
-        except (aiohttp.ClientError, ValueError, AttributeError):
-            raise api_error_cls('主页服务暂时不可用，请稍后重试', 502) from None
-
-    app.router.add_get('/admin/ha_admin.js', ha_admin_js)
-    app.router.add_get('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings' + ('?refresh=1' if req.query.get('refresh') == '1' else '')))
-    app.router.add_post('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings', 131072))
-    app.router.add_post('/admin/api/ha/discover', lambda req: _proxy(req, '/api/home/ha/discover', 8192))
-    app.router.add_post('/admin/api/ha/call', lambda req: _proxy(req, '/api/home/ha/call', 4096))
-    app.router.add_post('/admin/api/ha/voice', lambda req: _proxy(req, '/api/home/ha/voice', 4096))

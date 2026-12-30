@@ -97,9 +97,11 @@ html[data-theme="light"] #haPage {
 }
 #haPage .ha-scene[data-art="movie"] { color: #edefff; background: linear-gradient(110deg,#33385a,#585f9a); }
 #haPage .ha-scene[data-art="night"] { color: #e4f5ff; background: linear-gradient(110deg,#1c364b,#356989); }
+#haPage .ha-scene[data-art="away"] { color: #e1fff6; background: linear-gradient(110deg,#143f42,#28857d); }
 html[data-theme="light"] #haPage .ha-scene { color: #734128; background: linear-gradient(110deg,#ffe6cb,#fce3b9); }
 html[data-theme="light"] #haPage .ha-scene[data-art="movie"] { color: #414778; background: linear-gradient(110deg,#dee1ff,#a6b1e0); }
 html[data-theme="light"] #haPage .ha-scene[data-art="night"] { color: #204f60; background: linear-gradient(110deg,#cce9e8,#8abcc8); }
+html[data-theme="light"] #haPage .ha-scene[data-art="away"] { color: #154c48; background: linear-gradient(110deg,#ceefe4,#84c7b6); }
 #haBody { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
 #haGrid {
   display: grid; height: 100%; gap: var(--ha-gap); align-content: start;

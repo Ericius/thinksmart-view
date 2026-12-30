@@ -17,6 +17,7 @@ module.exports = async function checkHaPanel(browser, openPage) {
     make('sensor.f','客厅温度',{unit_of_measurement:'°C'},'22'), make('input_boolean.g','辅助开关',{},'off'),
     make('switch.h','卧室插座',{},'unavailable'), make('scene.i','晚安',{member_count:3},'unknown'),
     make('scene.j','观影',{member_count:1},'unknown'),
+    make('scene.away','离家',{member_count:3},'unknown'),
   ];
   const writes = [];
   let items = rows, online = true;
@@ -51,6 +52,11 @@ module.exports = async function checkHaPanel(browser, openPage) {
     await p.waitForFunction(()=>window.__tsHaPanel?.available());
     await open();
     assert.deepEqual(await ids(),rows.slice(0,6).map(e=>e.entity_id));
+    assert.deepEqual(await at('#haScenes [data-scene]').evaluateAll(nodes=>nodes.map(n=>n.dataset.scene)),['night','movie','away']);
+    await click('[data-unit="scene.away"]');
+    assert.match(await at('#haConfirm').innerText(),/离家/);
+    await click('#haAccept');
+    await verify({entity_id:'scene.away',action:'turn_on'});
     await click('[data-command=warmer]');
     await verify({entity_id:'climate.b',action:'set_temperature',temperature:25});
     assert(await at('[data-command=warmer]').isDisabled());
