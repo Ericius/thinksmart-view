@@ -474,7 +474,7 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
 
         # 2. client plugins fail-closed fallback
         client_plg = (ROOT / 'xiaozhi-client' / 'thinksmart_client' / 'plugins.py').read_text(encoding='utf-8')
-        self.assertIn("plugin_id not in ('muse', 'remote_mic', 'market', 'tide')", client_plg)
+        self.assertIn("plugin_id not in ('muse', 'remote_mic', 'market', 'tide', 'home_assistant')", client_plg)
 
         # 3. MCP navigate tool + client app aliases
         mcp_src = (ROOT / 'xiaozhi-client' / 'thinksmart_client' / 'mcp.py').read_text(encoding='utf-8')

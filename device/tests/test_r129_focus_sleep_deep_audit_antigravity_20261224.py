@@ -973,7 +973,7 @@ class R129VoiceRemoteMuseAdminTests(unittest.TestCase):
         self.assertIn("if sleep_plg_on and (wake_on is not None or wake_t is not None):", a_src)
         self.assertIn("ext_m = _int_or(d.get('minutes'), 30, 5, 120)", a_src)
         self.assertIn("err_st = r.status if r.status in (400, 409)", a_src)
-        self.assertIn("'study/config.json', 'qqmusic/sleep.json', 'qqmusic/config.json', 'client/config.json'", a_src)
+        self.assertIn("'study/config.json', 'qqmusic/sleep.json', 'qqmusic/config.json', 'qqmusic/netease.json', 'client/config.json'", a_src)
         self.assertIn("for _ephem_k in ('restore', 'last_started', 'wake_done'):", a_src)
         self.assertIn("for _surl_k, _surl_lbl in (('vision_url',", a_src)
         self.assertIn("'engine', 'hybrid_vlm_every',", a_src)
