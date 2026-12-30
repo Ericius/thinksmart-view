@@ -18,7 +18,7 @@ module.exports = async function checkHaCards(browser, openPage) {
     row('switch.a','a','立式空调','电源'),row('sensor.pm','a','立式空调','室内PM2.5实际值','22'),
     row('sensor.grade','a','立式空调','室内PM2.5等级','优'),ac,
     row('sensor.d','d','门锁','工作状态','unknown'),row('sensor.b','d','门锁','电池','50%',{device_class:'battery'}),
-    row('sensor.t','t','温湿度传感器','温度','30°C',{},'书房'),row('sensor.h','t','温湿度传感器','湿度','25%',{},'书房'),
+    row('sensor.t','t','电表','今日用电','30.5kWh',{},'书房'),row('sensor.h','t','电表','累计用电','12845.7kWh',{},'书房'),
     row('media_player.tv','v','电视','电视','unavailable',{supported_features:384}),
     ...['播放','暂停','开机','关机','音量加','音量减'].map((l,i)=>row('button.b'+i,'v','电视','电视控制 '+l,'unavailable'))];
   const more=[row('switch.one','b1','排插','插口 1'),row('switch.two','b1','排插','插口 2','off'),
@@ -70,11 +70,21 @@ module.exports = async function checkHaCards(browser, openPage) {
           if (b.scrollHeight>b.clientHeight+1) list.push('vertical scroll '+(b.scrollHeight-b.clientHeight));
           for(const unit of b.querySelectorAll('.ha-unit')) {
             const r=unit.getBoundingClientRect();
-            for(const x of unit.querySelectorAll('button,input')) {
+            const seen=list=>[...list].filter(x=>x.getClientRects().length);
+            for(const x of seen(unit.querySelectorAll('button,input'))) {
               const q=x.getBoundingClientRect();
-              if(q.left<r.left-1||q.right>r.right+1||q.top<r.top-1||q.bottom>r.bottom+1)
+              if(q.left<r.left-1||q.right>r.right+1||q.top<r.top-1||q.bottom>r.bottom+1||x.scrollWidth>x.clientWidth+1)
                 list.push(unit.dataset.unit+' '+(x.dataset.command||x.dataset.hc||x.tagName));
             }
+            // The figure keeps its own place between the name and the keys.
+            const parts=seen(unit.children).map(x=>x.getBoundingClientRect());
+            if(parts.some((q,i)=>q.bottom>r.bottom+1||i&&q.top<parts[i-1].bottom-1)) list.push(unit.dataset.unit+' overlap');
+            for(const x of unit.querySelectorAll('.hc-big:not(.hc-word)>b,.hc-metric:not(.hc-word)>b')) {
+              const size=parseFloat(getComputedStyle(x).fontSize);
+              if(x.scrollWidth>x.clientWidth+1||size<20||size%1) list.push(unit.dataset.unit+' digits '+x.textContent+' '+size);
+            }
+            const face=unit.querySelector('.hc-face');
+            if(face&&face.scrollHeight>face.clientHeight+1) list.push(unit.dataset.unit+' figure '+(face.scrollHeight-face.clientHeight));
           }
           return list;
         });
@@ -85,17 +95,18 @@ module.exports = async function checkHaCards(browser, openPage) {
   try {
     await p.waitForFunction(()=>window.__tsHaPanel?.available());
     await p.evaluate(()=>window.__tsHaPanel.open());
-    await el('.hc-lead').waitFor();
+    await el('#haGrid>[data-kind=climate]').waitFor();
     assert.equal(await el('#haGrid .ha-unit').count(),5);
-    assert.equal(await el('.hc-lead .hc-modes button').count(),5);
-    assert.match(await el('.hc-lead').innerText(),/22/);
+    assert.equal(await el('#haGrid>[data-kind=climate] .hc-modes button').count(),5);
+    assert.match(await el('#haGrid>[data-kind=climate]').innerText(),/22/);
     assert.equal(await el('[data-kind=lock] [data-command]').count(),0);
     assert.match(await el('[data-kind=lock]').innerText(),/未知/);
     await layout();
-    await tap('[data-hc=rooms]');
-    await tap('#hcContent [data-filter="room:主卧"]');
+    await tap('#haTabs [data-filter="room:主卧"]');
     assert.equal(await el('#haGrid .ha-unit').count(),1);
     await tap('[data-filter="常用"]');
+    // Fan and swing have a key of their own on a card with enough room; it opens the details.
+    await p.setViewportSize({width:800,height:1280});
     await tap('#haGrid [data-hc=fan_mode]');
     await send('#hcContent [data-command="fan_mode:medium"]','climate.a','set_fan_mode',{option:'medium'});
     await tap('#hcSheet [data-hc=close]');
@@ -104,7 +115,7 @@ module.exports = async function checkHaCards(browser, openPage) {
     await tap('#hcSheet [data-hc=close]');
     await send('#haGrid [data-command=cooler]','climate.a','set_temperature',{temperature:26.5});
     await send('#haGrid [data-command="mode:heat"]','climate.a','set_hvac_mode',{hvac_mode:'heat'});
-    await tap('#haGrid [data-kind=media]>[data-hc=details]');
+    await tap('#haGrid [data-kind=media] .hc-name');
     assert.equal(await el('#hcContent .hc-keys button').count(),6);
     assert.equal(await el('#hcContent button:enabled').count(),0);
     await tap('#hcSheet [data-hc=close]');
@@ -113,14 +124,18 @@ module.exports = async function checkHaCards(browser, openPage) {
     await tap('#haBack');
     rows=more; state.ha_rev='2';
     await p.evaluate(()=>poll());
-    await el('[data-unit="switch.one"]').waitFor();
+    await el('#haGrid>[data-unit="switch.one"]').waitFor();
     await tap('[data-filter="全部"]');
     assert.equal(await el('#haGrid .ha-unit').count(),6);
     await layout();
-    assert.match(await el('[data-unit="switch.one"] .hc-title').innerText(),/客厅/);
-    assert.equal(await el('#haGrid [data-unit="switch.one"] [data-command=main]').count(),0);
-    await tap('[data-unit="switch.one"] .hc-head [data-hc=details]');
-    await send('#hcContent [data-unit="switch.two"] [data-command=main]','switch.two','turn_on');
+    assert.match(await el('#haGrid>[data-unit="switch.one"] .hc-title').innerText(),/客厅/);
+    // Every socket has its own key, on the card and in the details. There is no switch for "the first one".
+    assert.equal(await el('#haGrid>[data-unit="switch.one"] .hc-head [data-command]').count(),0);
+    assert.deepEqual(await el('#haGrid>[data-unit="switch.one"] .hc-chan').evaluateAll(a=>a.map(x=>[x.dataset.unit,x.getAttribute('aria-checked')])),
+      [['switch.one','true'],['switch.two','false']]);
+    await send('#haGrid .hc-chan[data-unit="switch.two"]','switch.two','turn_on');
+    await tap('#haGrid>[data-unit="switch.one"] .hc-name');
+    await send('#hcContent [data-unit="switch.one"] [data-command=main]','switch.one','turn_off');
     await tap('#hcSheet [data-hc=close]');
     await send('#haGrid [data-command=shut]','cover.x','turn_off');
     await send('#haGrid [data-command=pause]','vacuum.x','pause');
@@ -131,13 +146,14 @@ module.exports = async function checkHaCards(browser, openPage) {
     await tap('#haPages button:last-child');
     assert.equal(await el('#haGrid .ha-unit').count(),5);
     assert.match(await el('[data-kind=fridge]').innerText(),/-18/);
-    assert.equal(await el('#haGrid [data-kind=fridge] [data-command=main]').count(),0);
+    assert.equal(await el('#haGrid>[data-kind=fridge] .hc-head [data-command]').count(),0);
+    assert.equal(await el('#haGrid>[data-kind=fridge] .hc-chan').count(),2);
     await tap('[data-kind=fridge] .hc-head [data-hc=details]');
     assert.match(await el('#hcContent [data-unit="switch.quick"]').innerText(),/速冻/);
     await tap('#hcSheet [data-hc=close]');
     assert.match(await el('[data-kind=alarm]').innerText(),/检测到水浸/);
     assert.match(await el('[data-kind=laundry]').innerText(),/50分/);
-    await tap('#haGrid [data-kind=media]>[data-hc=details]');
+    await tap('#haGrid [data-kind=media] .hc-name');
     await send('#hcContent [data-command=volume_up]','media_player.p','volume_up');
     await tap('#hcSheet [data-hc=close]');
     await tap('#haScenes [data-unit]');

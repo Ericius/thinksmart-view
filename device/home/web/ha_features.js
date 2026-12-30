@@ -1,4 +1,5 @@
-/* Optional, capability-driven controls for one selected entity. Keep edits local until Apply. */
+/* Optional, capability-driven controls for one selected entity. A harmless slider acts when the finger
+   leaves it. A value that may start something else keeps its own button. */
 (() => {
   'use strict';
   const numeric=n=>n!=='' && n!=null && Number.isFinite(Number(n));
@@ -39,9 +40,12 @@
   const format=(val,u)=>u==='time'?seconds(val):tidy(val)+u;
   const isValue=d=>['number','input_number','select','input_select'].includes(d);
   const unitOf=e=>e.attributes?.temperature_unit==='°F'?'°F':'°C';
-  window.makeHaFeatures=function({esc,body,locked,label,readout,unit,refresh}) {
+  // Brightness, volume, a curtain: easy to see and to undo. Doors and gates are never moved by a slider alone.
+  const LIVE=new Set(['brightness','light_kelvin','light_rgb','media_volume','media_seek','fan_pct','climate_humidity','cover_position','cover_tilt']);
+  const live=(e,key)=>LIVE.has(key)&&!(e.domain==='cover'&&['door','garage','garage_door','gate'].includes(e.attributes?.device_class));
+  window.makeHaFeatures=function({esc,body,locked,label,unit,ask,refresh}) {
     const has=(e,k)=>e.panel_controls?.includes(k);
-    const disabled=(e,k)=>locked(e)||(e.state==='off'&&k!=='heater_mode'&&/^(climate|media|fan|water_heater|humidifier)/.test(e.domain))?' disabled':'';
+    const disabled=(e,k)=>locked(e,k)||(e.state==='off'&&k!=='heater_mode'&&/^(climate|media|fan|water_heater|humidifier)/.test(e.domain))?' disabled':'';
     function button(e,key,text,value,pressed=null) {
       return `<button data-fx="${esc(key)}"${value===undefined?'':' data-fv="'+esc(JSON.stringify(value))+'"'}${pressed==null?'':' aria-pressed="'+pressed+'"'}${disabled(e,key)}>${esc(text)}</button>`;
     }
@@ -56,9 +60,9 @@
         Object.hasOwn(labels,String(x).toLowerCase())?labels[String(x).toLowerCase()]:x;
       if (!choices.length) return '';
       const grid=`<div class="hf-options">${choices.map(v=>button(e,key,trans(v),v,v===selected)).join('')}</div>`;
-      if (choices.length>6) return `<details class="hf-fold" data-fold="${esc(key)}"><summary>${esc(heading)} · ${esc(trans(selected)||'选取')}</summary>${grid}</details>`;
-      return row(heading,grid);
+      return choices.length>6?fold(key,heading,trans(selected)||'选取',grid):row(heading,grid);
     }
+    const fold=(key,name,now,html)=>`<details class="hf-fold" data-fold="${esc(key)}"><summary><span>${esc(name)}</span><b>${esc(now)}</b></summary>${html}</details>`;
     function track(e,key,name,min,max,step,value,suffix='',style='',missing=!numeric(value),btnStep=null) {
       if (![min,max,step].every(numeric)||+min>=+max||+step<=0) return '';
       const mid=+min===1&&+max===100&&+step===1?50:(+min+Math.round(((+min+Number(max))/2-+min)/+step)*+step);
@@ -68,16 +72,17 @@
       return `<div class="hf-track ${style}">
         <div class="hf-label">${esc(name)}<output>${esc(format(v,suffix))}</output></div>
         <div class="hf-line"><button data-incr="-1" aria-label="减少${esc(name)}"${off}>−</button>
-        <input type="range" aria-label="${esc(name)}" min="${+min}" max="${+max}" step="${+step}" value="${v}"${bs}
+        <input type="range" aria-label="${esc(name)}" min="${+min}" max="${+max}" step="${+step}" value="${v}" data-was="${v}"${bs}
           data-suffix="${esc(suffix)}"${missing?' data-pending="1"':''} style="--hf-level:${100*(v-min)/(max-min)}%"${off}>
         <button data-incr="1" aria-label="增加${esc(name)}"${off}>＋</button></div></div>`;
     }
     function apply(e,key,inner,name='应用') {
       if (!inner) return '';
-      return `<section class="hf-set hf-range" data-editor="${key}"><div>${inner}</div>${button(e,key,name)}</section>`;
+      return live(e,key)?`<section class="hf-set hf-range" data-editor="${key}" data-live><div>${inner}</div></section>`:
+        `<section class="hf-set hf-range" data-editor="${key}"><div>${inner}</div>${button(e,key,name)}</section>`;
     }
     function color(e,a) {
-      const [h,s]=hue(a.rgb_color||[255,0,0]);
+      const [measured,s]=hue(a.rgb_color||[255,0,0]), h=!s&&hues.has(e.entity_id)?hues.get(e.entity_id):measured;
       const colors=[[255,74,59],[255,146,32],[255,226,60],[67,211,96],[28,210,218],[35,117,255],[148,74,255],[255,67,153]];
       const cur=Array.isArray(a.rgb_color)&&a.rgb_color.length>=3?a.rgb_color:null;
       const swatches=colors.map((v,i)=>{
@@ -90,17 +95,19 @@
       return row('快捷颜色'+modeHint,`<div class="hf-colors">${swatches}</div>`)+apply(e,'light_rgb',
         track(e,'light_rgb','色相',0,359,1,h,'°','hf-hue',!a.rgb_color,15)+track(e,'light_rgb','饱和度',0,100,1,s,'%','hf-sat',!a.rgb_color,5),'调色');
     }
-    function transport(e,play,existing) {
-      const prev=has(e,'media_previous')&&!existing(/上一曲|上一首/)?button(e,'media_previous','上一首'):'';
-      const next=has(e,'media_next')&&!existing(/下一曲|下一首/)?button(e,'media_next','下一首'):'';
+    function transport(e,play,existing,glyph) {
+      const jump=(key,icon,name)=>has(e,key)&&!existing(new RegExp(name.slice(0,2)+'[曲首]'))?
+        `<button data-fx="${key}" aria-label="${name}"${disabled(e,key)}>${glyph(icon)}</button>`:'';
+      const prev=jump('media_previous','previous','上一首'), next=jump('media_next','following','下一首');
       return prev||play||next?`<div class="hf-transport">${prev}${play}${next}</div>`:'';
     }
     function controls(e) {
       const a=e.attributes||{},d=e.domain;
       let out='';
       const bar=(key,...args)=>{if(has(e,key)) out+=apply(e,key,track(e,key,...args));};
-      const pair=(key,title,attr)=>{if(has(e,key))out+=row(title,'<div class="hf-options">'+
-        [true,false].map(v=>button(e,key,v?'开':'关',v,a[attr]===v)).join('')+'</div>');};
+      // On or off: one line with the same switch as on the card.
+      const flip=(key,title,on)=>{if(has(e,key)) out+=`<div class="hc-field"><span>${title}</span><button class="ha-toggle" role="switch" aria-checked="${
+        on===true}" aria-label="${title}" data-fx="${key}" data-fv="${on!==true}"${disabled(e,key)}><i></i></button></div>`;};
       if (d==='light') {
         if (numeric(a.brightness)||window.tsHaRecipes.suggestions(e).has('brightnessTile')) {
           const hasCur=numeric(a.brightness)&&(e.state==='on'||+a.brightness>0);
@@ -111,17 +118,17 @@
         bar('light_kelvin','色温',klo,khi,1,a.color_temp_kelvin,' K','hf-white',undefined,250);
         if (has(e,'light_rgb')) out+=color(e,a);
         if (e.state==='off' && (out || has(e,'light_effect')))
-          out='<p class="hf-hint">灯已关闭。应用设置、选颜色或灯效会开灯。</p>'+out;
+          out='<p class="hf-hint">灯已关闭，滑动或选一种颜色会开灯</p>'+out;
       }
       if (has(e,'cover_position')) {
-        const pos=numeric(a.current_position)?Math.round(+a.current_position):null;
+        const goal=e.wants?.cover_position??a.current_position, pos=numeric(goal)?Math.round(+goal):null;
         const off=disabled(e,'cover_position');
         const presets=[[0,'全关'],[25,'25%'],[50,'50%'],[75,'75%'],[100,'全开']].map(([v,t])=>
           `<button data-fx-preset="cover_position" data-fv="${v}"${pos===v?' aria-pressed="true"':''}${off}>${t}</button>`).join('');
         out+=row('快捷开合',`<div class="hf-presets">${presets}</div>`);
-        out+=apply(e,'cover_position',track(e,'cover_position','开合度',0,100,1,a.current_position,'%','',undefined,5));
+        out+=apply(e,'cover_position',track(e,'cover_position','开合度',0,100,1,goal,'%','',undefined,5));
       }
-      bar('cover_tilt','叶片角度',0,100,1,a.current_tilt_position,'%','',undefined,5);
+      bar('cover_tilt','叶片角度',0,100,1,e.wants?.cover_tilt??a.current_tilt_position,'%','',undefined,5);
       if (has(e,'climate_range')) {
         const f=unitOf(e)==='°F',lo=Math.max(f?41:5,a.min_temp??(f?61:16)),hi=Math.min(f?100:38,a.max_temp??(f?90:32));
         const t=(n,v)=>track(e,'climate_range',n,lo,hi,a.target_temp_step||1,v,unitOf(e));
@@ -133,25 +140,20 @@
         const fstep=Math.max(1,Math.round(+a.percentage_step));
         const exact=100%fstep===0;
         const fmin=exact?fstep:1, stepVal=exact?fstep:1;
-        out+=apply(e,'fan_pct',track(e,'fan_pct','风速百分比',fmin,100,stepVal,a.percentage,'%','',!numeric(a.percentage),Math.max(fstep,10)));
+        out+=apply(e,'fan_pct',track(e,'fan_pct','精细风速',fmin,100,stepVal,a.percentage,'%','',!numeric(a.percentage),Math.max(fstep,10)));
       }
-      pair('fan_oscillate','摇头','oscillating');
+      flip('fan_oscillate','摇头',a.oscillating);
       let now=numeric(a.media_position)?+a.media_position:0;
       const stamp=Date.parse(a.media_position_updated_at);
       if (numeric(a.media_position)&&e.state==='playing'&&Number.isFinite(stamp)) now+=Math.max(0,Date.now()-stamp)/1000;
       bar('media_seek','进度 / '+seconds(a.media_duration),0,Math.floor(a.media_duration),1,Math.floor(now),'time','',!numeric(a.media_position),15);
       bar('media_volume','音量',0,100,1,Math.round(100*(a.volume_level||0)),'%','',!numeric(a.volume_level),5);
-      if (d==='media_player') {
-        const switches=[['media_mute','静音','is_volume_muted'],['media_shuffle','随机播放','shuffle']]
-          .filter(([k])=>has(e,k)).map(([k,name,attr])=>button(e,k,name+' · '+(a[attr]?'开':'关'),!a[attr],a[attr])).join('');
-        if (switches) out+='<div class="hf-transport">'+switches+'</div>';
-      }
+      flip('media_mute','静音',a.is_volume_muted);
+      flip('media_shuffle','随机播放',a.shuffle);
       if (isValue(d)) bar(d+'_value',label(e),a.min,a.max,a.step??1,e.state,a.unit_of_measurement||'');
       for (const key of Object.keys(names)) if (has(e,key)) out+=choice(e,key,a);
       if (has(e,'vacuum_area')) out+=inspect('areas','指定清扫房间',e.unavailable);
       if (d==='camera') out+=inspect('camera','查看实时画面',e.state==='unavailable'||e.state==='off');
-      if (!e.missing&&d==='sensor'&&(numeric(e.state)||['power','energy','humidity','temperature','pm25','water','gas','battery','illuminance','aqi','carbon_dioxide','voltage','current','pressure'].includes(a.device_class)))
-        out+=inspect('history',['energy','power'].includes(a.device_class)?'用电统计与趋势':'查看历史趋势',false);
       return out?`<div class="hf-controls" ${unit(e)}>${out}</div>`:'';
     }
     function inspect(kind,name,off) {
@@ -164,14 +166,12 @@
       const key=b.dataset.fx || b.dataset.fxPreset;
       if (!key || (key!=='brightness'&&key!=='fan_pct'&&!has(e,key))) return '';
       const box=b.closest('.hf-range');
-      let value;
-      if (b.dataset.fv!=null) value=JSON.parse(b.dataset.fv);
-      else if (box) {
-        const vals=values(box);
-        value=key==='light_rgb'?hsv(...vals):key==='climate_range'?vals:key==='media_volume'?vals[0]/100:vals[0];
-        if (key==='climate_range'&&value[0]>=value[1]) return '';
-      }
-      return 'fx:'+JSON.stringify([key,value]);
+      const value=b.dataset.fv!=null?JSON.parse(b.dataset.fv):box?valueOf(box,key):undefined;
+      return key==='climate_range'&&value[0]>=value[1]?'':'fx:'+JSON.stringify([key,value]);
+    }
+    function valueOf(box,key) {
+      const all=values(box);
+      return key==='light_rgb'?hsv(...all):key==='climate_range'?all:key==='media_volume'?all[0]/100:all[0];
     }
     function action(e,str) {
       const [action,option]=JSON.parse(str.slice(3));
@@ -184,28 +184,34 @@
       const box=input.closest('.hf-range'),val=+input.value;
       const pending=input.hasAttribute('data-pending') && !box.querySelector('input[data-edited]');
       input.closest('.hf-track').querySelector('output').textContent=pending?'待设置':format(val,input.dataset.suffix);
-      box.querySelector('[data-fx]').disabled=pending||input.disabled;
+      const key=box.querySelector('[data-fx]');              // nothing to apply until something was moved
+      if (key) key.disabled=pending||input.disabled||[...box.querySelectorAll('input')].every(x=>x.value===x.dataset.was);
       input.style.setProperty('--hf-level',(100*(val-input.min)/(input.max-input.min))+'%');
       if (box.dataset.editor==='light_rgb') {
         const [h,s]=values(box);
-        box.style.setProperty('--hf-preview',pending?'var(--ha-sheet-ctrl,var(--ha-ctrl))':'rgb('+hsv(h,s).join(',')+')');
         box.style.setProperty('--hf-sat','rgb('+hsv(h,100).join(',')+')');
       }
       if (box.dataset.editor==='climate_range') {
         const [lo,hi]=values(box);
         box.classList.toggle('hf-invalid',lo>=hi);
-        box.querySelector('[data-fx]').disabled=lo>=hi||input.disabled;
+        if (lo>=hi) key.disabled=true;
       }
     }
-    const editedValues=new Map();
-    body.addEventListener('input',ev=>{
-      if (ev.target.matches('.hf-track input')) {
-        ev.target.dataset.edited='1';
-        editedValues.set(trackKey(ev.target),ev.target.value);
-        const group=ev.target.closest('.hf-range');
-        for(const el of group.querySelectorAll('input')) paint(el);
-      }
-    });
+    const editedValues=new Map(), hues=new Map();   // white has no hue: keep the one that was chosen
+    function touch(el) {
+      if (!el.closest('.hf-track')) return;
+      el.dataset.edited='1';
+      editedValues.set(trackKey(el),el.value);
+      for(const x of el.closest('.hf-range').querySelectorAll('input')) paint(x);
+    }
+    function commit(el,wait=0) {
+      const box=el.closest('.hf-range');
+      if (box?.dataset.live==null) {refresh();return;}
+      const id=el.closest('[data-unit]').dataset.unit,key=box.dataset.editor,value=valueOf(box,key);
+      if (key==='light_rgb') hues.set(id,values(box)[0]);
+      for(const x of box.querySelectorAll('input')) {delete x.dataset.edited;editedValues.delete(trackKey(x));}
+      ask(id,key,value,wait);
+    }
     function repaint(render) {
       const folds=new Set();
       const foldKey=n=>n.closest('[data-unit]').dataset.unit+'|'+n.dataset.fold;
@@ -220,7 +226,7 @@
       }
       for(const el of inputs) paint(el);
     }
-    function resetEdits() { editedValues.clear(); }
+    function resetEdits() { editedValues.clear(); hues.clear(); }
     function trackKey(el) {
       return [el.closest('[data-unit]').dataset.unit,el.closest('[data-editor]').dataset.editor,el.getAttribute('aria-label')].join('|');
     }
@@ -271,17 +277,23 @@
       const stat=(label,v,suffix=u)=>`<div>${label}<b>${near(v,suffix)}${esc(suffix)}</b></div>`;
       const note=numeric(x.delta)?'按累计读数变化估算用量':numeric(x.kwh)?'仅估算有功率记录的时段':'';
       const last=samples.length-1;
+      // Marks at whole hours or days, so a peak can be placed without touching the curve.
+      const gap=x.end-x.start>4e5?86400:x.end-x.start>5e4?21600:7200, day=new Date(x.start*1000), marks=[];
+      for (let t=day.setHours(0,0,0,0)/1000;t<x.end;t+=gap) {
+        const at=new Date(t*1000), part=pos(t)/6.38;
+        if (t>x.start&&part>5&&part<95) marks.push([pos(t),part,at.getHours()?String(at.getHours()).padStart(2,'0')+':00':`${at.getMonth()+1}/${at.getDate()}`]);
+      }
       dest.innerHTML=`<div class="hf-stats">${stat('最低',min)}${stat('最高',max)}${numeric(x.delta)?stat('记录用量',x.delta):numeric(x.kwh)?stat('估算用电',x.kwh,' kWh'):''}
         <div class="hf-point"><span></span><b></b></div></div>
         <div class="hf-plot" role="slider" aria-label="查看历史读数" aria-valuemin="0" aria-valuemax="${last}" tabindex="0">
           <svg class="hf-chart" viewBox="0 0 638 176" aria-hidden="true">
-          <path class="hf-axis" d="M10 20H628M10 88H628M10 156H628"/>
+          <path class="hf-axis" d="M10 20H628M10 88H628M10 156H628${marks.map(([p])=>`M${p} 20V156`).join('')}"/>
           <text class="hf-ylabel" x="12" y="16">${esc(near(max)+u)}</text>
           <text class="hf-ylabel" x="12" y="172">${esc(near(min)+u)}</text>
           <path class="hf-series" d="${path}"/>${dots}
           <g class="hf-marker"><path d="M0 -170V170"/><circle r="6"/></g></svg>
         </div>
-        <div class="hf-ends"><span>${esc(time(x.start))}</span><span>${esc(time(x.end))}</span></div>
+        <div class="hf-ticks" aria-hidden="true">${marks.map(([,part,text])=>`<span style="left:${part.toFixed(1)}%">${text}</span>`).join('')}</div>
         <p class="hf-hint">${last?'点按或拖动曲线查看最近的记录':'此时段只有一条记录'}${note?' · '+note:''}</p>`;
       const plot=dest.querySelector('.hf-plot'),marker=plot.querySelector('.hf-marker');
       const stamp=dest.querySelector('.hf-point span'),value=dest.querySelector('.hf-point b');
@@ -436,7 +448,8 @@
           } else {
             dir>0?input.stepUp():input.stepDown();
           }
-          input.dispatchEvent(new Event('input',{bubbles:true}));
+          touch(input);
+          if (input.closest('[data-live]')) commit(input,650);      // several taps add up to one request
         }
         return true;
       }
@@ -444,6 +457,6 @@
     }
     document.addEventListener('visibilitychange',()=>{if (document.hidden&&viewing) {stop();refresh();}});
     window.addEventListener('pagehide',stop);
-    return {op,action,controls,transport,local,clearEdited,resetEdits,view,stop,keepView,repaint,isValue,unitOf};
+    return {op,action,controls,row,fold,transport,local,touch,commit,clearEdited,resetEdits,view,stop,keepView,repaint};
   };
 })();

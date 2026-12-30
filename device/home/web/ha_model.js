@@ -208,6 +208,12 @@
     const near=+n.toFixed(digits);
     return String(near||!n?near||0:+n.toPrecision(2));
   }
+  const lightWord=k=>k<3500?'暖白':k<5000?'自然光':'冷白';
+  const airWord=v=>v<=35?'优':v<=75?'良':v<=115?'轻度污染':v<=150?'中度污染':v<=250?'重度污染':'严重污染';
+  function ago(since,now=Date.now()/1000) {
+    const s=Math.max(0,now-since);
+    return !(since>0)?'':s<60?'刚刚':s<3600?Math.floor(s/60)+' 分钟前':s<86400?Math.floor(s/3600)+' 小时前':s<8640000?Math.floor(s/86400)+' 天前':'';
+  }
   const allowedModes=e=>(Array.isArray(attrs(e).hvac_modes)?attrs(e).hvac_modes:[]).filter(m=>['auto','heat','cool','heat_cool','dry','fan_only'].includes(m));
   function options(e,k) {
     const a=attrs(e)[k+'s'];
@@ -317,6 +323,8 @@
   const isOn=e=>!!(e.controllable && !e.unavailable &&
     !['scene','script','button'].includes(e.domain) &&
     (e.domain==='media_player'?['on','paused','idle','playing','buffering'].includes(e.state):e.is_on));
+  // An enabled automation is not something that is running at home.
+  const isRunning=e=>isOn(e)&&e.domain!=='automation';
   // A lock may still report a battery level while its door state is unknown.
   // Include that reading in the review list without labelling the lock offline.
   const needsAttention=c=>!!(c.alert||c.missing||c.unavailable||c.down||
@@ -327,13 +335,6 @@
     if (/晚安|睡眠|睡觉|夜间|入睡|就寝|night|sleep|bedtime/i.test(name)) return 'night';
     if (/观影|电影|影音|追剧|影院|movie|cinema/i.test(name)) return 'movie';
     return 'home';
-  }
-  function chooseLead(cards,solo,hasScenes,portrait) {
-    if ((hasScenes && !solo && (!portrait || cards.length>=4)) || cards.length>5) return null;
-    return cards.find((e,idx)=>e.primary && !e.separate && e.domain==='climate' &&
-      (cards.length!==3 || idx===0) &&
-      (cards.length!==4 || (portrait ? idx%2===0 : idx===0)) &&
-      (cards.length!==5 || (idx%2===0 && idx%3!==2))) || null;
   }
   function favorites(list,pins,limit=6) {
     const valid=[...new Set((pins||[]).map(id=>list.find(e=>e.entity_id===id || e.members?.some(m=>m.entity_id===id))).filter(Boolean))];
@@ -363,6 +364,104 @@
     const kind=x.groupKind||x.domain;
     return Object.hasOwn(byType,kind)?byType[kind]:!x.controllable?'传感器':
       ['script','automation','button'].includes(x.domain)?'快捷操作':'电器';
+  }
+  // What somebody asked for is shown at once. Taps on − / ＋ add up to one request, a slider sends
+  // its last value, and a slow device keeps the wanted value until it reports or refuses.
+  const WISHES={
+    on:{read:e=>!!e.is_on,near:0},
+    temperature:{read:e=>attrs(e).temperature,near:.005,set:v=>({temperature:v}),call:v=>({action:'set_temperature',temperature:v})},
+    humidity:{read:e=>attrs(e).humidity,near:.5,set:v=>({humidity:v}),call:v=>({action:'set_humidity',option:v})},
+    climate_humidity:{read:e=>attrs(e).humidity,near:.5,set:v=>({humidity:v})},
+    brightness:{read:e=>attrs(e).brightness/2.55,near:1.1,set:v=>({brightness:v*2.55}),lights:true,call:v=>({action:'set_brightness',brightness_pct:v})},
+    light_kelvin:{read:e=>attrs(e).color_temp_kelvin,near:60,set:v=>({color_temp_kelvin:v,color_mode:'color_temp'}),lights:true},
+    light_rgb:{read:e=>attrs(e).rgb_color,near:8,set:v=>({rgb_color:v,color_mode:'rgb'}),lights:true},
+    fan_pct:{read:e=>attrs(e).percentage,near:1,set:v=>({percentage:v}),call:v=>({action:'set_percentage',percentage:Math.round(v)})},
+    media_volume:{read:e=>attrs(e).volume_level,near:.011,set:v=>({volume_level:v})},
+    media_seek:{read:()=>null,near:0,set:v=>({media_position:v,media_position_updated_at:new Date().toISOString()})},
+    cover_position:{read:e=>attrs(e).current_position,near:2,hold:45000},
+    cover_tilt:{read:e=>attrs(e).current_tilt_position,near:2,hold:20000},
+  };
+  const travelling=e=>['opening','closing'].includes(e.state);
+  // The next value behind − / ＋. Nothing at the limit or while the function is off.
+  function nextStep(e,op) {
+    const up=op==='warmer'||op==='more', climate=e.domain==='climate';
+    if (climate?!['warmer','cooler'].includes(op)||!isOn(e)||e.state==='fan_only':
+      !['less','more'].includes(op)||!['water_heater','humidifier'].includes(e.domain)||e.state==='off') return null;
+    const {lo,hi,step,value:now=attrs(e).temperature}=climate?climateRange(e):limits(e);
+    if (!number(now)) return null;
+    const value=stepped(now,up?step:-step);
+    return value<lo||value>hi?null:{key:e.domain==='humidifier'?'humidity':'temperature',value};
+  }
+  function wishes({send,redraw,delay=650,hold=4000}) {
+    const all=new Map(), close=(k,a,b)=>typeof b==='boolean'?a===b:Array.isArray(b)?
+      Array.isArray(a)&&b.every((v,i)=>Math.abs(a[i]-v)<=WISHES[k].near):number(a)&&Math.abs(a-b)<=WISHES[k].near;
+    const call=(w,leaving)=>send(w.id,WISHES[w.key].call?.(w.value)||{action:w.key,option:w.value},leaving);
+    const forget=w=>{clearTimeout(w.timer);clearTimeout(w.end);all.delete(w.slot);};
+    const waiting=w=>!!(w.timer||w.running||w.again);
+    function put(e,key,value) {
+      const slot=e.entity_id+'|'+key;
+      let w=all.get(slot);
+      if (!w) all.set(slot,w={slot,id:e.entity_id,key,from:WISHES[key].read(e)});
+      clearTimeout(w.timer);clearTimeout(w.end);
+      w.value=value;w.timer=w.end=0;
+      return w;
+    }
+    function ended(w,ok) {
+      if (all.get(w.slot)!==w) return;
+      w.running=false;
+      if (!ok) forget(w);
+      else if (w.again) {w.again=false;fire(w);return;}
+      else if (!w.timer) w.end=setTimeout(()=>{forget(w);redraw();},WISHES[w.key].hold||hold);
+      redraw();
+    }
+    async function fire(w) {
+      w.timer=0;
+      if (w.running) {w.again=true;return;}
+      w.running=true;
+      const ok=await call(w,false);
+      if (ok===null&&all.get(w.slot)===w) {w.running=w.again=false;w.timer=setTimeout(fire,220,w);} // the device is still busy with something else
+      else ended(w,ok);
+    }
+    return {
+      // Ask for a value. It goes out when the finger rests; wait=0 sends it now.
+      ask(e,key,value,wait=delay) {
+        const w=put(e,key,value);
+        w.timer=setTimeout(fire,wait,w);
+        redraw();
+      },
+      // The caller sends the request itself and reports the result.
+      expect(e,key,value) {const w=put(e,key,value);w.running=true;return ok=>ended(w,ok);},
+      knows:key=>Object.hasOwn(WISHES,key),
+      pending:id=>[...all.values()].some(w=>w.id===id&&waiting(w)),
+      show(e) {
+        if (e.unavailable||e.missing) return e;
+        let out=e;
+        for (const w of all.values()) if (w.id===e.entity_id) {
+          const {set,lights}=WISHES[w.key];
+          out={...out,wants:{...out.wants,[w.key]:w.value}};
+          if (set) out.attributes={...out.attributes,...set(w.value)};
+          if (w.key==='on'||lights) {
+            const on=w.value!==false, words=e.domain==='automation'?['已停用','已启用']:['已关闭','已开启'];
+            Object.assign(out,{is_on:on,state:on?'on':'off',state_text:words[+on]});
+          }
+        }
+        return out;
+      },
+      // A reported value ends the wait: the wanted one, or a third one the device chose itself.
+      // A lamp may fade and a curtain travels, their steps in between do not count.
+      settle(rows) {
+        for (const w of [...all.values()]) {
+          const e=rows.find(x=>x.entity_id===w.id);
+          if (!e||e.unavailable||e.missing) {forget(w);continue;}
+          if (waiting(w)) continue;
+          const now=WISHES[w.key].read(e);
+          if (close(w.key,now,w.value)||now!=null&&!close(w.key,now,w.from)&&!travelling(e)&&!WISHES[w.key].lights&&w.key!=='media_seek') forget(w);
+        }
+      },
+      // Leaving the page must not lose the last taps.
+      flush() {for (const w of [...all.values()]) if (w.timer||w.again) {clearTimeout(w.timer);w.timer=0;w.again=false;call(w,true);}},
+      clear() {for (const w of [...all.values()]) forget(w);},
+    };
   }
   // Only the active panel/console waits for updates. Older servers omit the
   // cursor entirely. Neither a hint nor a retry is allowed to issue an action.
@@ -416,7 +515,7 @@
     return {start,seen,stop,supported:()=>!!cursor};
   }
   window.tsHaModel=Object.freeze({typeOf:labelType,modes, modeText, titles, number, attrs, tempUnit, setting, raw, isAux, label,
-    cls, lowBattery, trends, warning, pack, useful, readout, shortNumber, allowedModes, options, limits, supports, stoppable,
-    fanSpeeds, climateRange, stepped, isRange, climateSensors, needsConfirm, isOn, needsAttention, favorites, roomNames,
-    statusHint, lightLabels, remoteKey, hasRemote, sceneArt, chooseLead, followChanges, confirmState});
+    cls, lowBattery, trends, warning, pack, useful, readout, shortNumber, lightWord, airWord, ago, allowedModes, options, limits, supports, stoppable,
+    fanSpeeds, climateRange, stepped, isRange, climateSensors, needsConfirm, isOn, isRunning, needsAttention, favorites, roomNames,
+    statusHint, lightLabels, remoteKey, hasRemote, sceneArt, nextStep, wishes, followChanges, confirmState});
 })();

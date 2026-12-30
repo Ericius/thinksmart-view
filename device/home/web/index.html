@@ -720,7 +720,7 @@ body.enter .dock > * { animation-delay: .06s; }
 #wIcon .fg, #wpIcon .fg { animation: floatX 7s steps(14) infinite alternate; }
 #wIcon .fg:nth-child(even), #wpIcon .fg:nth-child(even) { animation-direction: alternate-reverse; }
 
-/* ===== 天气详情 full page (#wpage) ===== */
+/* 天气详情 full page (#wpage) */
 .wpage { position: fixed; inset: 0; z-index: 58; background: var(--bg); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px; opacity: 0; visibility: hidden; pointer-events: none; contain: strict; transition: opacity .14s ease, visibility 0s linear .14s; }
 .wpage:focus, .wpage:focus-visible { outline: none; }
 .wpage.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease, visibility 0s linear 0s; }
@@ -1715,7 +1715,7 @@ html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { col
   .cde-subbtn { margin-top: 0; }
   .cde-grid-pane { height: 252px; }
   .cde-foot { flex-wrap: wrap; height: auto; row-gap: 12px; }
-  /* 2026-11-24 Claude：日期说明（含农历）放不下时，按钮换到第二行靠右，不再截成「农…」 */
+  /* 11-24 日期说明（含农历）放不下时，按钮换到第二行靠右，不再截成「农…」 */
   .cde-prev { flex-wrap: wrap; height: auto; min-height: 52px; padding-top: 6px; padding-bottom: 6px; row-gap: 6px; }
   .cde-prev-l { flex: 0 1 auto; max-width: 100%; }
   .cde-prev-r { margin-left: auto; }
@@ -1892,7 +1892,7 @@ html[data-theme="light"] .app #ab-messages:not(.amber) { color: var(--ms-ink); }
 .un-t { min-width: 0; display: block; }
 .un-t b { display: block; font-size: 19px; line-height: 26px; font-weight: 700; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .un-t small { display: block; font-size: 15px; line-height: 21px; font-weight: 400; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* ===== 2026-11-29 Claude：字体、按钮和用法复查 ===== */
+/* 11-29 字体、按钮和用法复查 */
 .wp-hwind { white-space: normal; text-align: center; font-size: 15px; line-height: 17px; max-width: 72px; }
 .wp-pol small { font-size: 15px; }
 .tr-mini { display: inline-flex; align-items: center; gap: 6px; }
@@ -2162,6 +2162,7 @@ html[data-theme="light"] .s-med-bar.pend em { color: #faf8f4; }
 </style>
 <link rel="stylesheet" href="/study_tools.css">
 <link rel="stylesheet" href="/ha_panel.css">
+<link rel="stylesheet" href="/ha_faces.css">
 <link rel="stylesheet" href="/ha_cards.css">
 <link rel="stylesheet" href="/ha_features.css">
 <style id="claude-r24">
@@ -3402,7 +3403,7 @@ function tickClock() {
   }
 }
 
-/* ---------- calendar: swipe carousel [prev | current | next] ---------- */
+/* calendar: swipe carousel [prev | current | next] */
 // The track follows the finger 1:1; on release it glides to the neighbour month (distance or
 // flick speed decides), otherwise springs back. Neighbour months are prefetched, so the next
 // month is already drawn while it slides in. Only a CSS transform moves (composited layer).
@@ -7986,7 +7987,7 @@ const spWakeStep = dv => {
 });
 $('spTry').onclick = () => { if (sleepNow()) stopSleepSession(); else spPreview(!spPreviewNow()); };
 
-/* ---------- side card + message state declarations ---------- */
+/* side card + message state declarations */
 let sideSig = '', sideInboxSig = '', sideMsgId = null;
 let msgCache = null, msgStateKey = '', msgFetchPromise = null, lastUnreadCount = null;
 let scrRecOn = false, scrRecStart = 0, scrRecT = 0, scrRecBusy = false, scrPlayTimer = 0, scrPlayId = '';
@@ -12796,6 +12797,7 @@ post({ ready: true });
 <script src="/ha_recipes.js" defer></script>
 <script src="/ha_model.js" defer></script>
 <script src="/ha_features.js" defer></script>
+<script src="/ha_faces.js" defer></script>
 <script src="/ha_cards.js" defer></script>
 <script src="/ha_panel.js" defer></script>
 <script>

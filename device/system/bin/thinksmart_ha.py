@@ -1545,6 +1545,8 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
             cursor = ha.snapshots.cursor
             force = request.query.get('force') == '1'
             st = await io_runner(lambda: ha.get_status(force=force))
+            if st.get('connected'):
+                feed.answered()
             # A slow reply for a previous server or selection must never reopen its controls.
             en = _enabled()
             if en and panel_revision(state_dir) == rev:
@@ -1688,8 +1690,8 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
 
     features.register(app, ha, lambda: load_config(state_dir), _enabled, lambda: panel_revision(state_dir),
                       _check_resolved_host_safe, io_runner, body_of)
-    for asset in ('ha_recipes.js', 'ha_model.js', 'ha_features.js', 'ha_cards.js', 'ha_panel.js',
-                  'ha_features.css', 'ha_cards.css', 'ha_panel.css'):
+    for asset in ('ha_recipes.js', 'ha_model.js', 'ha_features.js', 'ha_faces.js', 'ha_cards.js',
+                  'ha_panel.js', 'ha_features.css', 'ha_faces.css', 'ha_cards.css', 'ha_panel.css'):
         app.router.add_get('/' + asset, static_file(asset, 'text/css' if asset.endswith('.css') else 'application/javascript'))
     app.router.add_get('/api/home/ha/status', get_status)
     app.router.add_post('/api/home/ha/call', post_call)

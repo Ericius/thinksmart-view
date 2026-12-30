@@ -91,6 +91,17 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     if(value!==undefined) expected.option=value;
     return check(el(selector(key)).nth(i),expected,confirm);
   }
+  // Harmless values that can be taken back follow the finger: letting go sends them, moving sends nothing.
+  async function live(key,id,value,sent={option:value},box='[data-editor="'+key+'"]',i=0) {
+    const input=el('#hcContent '+box+' input').nth(i);
+    assert.equal(await el('#hcContent '+box+' button[data-fx="'+key+'"]:not([data-fv])').count(),0);
+    await input.evaluate((n,v)=>{n.value=String(v);n.dispatchEvent(new Event('input',{bubbles:true}));},value);
+    assert.equal(writes.length,0);
+    await input.dispatchEvent('change');
+    for(let t=0;!writes.length&&t<40;t++) await p.waitForTimeout(50);
+    await idle();
+    assert.deepEqual(writes.splice(0),[{entity_id:id,action:key,...sent}]);
+  }
   async function shot(name) {
     const bad=await el('#hcContent').evaluate(n=>{
       const bounds=n.getBoundingClientRect(), issues=[];
@@ -115,16 +126,13 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     assert.equal(await el('#haGrid>.ha-unit').count(),6);
     await detail('light.l');
     await shot('灯光调色');
-    await edit('light_kelvin',4100);
-    await action('light_kelvin','light.l',4100);
-    await edit('light_rgb',120);await edit('light_rgb',100,1);
-    await check(el('[data-editor=light_rgb] button[data-fx]'),{entity_id:'light.l',action:'light_rgb',option:[0,255,0]});
+    await live('light_kelvin','light.l',4100);
+    await live('light_rgb','light.l',120,{option:[0,255,0]});
     await action('light_effect','light.l','电影',1);
     await close();
     await detail('cover.c');
-    await edit('cover_position',75);
-    await action('cover_position','cover.c',75);
-    await action('cover_tilt','cover.c',20);
+    await live('cover_position','cover.c',75);
+    await live('cover_tilt','cover.c',35);
     await close();
     await detail('climate.ac');
     await shot('区间温控');
@@ -134,7 +142,7 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     await action('climate_range','climate.ac',[69.5,77]);
     await action('climate_preset','climate.ac','eco');
     await action('climate_swing_h','climate.ac','right',1);
-    await action('climate_humidity','climate.ac',45);
+    await live('climate_humidity','climate.ac',50);
     await close();
     await detail('fan.f');
     await shot('风扇');
@@ -144,9 +152,8 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     await close();
     await detail('media_player.tv');
     await shot('媒体遥控');
-    await edit('media_seek',120);
-    await action('media_seek','media_player.tv',120);
-    await action('media_volume','media_player.tv',0.28);
+    await live('media_seek','media_player.tv',120);
+    await live('media_volume','media_player.tv',40,{option:0.4});
     await action('media_mute','media_player.tv',true);
     await action('media_next','media_player.tv');
     await action('media_previous','media_player.tv');
@@ -188,8 +195,11 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     assert.equal(await el('#hcContent [data-fx],#hcContent [data-command]').count(),0);
     await close();
     await detail('cover.gate');
+    // A door is not a curtain: it asks first, and there is nothing to confirm until something was moved.
+    assert(await el(selector('cover_position')).isDisabled());
+    await edit('cover_position',50);
     await tap(selector('cover_position'));
-    assert.match(await el('#haQuestion').innerText(),/35%/);
+    assert.match(await el('#haQuestion').innerText(),/50%/);
     await tap('#haCancel');
     assert.equal(writes.length,0);
     await close();
@@ -202,23 +212,21 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     await next();
     await detail('light.strip');
     await shot('多路灯光');
-    await check(el('[data-unit="light.aux"] [data-fx=brightness]'),{entity_id:'light.aux',action:'set_brightness',brightness_pct:59});
+    await live('brightness','light.aux',45,{action:'set_brightness',brightness_pct:45},'[data-unit="light.aux"] [data-editor=brightness]');
     await close();
     await detail('input_select.mode');
     await tap('#hcContent summary');
     await action('input_select_value','input_select.mode','夜间',1,true);
     await close();
     await detail('input_number.num');
-    await action('input_number_value','input_number.num',20,0,true);
+    assert(await el(selector('input_number_value')).isDisabled());
+    await edit('input_number_value',25);
+    await action('input_number_value','input_number.num',25,0,true);
     await close();
     await detail('light.off');
     assert.equal(await el('#hcContent output').allInnerTexts().then(xs=>xs.filter(x=>x==='待设置').length),2);
     assert.match(await el('.hf-hint').innerText(),/会开灯/);
-    assert(await el(selector('brightness')).isDisabled());
-    assert(await el(selector('light_kelvin')).isDisabled());
-    await edit('light_kelvin',3450);
-    assert(await el(selector('brightness')).isDisabled());
-    await action('light_kelvin','light.off',3450);
+    await live('light_kelvin','light.off',3450);
     await close();
     await detail('humidifier.hm');
     await action('humidifier_mode','humidifier.hm','sleep',1);

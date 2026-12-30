@@ -50,7 +50,8 @@ module.exports = async function checkHaLayout(browser, openPage) {
       if(bar.scrollWidth>bar.clientWidth+1)out.push('filter overflow');
       for(const card of b.querySelectorAll('.ha-unit')){
         const r=card.getBoundingClientRect();
-        for(const el of card.querySelectorAll('button,input,.hc-metrics,.hc-spectrum,.hc-temps')){
+        for(const el of card.querySelectorAll('button,input,.hc-face,.hc-metrics,.hc-modes,.hc-dim,.hc-chans')){
+          if(!el.getClientRects().length) continue;
           const q=el.getBoundingClientRect();
           if (q.left<r.left-1||q.right>r.right+1||q.top<r.top-1||q.bottom>r.bottom+1 ||
               el.tagName==='BUTTON' && q.height<43) out.push([card.dataset.unit,el.className,q.width,q.height]);
@@ -75,13 +76,16 @@ module.exports = async function checkHaLayout(browser, openPage) {
     await idle();
     await tap('[data-filter="全部"]');
     assert.equal(await at('.hc-warning').count(),1);
-    assert.match(await at('.hc-warning .hc-metrics').innerText(),/检测到烟雾/);
+    assert.match(await at('.hc-warning .hc-face').innerText(),/检测到烟雾/);
     assert.match(await at('[data-kind="contact"]').innerText(),/已关闭/);
     assert.equal(await at('[data-kind="energy"]').count(),1);
-    assert.equal(await at('[data-unit="light.m1"] [data-command]').count(),0);
+    // Two circuits: a key for each of them on the card, no switch that would stand for both.
+    assert.equal(await at('#haGrid>[data-unit="light.m1"] .hc-head [data-command]').count(),0);
+    assert.equal(await at('#haGrid>[data-unit="light.m1"] .hc-chan').count(),2);
     assert.equal(await at('[data-kind="media"] .ha-toggle').count(),0);
-    await at('.hc-spectrum').tap();
-    assert(await at('[data-fx="light_kelvin"]').isVisible());
+    const lampFace=at('#haGrid>[data-unit="light.a"] .hc-face');
+    await lampFace.tap();                  // the free area of a card opens the details
+    assert(await at('[data-editor="light_kelvin"] input').isVisible());
     await tap('[data-hc="close"]');
     await tap('[data-filter="需关注"]');
     assert.equal(await at('#haGrid>.ha-unit').count(),2);
@@ -94,14 +98,14 @@ module.exports = async function checkHaLayout(browser, openPage) {
     }
     await tap('[data-filter="type:灯光"]');
     assert.equal(await at('#haGrid>.ha-unit').count(),2);
-    await tap('[data-hc="rooms"]');
+    await tap('[data-hc="types"]');
     assert.equal(await at('#hcContent [data-filter$="阳台"]').count(),2);
-    await tap('[data-filter="room:西区 · 阳台"]');
+    await tap('#hcContent [data-filter="room:西区 · 阳台"]');
     assert.equal(await at('#haGrid .ha-unit').count(),1);
     await tap('[data-filter="全部"]');
-    await swipe(at('.hc-spectrum'),-125,185);
+    await swipe(lampFace,-125,185);
     assert(await at('#haPages button:first-child').isDisabled());
-    await swipe(at('.hc-spectrum'),-125,5);
+    await swipe(lampFace,-125,5);
     assert(await at('#haPages button:last-child').isDisabled());
     assert.equal(await at('#haGrid>.ha-unit').count(),2);
     await swipe(at('.ha-unit').first(),150);
@@ -132,7 +136,7 @@ module.exports = async function checkHaLayout(browser, openPage) {
     assert.equal(await at('#haGrid>.ha-unit').count(),5);
     assert.equal(await at('#haGrid .hc-warning').count(),1);
     await tap('[data-hc=types]');
-    assert.equal(await at('.hc-group-label').count(),2);
+    assert.equal(await at('.hc-group-label').count(),3);      // kinds, quick search, rooms
     await tap('[data-filter="find:电量偏低"]');
     assert.equal(await at('#haGrid>.ha-unit').count(),1);
     assert.match(await at('#haGrid').innerText(),/电量偏低/);

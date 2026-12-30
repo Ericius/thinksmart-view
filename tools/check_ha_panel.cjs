@@ -60,6 +60,11 @@ module.exports = async function checkHaPanel(browser, openPage) {
     await click('[data-command=warmer]');
     await verify({entity_id:'climate.b',action:'set_temperature',temperature:25});
     assert(await at('[data-command=warmer]').isDisabled());
+    // Three quick taps are one wish, shown at once and sent once.
+    for (let i=0;i<3;i++) await at('[data-command=cooler]').evaluate(el=>el.click());
+    assert.match(await at('[data-unit="climate.b"] .hc-face').innerText(),/23\.5/);
+    assert.equal(writes.length,0);
+    await verify({entity_id:'climate.b',action:'set_temperature',temperature:23.5});
     await click('[data-command=fan-100]');
     await verify({entity_id:'fan.e',action:'set_percentage',percentage:100});
     assert.equal(await at('[data-command=fan-100]').getAttribute('aria-pressed'),'true');
@@ -95,8 +100,11 @@ module.exports = async function checkHaPanel(browser, openPage) {
     await click('[data-filter=全部]');
     await click('#haPages button:last-child');
     assert.deepEqual(await ids(),['input_boolean.g','switch.h']);
-    assert(await at('[data-unit="switch.h"] button').isDisabled());
+    assert.match(await at('[data-unit="switch.h"]').innerText(),/设备离线/);
+    assert.equal(await at('[data-unit="switch.h"] [data-command]').count(),0);
     await p.setViewportSize({width:800,height:1280});
+    assert(!await at('#haEdit').isVisible());        // only the favourites can be edited
+    await click('[data-filter=常用]');
     await click('#haEdit');
     await click('[data-unit="climate.b"] [data-order=up]');
     await click('[data-unit="light.d"] [data-order=remove]');

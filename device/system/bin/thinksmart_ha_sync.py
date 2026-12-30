@@ -339,6 +339,7 @@ class ForegroundFeed:
         self._viewers = 0
         self._idle = None
         self._online = False
+        self._proven = None
 
     def _current(self, scope):
         return not self._closed and self._scope == scope and self._revision() == scope
@@ -361,6 +362,7 @@ class ForegroundFeed:
                 if not self._current(scope):
                     return
                 was_online = self._online = True
+                self._proven = scope
                 if isinstance(baseline, dict):
                     self._changed(ids, baseline, cfg)
                 elif ids:
@@ -379,6 +381,17 @@ class ForegroundFeed:
                 self._until = time.monotonic() + (4 if was_online else 60)
                 if was_online and self._current(scope):
                     self._changed(set(cfg['entities']), None, None)
+
+    def _connect(self):
+        if (self._task is None or self._task.done()) and time.monotonic() >= self._until:
+            self._task = asyncio.create_task(self._listen(self._scope))
+
+    def answered(self):
+        """Home Assistant is back: a server that had a live feed need not wait out the long pause."""
+        if self._scope and self._proven == self._scope and self._until - time.monotonic() > 4:
+            self._until = 0
+            if self._viewers and not self._closed:
+                self._connect()
 
     def _stop(self):
         if self._idle:
@@ -422,8 +435,7 @@ class ForegroundFeed:
         if self._idle:
             self._idle.cancel()
             self._idle = None
-        if (self._task is None or self._task.done()) and time.monotonic() >= self._until:
-            self._task = asyncio.create_task(self._listen(scope))
+        self._connect()
         self._viewers += 1
         try:
             try:

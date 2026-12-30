@@ -51,15 +51,11 @@
  #haLayoutStudio .hl-row{gap:3px;padding-inline:5px}
 }
 `;
-  // The screen uses three columns in landscape, two in portrait, and reclaims the empty cell.
-  function span(i,n,lead,portrait) {
+  // The same places as on the screen (ha_faces.css): no gap in a row, never a card larger than its neighbours in it.
+  function span(i,n,portrait) {
     if (n===1) return 6;
-    if (portrait) {
-      if(n===2||i===lead||(lead<0&&((n===3&&!i)||(n===5&&i===4)))) return 6;
-      return 3;
-    }
-    if(lead>=0) return i===lead?4:2;
-    return n===2||n===4||n===5&&i>=3?3:2;
+    if (portrait) return n===2||n===3&&!i||n===5&&i===4?6:3;
+    return n===2||n===4||n===5&&i>2?3:2;
   }
   function mount(root,s,esc,dirty,jump){
     const box=root.querySelector('#haLayoutStudio');
@@ -79,14 +75,12 @@
       const total=Math.max(1,Math.ceil(list.length/6));
       page=Math.min(total-1,Math.max(0,page));
       const shown=list.slice(page*6,page*6+6);
-      const solo=cards.length===1||shown.length===1&&!scenes.length;
-      const lead=shown.indexOf(M.chooseLead(shown,solo,scenes.length>0,por));
       const view=(id,text,on)=>`<button type="button" data-hl="${id}" aria-pressed="${on}">${text}</button>`;
       const card=(c,i)=>{
         const status=C.subline(c);
         const kind=c.alert?'attention':c.down?'offline':M.isOn(c)?'active':'';
         const name=esc(c.name);
-        return `<button type="button" data-hl-edit="${esc(c.key)}" class="hl-tile ${kind}" style="grid-column:span ${span(i,shown.length,lead,por)}" aria-label="编辑${name}，${esc(status)}">
+        return `<button type="button" data-hl-edit="${esc(c.key)}" class="hl-tile ${kind}" style="grid-column:span ${span(i,shown.length,por)}" aria-label="编辑${name}，${esc(status)}">
           ${C.iconSvg(c.alert?'warn':c.groupKind)}<b>${name}</b><small>${esc(status)}</small></button>`;
       };
       const step=(op,label,name,id,disabled=false)=>`<button type="button" data-hl="${op}" data-id="${esc(id)}" aria-label="${esc(name)}"${disabled?' disabled':''}>${label}</button>`;

@@ -97,6 +97,8 @@ class TestSshIpqosAndQuietConsole(unittest.TestCase):
             '/usr/local/share/thinksmart-admin/ha_console.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.css': 0o644,
+            '/usr/local/share/thinksmart-home/ha_faces.js': 0o644,
+            '/usr/local/share/thinksmart-home/ha_faces.css': 0o644,
             '/usr/local/share/thinksmart-home/ha_cards.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_recipes.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_features.js': 0o644,
@@ -724,6 +726,8 @@ class TestMcpAndHttpIntegration(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(ha_cli.close)
             self.assertIn(('GET', '/ha_panel.js'), app.router.routes)
             self.assertIn(('GET', '/ha_panel.css'), app.router.routes)
+            self.assertIn(('GET', '/ha_faces.js'), app.router.routes)
+            self.assertIn(('GET', '/ha_faces.css'), app.router.routes)
             self.assertIn(('GET', '/ha_cards.js'), app.router.routes)
             self.assertIn(('GET', '/ha_recipes.js'), app.router.routes)
             self.assertIn(('GET', '/ha_features.js'), app.router.routes)

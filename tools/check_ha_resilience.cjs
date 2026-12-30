@@ -40,7 +40,7 @@ module.exports=async function(browser, openPage) {
   const el=s=>p.locator('#haPage').locator(s), tap=s=>el(s).tap({timeout:3400});
   const idle=()=>p.waitForFunction(()=>!document.querySelector('#haRefresh:disabled,#haPage [aria-busy=true]'));
   const refresh=async items=>{rows=items;await p.evaluate(()=>window.__tsHaPanel.refresh());await idle();};
-  const details=id=>tap('#haGrid [data-unit="'+id+'"] .hc-head [data-hc=details]');
+  const details=id=>tap('#haGrid>[data-unit="'+id+'"] .hc-head [data-hc=details]');
   const close=()=>tap('#hcSheet [data-hc=close]');
   try{
     await p.waitForFunction(()=>window.__tsHaPanel?.available());
@@ -48,8 +48,10 @@ module.exports=async function(browser, openPage) {
     await el('#haGrid>.ha-unit').first().waitFor();await idle();
     await tap('[data-filter="全部"]');
     await refresh([absent,...full.slice(1)]);
-    const west='#haGrid [data-unit="light.west"]';
-    assert.equal(await el(west+' [data-command]').count(),0,'a channel cannot become master');
+    const west='#haGrid>[data-unit="light.west"]';
+    assert.equal(await el(west+' .hc-head [data-command]').count(),0,'a channel cannot become master');
+    assert(await el(west+' .hc-chan[data-unit="light.west"]').isDisabled());
+    assert(await el(west+' .hc-chan[data-unit="light.east"]').isEnabled());
     assert.match(await el(west).innerText(),/缺少 1 项/);
     await tap('[data-hc=types]');await tap('[data-filter="find:状态缺失"]');
     assert.equal(await el('#haGrid>.ha-unit').count(),1);
@@ -108,7 +110,8 @@ module.exports=async function(browser, openPage) {
     await refresh([ac,{...ac,entity_id:'climate.second',device:{...ac.device,label:'次卧'}},t,target,mode]);
     await details('climate.room');
     assert.equal(await el('#hcContent .hc-panel').count(),2);
-    assert.equal(await el('#hcContent .hc-history').count(),0);
+    // Two units share these sensors: they stand on their own and belong to neither dial.
+    assert.equal(await el('#hcContent .hc-setpoint,#hcContent .hc-panel .hc-history').count(),0);
     assert.equal(await el('#hcContent [data-view=history]').count(),2);
     await close();
     await refresh(Array.from({length:128},(_,i)=>row('sensor.v'+i,'v'+i,'表计 '+i,'电量',String(i),{device_class:'energy'})));
