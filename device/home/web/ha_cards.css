@@ -290,3 +290,38 @@ html[data-home-theme] #haPage .ha-unit.hc.hc-warning { border-color:var(--hc-red
   #haPage .hc .hc-trend { min-height:44px; gap:2px; }
   #haPage .hc-trend small { padding:0 10px; font-size:15px; }
 }
+#haPage .hc-reading .hc-air-unit { font-size:16px; font-weight:400; }
+#haPage .hc-reading:has(.hc-air-value) { grid-template-columns:minmax(0,1fr); }
+#haPage .hc-reading:has(.hc-air-value)>b { padding-inline:5px; }
+#haPage .hc-reading .hc-air-value, #haPage .hc-reading .hc-air-value+small {
+  min-width:0; overflow:hidden; text-overflow:ellipsis;
+}
+#haPage .hc-reading .hc-air-value+small { flex:0 1 auto; padding-inline:8px; margin-left:6px; }
+/* Short viewports keep the two rows of controls, even with a scene rail. */
+@media (orientation:landscape) and (max-height:690px), (orientation:portrait) and (max-height:1120px) {
+  #haPage { --ha-gap:9px; --ha-tap:48px; padding-block:10px; }
+  #haPage #haFilters button { height:46px; }
+  #haPage:not(.only-scenes) .ha-scene { height:70px; }
+  #haPage #haGrid .hc:not(.hero) { padding:10px 14px; gap:5px; }
+  #haPage #haGrid .hc .hc-head [data-hc=details]>svg:first-child { width:44px; height:44px; padding:8px; }
+  #haPage #haGrid .hc .hc-title strong { font-size:22px; -webkit-line-clamp:1; }
+  #haPage #haGrid .hc .hc-title small { font-size:17px; }
+  #haPage #haGrid .hc .hc-head .ha-toggle { height:46px; }
+  #haPage #haGrid .hc>button, #haPage #haGrid .hc .hc-modes button,
+  #haPage #haGrid .hc .hc-picks button { min-height:44px; height:44px; }
+  #haPage #haGrid .hc-lead .hc-target .ha-adjust,
+  #haPage #haGrid .hc-lead .hc-target .ha-adjust button { height:44px; min-height:44px; gap:6px; }
+  #haPage #haGrid .hc-lead .hc-target .ha-adjust button { width:46px; }
+  #haPage #haGrid .hc-reading>b,#haPage #haGrid .hc-lead .ha-adjust b { font-size:30px; height:42px; }
+  #haPage #haGrid .hc-reading { gap:1px; }
+  #haPage #haGrid .hc-reading>span { font-size:17px; line-height:20px; }
+  #haPage #haGrid .hc-reading small { font-size:16px; }
+  #haPage #haGrid .hc.hc-lead:not(.hero) { padding-block:8px; gap:4px; }
+  #haPage #haGrid .hc .hc-meter { gap:4px; }
+  #haPage #haGrid .hc .hc-meter span { font-size:17px; }
+  #haPage #haGrid .hc .hc-meter b { font-size:26px; }
+  #haPage:has(#haScenes:not([hidden])) #haGrid .hc:has(.hc-metrics+button) { padding-block:9px; gap:4px; }
+  #haPage #haGrid .hc .hc-branches .hc-meter { gap:2px; }
+  #haPage #haGrid .hc .hc-branches .hc-meter b { font-size:22px; }
+  #haPage #haGrid .hc .hc-trend { gap:2px; }
+}

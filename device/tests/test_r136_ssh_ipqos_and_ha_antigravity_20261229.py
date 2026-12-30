@@ -87,6 +87,7 @@ class TestSshIpqosAndQuietConsole(unittest.TestCase):
             '/usr/local/bin/thinksmart_ha.py': 0o644,
             '/usr/local/bin/thinksmart_ha_catalog.py': 0o644,
             '/usr/local/bin/thinksmart_ha_features.py': 0o644,
+            '/usr/local/bin/thinksmart_ha_sync.py': 0o644,
             '/usr/local/bin/thinksmart_ha_web.py': 0o644,
             '/usr/local/share/thinksmart-home/ha_model.js': 0o644,
             '/usr/local/share/thinksmart-admin/ha_picker.js': 0o644,

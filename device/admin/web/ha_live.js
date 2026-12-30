@@ -32,10 +32,16 @@
     return `确认执行「${name}」${verb&&verb!==name?' · '+verb:''}？`;
   }
   function mount(root,s,{active,api,toast,sync,paint,redraw,view,picker,load}) {
-    let timer=0,poll=null,needsRefresh=false,failures=0;
+    let timer=0,poll=null,needsRefresh=false,failures=0,command=0;
     const shown=()=>active()&&s.tab==='console'&&!document.hidden&&root.getClientRects().length>0;
     const ready=()=>s.loaded&&s.enabled&&s.url&&s.tokenSet&&s.savedEntities.size&&!s.dirty&&!s.rawDirty&&!s.clearToken;
     const busy=()=>s.busy||view.interacting();
+    const updates=M.followChanges({
+      request:(cursor,signal)=>api('api/ha?watch='+cursor,{signal,timeout:15000,noEtag:true}),
+      active:()=>shown()&&ready(),
+      busy:()=>!!poll||busy(),
+      refresh:()=>refresh(true,true)
+    });
     const age=()=>Math.max(performance.now()-(s.received??0),Date.now()-(s.receivedWall??Date.now()));
     const expired=()=>!s.liveConnected||age()>=20000;
     function guard(){
@@ -54,7 +60,12 @@
         refresh(true);
       },ms);
     }
-    function stop(){
+    function stop(leave=true){
+      if (leave) {
+        updates.stop();
+        // A server without a live feed can change even during a short tab switch.
+        if (s.loaded && ready()) needsRefresh=true;
+      }
       clearTimeout(timer);
       if (poll && s.busy==='live') { s.busy=''; sync(); }
       poll?.abort();
@@ -62,6 +73,7 @@
     }
     function kick(){
       if (!shown()||!ready()) return stop();
+      updates.start();
       if (!s.busy) guard();
       if (busy()) return later(1500);
       if (expired()||needsRefresh) return refresh(true);
@@ -72,7 +84,7 @@
       s.liveError=msg||'连接中断，已暂停控制。';
       failures=Math.min(failures+1,3);
     }
-    async function refresh(quiet=false) {
+    async function refresh(quiet=false, fromChange=false) {
       if (!active()||!ready()||s.busy||poll) return;
       if (quiet&&!shown()) return;
       clearTimeout(timer);
@@ -84,7 +96,7 @@
         sync();view.render();
       }
       try {
-        const j=await api('api/ha?refresh=1',{signal:controller.signal,timeout:28000});
+        const j=await api('api/ha?refresh='+(fromChange?'sync':'1'),{signal:controller.signal,timeout:28000});
         if (!active()||poll!==controller||s.dirty||s.rawDirty) return;
         if (typeof j.enabled!=='boolean'||typeof j.url!=='string'||!Array.isArray(j.entities))
           throw new Error('设备状态不完整，请重新读取。');
@@ -98,6 +110,7 @@
         if (quiet&&busy()) {needsRefresh=true;return;}
         needsRefresh=false;
         receive(s,j.status);
+        updates.seen(j.watch);
         if (s.liveConnected) failures=0;
         else fail(s.liveError||'未能确认设备状态，已暂停控制。');
         if (!quiet) toast(s.liveConnected?'已刷新设备状态':s.liveError);
@@ -110,31 +123,38 @@
           poll=null;
           if (!quiet) s.busy='';
           if (!s.dirty&&!s.rawDirty&&(!quiet||!busy()||!s.liveConnected)){
-            sync();view.render();
+            sync();view.render(quiet);
             if (!quiet||s.tab==='layout') paint();
           }
           if (reloadAfter) {reloadAfter=false;needsRefresh=false;load();}
-          else later(needsRefresh?1600:20000*Math.max(1,failures));
+          else later(needsRefresh?1600:!s.liveConnected?Math.min(30000,4000*2**Math.max(0,failures-1)):20000);
         }
       }
     }
     async function send(payload,hint){
       const eid=payload.entity_id,e=s.liveById[eid];
       if (age()>=45000) {guard();kick();return false;}
-      if (!active()||!shown()||!ready()||s.busy||!e||!window.tsHaControls.available(s,e)) return false;
+      const allowed=()=>shown()&&ready()&&e&&s.liveById[eid]===e&&window.tsHaControls.available(s,e,payload.action);
+      if (!allowed()) return false;
       if (root.querySelector('#haTokInp').value||normalUrl(root.querySelector('#haUrlInp').value)!==normalUrl(s.url)) return false;
       const q=confirmMessage(e,payload,hint);
+      const before=performance.now();
       if (q&&!window.confirm(q)) return false;
+      if (q&&performance.now()-before>=30000) {toast('确认已过期，请重新操作');needsRefresh=true;kick();return false;}
       if (age()>=45000) {guard();kick();return false;}
-      if (!shown()||!ready()||s.busy||s.liveById[eid]!==e) return false;
-      stop();
+      if (!allowed()) return false;
+      stop(false);
+      const ticket=++command;
+      s.stoppable=M.stoppable(e,payload.action)?eid:'';
       s.busy='control';
       view.clearTyping();
       sync();view.render();
       try {
-        const body=s.revision?{...payload,revision:s.revision}:payload;
+        const body={...payload};
+        if (s.revision) body.revision=s.revision;
+        if (q&&updates.supported()) body.expected=M.confirmState(e);
         const j=await api('api/ha/call',{method:'POST',json:body,timeout:28000});
-        if (!active()) return false;
+        if (!active()||ticket!==command) return false;
         if (j.status) receive(s,j.status);
         if (j.entity?.entity_id===eid){
           const row=s.liveById[eid]={...s.liveById[eid],...j.entity};
@@ -149,18 +169,20 @@
         needsRefresh=true;
         return true;
       } catch(err){
-        if (active()) {
+        if (active()&&ticket===command) {
           fail('未确认操作结果，正在核对状态。');
           needsRefresh=true;
           toast(err.message||'操作失败');
         }
         return false;
       } finally {
-        if (active()) {
+        if (active()&&ticket===command) {
+          s.stoppable='';
           s.busy='';
           sync();view.render();
           if (s.tab==='layout') paint();
           if (s.tab==='pick') redraw();
+          updates.start();
           later(e.domain==='cover'?2200:1050);
         }
       }
@@ -179,7 +201,7 @@
       document.removeEventListener('visibilitychange',switchPage);
       window.removeEventListener('pageshow',switchPage);
     }
-    return {send,refresh,kick,stop,destroy,receive:status=>receive(s,status)};
+    return {send,refresh,kick,stop,destroy,receive:(status,cursor)=>{receive(s,status);updates.seen(cursor);}};
   }
   window.tsHaLive={mount};
 })();

@@ -1,4 +1,4 @@
-// 桌面端离线回归。需 Node、Playwright（含 WebKit）和 Python 3。
+// 桌面端离线回归。需 Node、Playwright（含 WebKit）和 Python 3（含 aiohttp）。
 // node tools/check_home_themes.cjs  或  BROWSER=chromium node tools/check_home_themes.cjs
 'use strict';
 const assert = require('node:assert/strict');
@@ -1023,6 +1023,7 @@ async function checkStore(browser, width) {
     await require('./check_ha_resilience.cjs')(browser, openPage);
     await require('./check_ha_features.cjs')(browser, openPage);
     await require('./check_ha_console.cjs')(browser, openPage);
+    await require('./check_ha_sync.cjs')(browser, openPage);
     await checkVistaWake(browser);
     await checkSpectrumLayer(browser);
     for (const width of [390, 1440]) await checkStore(browser, width);

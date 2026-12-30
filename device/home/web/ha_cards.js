@@ -5,7 +5,47 @@
   const unavailable=R.matcher('unavailable'), unknown=R.matcher('unknown');
   const {modes,modeText,titles,number,attrs,tempUnit,setting,raw,isAux,label,cls,lowBattery,trends,
     warning,pack,useful,readout,allowedModes,options,limits,isRange,climateSensors,needsAttention,
-    hasRemote,lightLabels,statusHint}=window.tsHaModel;
+    hasRemote,lightLabels,statusHint,stepped}=window.tsHaModel;
+  const art = {
+    home: `<svg data-scene="home" viewBox="0 0 168 82" fill="none" aria-hidden="true">
+      <circle cx="106" cy="31" r="22" fill="#ffdf91"/>
+      <path d="M0 66Q41 34 74 50T141 38L170 28V85H0Z" fill="#dba578"/>
+      <path d="M44 82L87 53L116 49L166 31L173 85Z" fill="#b97d5e"/>
+      <path d="M98 70V41L118 23L151 44V70Z" fill="#f5daab"/>
+      <path d="M119 24L151 43V70H119Z" fill="#cc8053"/>
+      <path d="M92 45L117 21H132L159 45H141L117 26L96 45Z" fill="#79453c"/>
+      <path d="M128 47H138V57H128ZM105 48H114V66H105Z" fill="#fcf2bd"/>
+      <path d="M25 83Q51 69 82 70Q103 68 116 65Q138 58 168 67V85Z" fill="#84604c"/>
+      <path d="M76 67L85 38L93 67ZM144 71L154 31L164 71Z" fill="#626551"/>
+    </svg>`,
+    away: `<svg data-scene="away" viewBox="0 0 168 82" fill="none" aria-hidden="true">
+      <circle cx="124" cy="27" r="17" fill="#ffe2a0"/>
+      <path d="M65 23h27m-15-5h12m50 8h18" stroke="#d5f5ed" stroke-width="3" stroke-linecap="round"/>
+      <path d="M0 78L72 32l23 13 14-7 18 8 26-15 20 7v45H0Z" fill="#84bfb8"/>
+      <path d="M17 82Q84 32 132 49L168 40V82Z" fill="#48978d"/>
+      <path d="M102 49Q137 54 115 60T106 83H65Q67 71 100 62T102 49Z" fill="#ffe1aa"/>
+      <path d="M48 76l14-37 14 37Zm17-4 8-20 9 20Zm73-3 12-36 12 36Zm-17 12 14-31 14 31Z" fill="#205859"/>
+      <path d="M98 80Q143 63 170 66V83H98Z" fill="#256862"/>
+    </svg>`,
+    movie: `<svg data-scene="movie" viewBox="0 0 168 82" fill="none" aria-hidden="true">
+      <path d="M165 9L67 32V48L165 72Z" fill="#dcdaf5" opacity=".34"/>
+      <path d="M81 11L151 15L146 64L76 60Z" fill="#fff" opacity=".24"/>
+      <rect x="78" y="14" width="73" height="49" rx="7" fill="#465681"/>
+      <rect x="82" y="18" width="65" height="41" rx="4" fill="#bfc6ee"/>
+      <path d="M110 29Q110 27 112 28L127 37Q129 38 127 39L112 48Q110 49 110 47Z" fill="#545793"/>
+      <path d="M99 67H130" stroke="#485780" stroke-width="3" stroke-linecap="round"/>
+      <path d="M40 82Q43 69 63 69H72Q87 69 87 80Q87 71 100 71H116Q126 71 127 80Q128 67 139 67H164Q173 67 177 82Z" fill="#525985"/>
+      <path d="M56 23V31M52 27H60M157 9V16M154 12H160" stroke="#fefbdf" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>`,
+    night: `<svg data-scene="night" viewBox="0 0 168 82" fill="none" aria-hidden="true">
+      <path d="M123 11A19 19 0 1 0 141 35A18 18 0 0 1 123 11" fill="#f3f3cc"/>
+      <path d="M0 82L65 45L83 51L106 40L127 51L168 33V82Z" fill="#719eb0"/>
+      <path d="M46 82L72 62L107 57L128 67L147 58L168 41V82Z" fill="#386583"/>
+      <path d="M59 82L69 47L79 82ZM71 82L83 62L93 82ZM140 82L154 40L169 82Z" fill="#284967"/>
+      <path d="M77 17V25M73 21H81M148 12V17M145 14H151M94 32V37M91 34H97" stroke="#e5f7fb" stroke-width="1.65" stroke-linecap="round"/>
+      <g fill="#f5fdfb"><circle cx="54" cy="35" r="1.5"/><circle cx="99" cy="9" r="1.3"/><circle cx="142" cy="45" r="1.3"/></g>
+    </svg>`,
+  };
   function action(e,op) {
     const d=e.domain;
     if (d==='climate' && op.startsWith('mode:')) {
@@ -23,8 +63,8 @@
     if (d==='vacuum' && ['pause','stop','turn_on','turn_off'].includes(op)) return {action:op};
     if (['water_heater','humidifier'].includes(d) && ['less','more'].includes(op) && e.state!=='off') {
       const {lo,hi,step,value}=limits(e);
-      const rawN=Number(value)+(op==='more'?step:-step);
-      const n=d==='humidifier'?Math.round(rawN):Math.round(rawN*10)/10;
+      const rawN=stepped(value,op==='more'?step:-step);
+      const n=d==='humidifier'?Math.round(rawN):rawN;
       if (number(value) && n>=lo && n<=hi) return d==='humidifier'?{action:'set_humidity',option:n}:{action:'set_temperature',temperature:n};
     }
     return null;
@@ -72,7 +112,7 @@
     const unit=e=>`data-unit="${esc(e.entity_id)}"`;
     function toggle(e,name) {
       if (setting(e)||!e.controllable||['button','cover','vacuum','script','automation'].includes(e.domain)) return '';
-      const on=e.domain==='media_player'? !['off','standby','unknown','unavailable'].includes(e.state):isOn(e);
+      const on=isOn(e);
       if (e.domain==='media_player' && (attrs(e).supported_features==null || !supports(e,on?256:128) || ['playing','paused'].includes(e.state))) return '';
       return `<button class="ha-toggle" role="switch" data-command="${e.domain==='media_player'?(on?'media_off':'media_on'):'main'}" aria-checked="${on}" aria-label="${esc((on?'关闭':'开启')+name)}"${stop(e)}><i></i></button>`;
     }
@@ -80,7 +120,7 @@
       const {value:v,step,lo,hi}=limits(e);
       if (!number(v)) return '';
       const off=e.state==='off', h=e.domain==='humidifier';
-      const down=Math.round((Number(v)-step)*10)/10, up=Math.round((Number(v)+step)*10)/10;
+      const down=stepped(v,-step), up=stepped(v,step);
       return `<div class="ha-adjust">${cmd(e,'less',icons.minus,off||down<lo,null,h?'降低湿度':'降低水温')}<b>${esc(v)}${h?'%':tempUnit(e)}</b>${cmd(e,'more',icons.add,off||up>hi,null,h?'提高湿度':'提高水温')}</div>`;
     }
     function metric(e,small=false) {
@@ -136,16 +176,21 @@
         const inner=`<span>${name}</span><b>${text}</b>`;
         if (!sensor || !trends(sensor)) return `<div class="hc-reading">${inner}</div>`;
         const link=detail ? `${unit(sensor)} data-view="history"` : `data-hc="trend" data-sensor="${esc(sensor.entity_id)}"`;
-        return `<button class="hc-reading hc-history" ${link} aria-label="${esc(name+' '+readout(sensor)+'，查看趋势')}"${online()?'':' disabled'}>
+        return `<button class="hc-reading hc-history" ${link} aria-label="${esc((sensor===pm?'PM2.5':name)+' '+readout(sensor)+'，查看趋势')}"${online()?'':' disabled'}>
           <span>${name} ${glyph('trend')}</span><b>${text}</b></button>`;
       };
       const presetText=modeText(a.preset_mode);
       const preset=detail && R.suggestions(e).has('preset_modes') && a.preset_mode && !off
         ? '<div class="hc-compact">当前预设 · '+esc(presetText)+'</div>':'';
+      // Separate the unit from the large digits so a reading and its grade fit together.
+      const air=pm?readout(pm):'';
+      const parts=air.match(/^([+-]?\d+(?:\.\d+)?)\s*([μµu]g\/m[³3])$/i);
+      const pmTitle='PM2.5'+(parts?' <span class="hc-air-unit">'+esc(parts[2])+'</span>':'');
+      const pmValue='<span class="hc-air-value">'+esc(parts?parts[1]:air)+'</span>';
       let html=face+preset+`<div class="hc-temps">
         ${current?field('室内温度',esc(current),indoor):''}
         ${adjust?'<div class="hc-reading hc-target">'+(face?'':'<span>设定温度</span>')+'<div class="ha-adjust">'+adjust+'</div></div>':''}
-        ${pm||grade?field('PM2.5',(pm?esc(readout(pm)):'')+(grade?'<small>'+esc(readout(grade))+'</small>':''),pm):''}
+        ${pm||grade?field(pmTitle,pmValue+(grade?'<small>'+esc(readout(grade))+'</small>':''),pm):''}
       </div>`;
       if (modesShown.length) html+=`<div class="hc-modes hc-symbols">${modesShown.map(m=>cmd(e,'mode:'+m,modeSymbol(m)+modes[m],false,e.state===m,modes[m])).join('')}</div>`;
       const pick=(k,title,ic)=>options(e,k).length?launch(k,`${glyph(ic)}${title}<b>${off?'—':esc(modeText(a[k])||'选择')}</b>${icons.next}`,title,off||busyNow):'';
@@ -487,7 +532,7 @@
           const rows=choices.map(([k,items])=>{
             const name=k.slice(5), first=items[0];
             const kind=areas?'floor':prefix==='find:'?smart[name][0]:first?.groupKind||first?.icon_kind||'sensor';
-            const n=items.filter(isOn).length, issues=items.filter(x=>x.alert||x.missing||x.unavailable||x.down).length;
+            const n=items.filter(isOn).length, issues=items.filter(needsAttention).length;
             const note=areas?[items.length+' 台',n?n+' 台开启':'',issues?issues+' 台需关注':''].filter(Boolean).join(' · '):'';
             return `<button data-filter="${esc(k)}" aria-pressed="${k===active}">${glyph(kind)}
               <span>${esc(name)}${note?'<small>'+esc(note)+'</small>':''}</span>${areas?icons.next:'<small>'+items.length+'</small>'}</button>`;
@@ -527,7 +572,7 @@
       veil.querySelector('button').focus({preventScroll:true});
     }
     veil.addEventListener('click',ev=>{if (ev.target===veil)hide();});
-    return {pack,classify,browse,action:(e,k)=>k.startsWith('fx:')?fx.action(e,k):action(e,k),draw,chooseLead,filters,show,refresh,hide,
+    return {art,pack,classify,browse,action:(e,k)=>k.startsWith('fx:')?fx.action(e,k):action(e,k),draw,chooseLead,filters,show,refresh,hide,
       local:fx.local,clearEdited:fx.clearEdited,op:fx.op,stopView:fx.stop,scope:()=>sheet?veil:null};
   };
 })();

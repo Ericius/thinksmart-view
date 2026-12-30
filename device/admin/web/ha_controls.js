@@ -10,8 +10,9 @@
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
   const offOnly=new Set(['climate','media_player','fan','humidifier']);
   const passive=new Set(['alarm_control_panel','camera','lock','valve']);
-  function available(s,e){
-    return !!(s.enabled && s.liveConnected && !s.busy && !s.dirty && !s.rawDirty && !s.clearToken &&
+  function available(s,e,op){
+    const interrupt=s.busy==='control' && op==='stop' && s.stoppable===e.entity_id && e.domain==='cover';
+    return !!(s.enabled && s.liveConnected && (!s.busy||interrupt) && !s.dirty && !s.rawDirty && !s.clearToken &&
       s.savedEntities.has(e.entity_id) && e.controllable && !e.unavailable && !e.missing &&
       !passive.has(e.domain) && s.liveIds.has(e.entity_id));
   }
@@ -29,7 +30,7 @@
       const d=e.domain;
       if (!e.controllable || passive.has(d) || setting(e) || ['button','cover','vacuum','script','scene'].includes(d)) return '';
       const media=d==='media_player';
-      const on=media?!['off','standby','unknown','unavailable'].includes(e.state):!!e.is_on;
+      const on=M.isOn(e);
       if (media && (attrs(e).supported_features==null || !supports(e,on?256:128))) return '';
       const verb=on?'关闭':'开启';
       return `<button type="button" class="plg-sw${on?' on':''}" role="switch" aria-checked="${on}" aria-label="${esc(verb+name)}" ${target(e,on?'turn_off':'turn_on')}${dis(!available(s,e))}></button>`;
@@ -47,7 +48,7 @@
     }
     function adjust(e,k,txt,val,lo,hi,step,unit,off) {
       if (!num(val) || !num(lo) || !num(hi) || lo>=hi || !num(step) || step<=0) return '';
-      const down=+(Number(val)-step).toFixed(8),up=+(Number(val)+step).toFixed(8);
+      const down=M.stepped(val,-step),up=M.stepped(val,step);
       return `<div class="hc-step">${key(e,k,'−',off||down<lo||down>hi,down,null,'降低'+txt)}
         <b><small>${esc(txt)}</small>${esc(val)}${esc(unit)}</b>
         ${key(e,k,'＋',off||up>hi||up<lo,up,null,'提高'+txt)}</div>`;
@@ -104,7 +105,7 @@
         const moving=['opening','closing'].includes(e.state);
         return (pos!=null?`<div class="hc-prog-wrap"><div class="hc-prog-lbl"><span>开合度</span><b>${pos}%</b></div><div class="hc-prog"><i style="width:${pos}%"></i></div></div>`:'')+
           chips((supports(e,1)?key(e,'turn_on','打开',off||e.state==='opening'||(!moving&&pos===100)):'')+
-            (supports(e,8)?key(e,'stop','停止',off):'')+
+            (supports(e,8)?key(e,'stop','停止',!available(s,e,'stop')):'')+
             (supports(e,2)?key(e,'turn_off','关闭',off||e.state==='closing'||(!moving&&pos===0)):''));
       }
       if (d==='fan') {

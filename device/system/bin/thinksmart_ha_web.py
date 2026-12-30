@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -121,9 +122,19 @@ def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, jso
         except (aiohttp.ClientError, ValueError, AttributeError):
             raise api_error_cls('主页服务暂时不可用，请稍后重试', 502) from None
 
+    async def read_settings(req):
+        suffix = ''
+        if 'watch' in req.query:
+            cursor = req.query['watch']
+            if not 1 <= len(cursor) <= 24 or not cursor.isascii() or not cursor.isdecimal():
+                raise web.HTTPBadRequest()
+            suffix = '?watch=' + cursor
+        elif req.query.get('refresh') in ('1', 'sync'):
+            suffix = '?refresh=' + req.query['refresh']
+        return await _proxy(req, '/api/home/ha/settings' + suffix)
+
     app.router.add_get('/admin/ha_admin.js', ha_admin_js)
-    app.router.add_get('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings' + ('?refresh=1' if req.query.get('refresh') == '1' else '')))
-    app.router.add_post('/admin/api/ha', lambda req: _proxy(req, '/api/home/ha/settings', 131072))
-    app.router.add_post('/admin/api/ha/discover', lambda req: _proxy(req, '/api/home/ha/discover', 8192))
-    app.router.add_post('/admin/api/ha/call', lambda req: _proxy(req, '/api/home/ha/call', 4096))
-    app.router.add_post('/admin/api/ha/voice', lambda req: _proxy(req, '/api/home/ha/voice', 4096))
+    app.router.add_get('/admin/api/ha', read_settings)
+    for suffix, limit in (('', 131072), ('/discover', 8192), ('/call', 4096), ('/voice', 4096)):
+        target = '/api/home/ha' + (suffix or '/settings')
+        app.router.add_post('/admin/api/ha' + suffix, partial(_proxy, target_path=target, max_bytes=limit))

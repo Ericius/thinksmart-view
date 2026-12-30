@@ -92,6 +92,12 @@ module.exports=async function checkHaConsole(browser,openPage){
     assert.equal(await ctrl('button.unsafe','press').count(),0);
     assert.match(await card('d:door').innerText(),/状态未知/);
     assert.equal(await card('d:door').locator('[data-hc-act]').count(),0);
+    await $('[data-hc-flt=need]').click();
+    assert(await card('d:door').isVisible());
+    assert.doesNotMatch(await card('d:door').innerText(),/离线/);
+    await $('[data-hc-flt=all]').click();
+    assert(await p.evaluate(()=>['playing','paused','idle'].every(state=>
+      tsHaModel.isOn({state,domain:'media_player',controllable:true,is_on:false}))));
     assert.match(await card('d:led').innerText(),/客厅/);
     assert.match(await card('d:led2').innerText(),/书房/);
     assert.equal(await card('d:plugs').locator('.hc-hd [role=switch]').count(),0);
@@ -126,7 +132,11 @@ module.exports=async function checkHaConsole(browser,openPage){
     assert.equal(writes.length,count);
     await pair.first().fill('20.5');
     await expectWrite(()=>ctrl('climate.dual','climate_range').click(),{entity_id:'climate.dual',action:'climate_range',option:[20.5,27]});
-    for (const w of [320,390,820,1440]) await width(w);
+    for (const w of [320,390,820,1440]) {
+      await width(w);
+      assert(await $('#hcType').evaluate(el=>el.getBoundingClientRect().height>=44),'type filter too short');
+      assert(await select.evaluate(el=>el.getBoundingClientRect().height>=44),'option picker too short');
+    }
     await $('#hcSearch').fill('书房 插孔7');
     assert.equal(await $('#hcAdminGrid article:visible').count(),1);
     await $('#hcSearch').fill('');

@@ -27,6 +27,7 @@ from typing import Any
 
 import thinksmart_ha_catalog as catalog
 import thinksmart_ha_features as features
+from thinksmart_ha_sync import CachedStates, ForegroundFeed
 from thinksmart_ha_web import (LayoutChanged, config_lock, register_admin_routes,
                                register_favorites, with_favorites)
 
@@ -833,64 +834,18 @@ def resolve_entity(
     return None, f'没有找到叫「{q_raw}」的设备。已配置的设备有：{avail}。'
 
 
-class HomeAssistantClient:
+class HomeAssistantClient(CachedStates):
     """Thread-safe Home Assistant REST client with TTL caching and strict entity scoping."""
 
     def __init__(self, state_dir: Path, *, enabled=None, device_cards=False):
         self.state_dir = Path(state_dir)
         self._enabled = enabled
         self._devices = catalog.DeviceIndex() if device_cards else None
-        self._lock = threading.Lock()
-        self._cache_at = 0.0
-        self._cache_cfg_sig: tuple | None = None
-        self._cached_entities: list[dict] = []
-        self._last_connected = False
-        self._last_error = ''
-        self._last_updated = 0
+        super().__init__(lambda: load_config(self.state_dir), _format_entity, CACHE_TTL_SEC)
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='ts-ha')
 
     def close(self) -> None:
         self._pool.shutdown(wait=False)
-
-    def invalidate(self) -> None:
-        with self._lock:
-            self._cache_at = 0.0
-
-    def get_cached_status(self, cfg: dict | None = None) -> dict:
-        """Instant non-blocking status snapshot from memory (used by admin settings GET/POST)."""
-        cur = cfg if isinstance(cfg, dict) else load_config(self.state_dir)
-        url, token, entities, aliases = cur['url'], cur['token'], cur['entities'], cur['aliases']
-        if not url or not token or not entities:
-            return {'connected': False, 'stale': False, 'error': '', 'updated_at': 0, 'entities': []}
-        sig = (url, token, tuple(entities), tuple(sorted(aliases.items())))
-        with self._lock:
-            if self._cache_cfg_sig == sig and self._cached_entities:
-                return {
-                    'connected': self._last_connected,
-                    'stale': not self._last_connected or time.monotonic() - self._cache_at >= CACHE_TTL_SEC,
-                    'error': self._last_error,
-                    'updated_at': self._last_updated,
-                    'entities': [dict(e) for e in self._cached_entities],
-                }
-            if self._cached_entities and self._cache_cfg_sig and self._cache_cfg_sig[:2] == (url, token):
-                by_id = {e['entity_id']: dict(e) for e in self._cached_entities}
-                reordered = []
-                for eid in entities:
-                    if eid in by_id:
-                        ent = by_id[eid]
-                        ent['name'] = (aliases.get(eid) or ent.get('friendly_name') or eid)[:32]
-                        if ent.get('device'):
-                            ent['device'] = {**ent['device'], 'alias': aliases.get(eid) or ''}
-                        reordered.append(ent)
-                if reordered:
-                    return {
-                        'connected': self._last_connected,
-                        'stale': True,
-                        'error': self._last_error,
-                        'updated_at': self._last_updated,
-                        'entities': reordered,
-                    }
-        return {'connected': False, 'stale': False, 'error': '', 'updated_at': 0, 'entities': []}
 
     def _http_json(
         self,
@@ -954,46 +909,15 @@ class HomeAssistantClient:
     def get_status(self, *, force: bool = False) -> dict:
         cfg = load_config(self.state_dir)
         url, token, entities, aliases = cfg['url'], cfg['token'], cfg['entities'], cfg['aliases']
-        if not url or not token:
-            with self._lock:
-                self._cached_entities = []
-                self._cache_cfg_sig = None
-                self._cache_at = 0.0
-                self._last_connected = False
-                self._last_error = ''
-            return {
-                'configured': False,
-                'connected': False,
-                'stale': False,
-                'error': '',
-                'updated_at': 0,
-                'entities': [],
-            }
-        if not entities:
-            with self._lock:
-                self._cached_entities = []
-                self._cache_cfg_sig = None
-                self._cache_at = 0.0
-                self._last_connected = False
-                self._last_error = ''
-            return {
-                'configured': True,
-                'connected': True,
-                'stale': False,
-                'error': '',
-                'updated_at': int(time.time()),
-                'entities': [],
-            }
+        if not url or not token or not entities:
+            return self.clear_status(configured=bool(url and token))
 
         sig = (url, token, tuple(entities), tuple(sorted(aliases.items())))
         now = time.monotonic()
         with self._lock:
-            if (
-                not force
-                and self._cache_cfg_sig == sig
-                and self._cached_entities
-                and (now - self._cache_at) < CACHE_TTL_SEC
-            ):
+            warm = bool(self._cache_cfg_sig == sig and self._cached_entities
+                        and (now - self._cache_at) < CACHE_TTL_SEC)
+            if not force and warm and self.snapshots.cache_valid(sig):
                 return {
                     'configured': True,
                     'connected': self._last_connected,
@@ -1003,6 +927,34 @@ class HomeAssistantClient:
                     'entities': [dict(e) for e in self._cached_entities],
                 }
 
+            task, ticket = self.snapshots.begin(sig)
+            partial = not force and warm and self._last_connected
+        return self.snapshots.resolve(task, ticket, lambda generation, dirty:
+            self._fetch_status(cfg, sig, generation, dirty, partial))
+
+    def _fetch_status(self, cfg, sig, generation, dirty, partial):
+        url, token, entities, aliases = cfg['url'], cfg['token'], cfg['entities'], cfg['aliases']
+        if partial and 0 < len(dirty) <= 3 and len(dirty) < len(entities):
+            # A single dimmer or thermometer update shouldn't download the whole HA instance.
+            try:
+                jobs = [self._pool.submit(self._fetch_one, url, token, eid, aliases)
+                        for eid in dirty if eid in entities]
+                changes = [job.result(timeout=HTTP_TIMEOUT_SEC + 1) for job in jobs]
+            except Exception:
+                changes = []
+            with self._lock:
+                if generation != self.snapshots.generation:
+                    self.snapshots.dirty.update(dirty)
+                    return {'configured': True, **self.get_cached_status(cfg)}
+                if (changes and all(changes) and self._cache_cfg_sig == sig
+                        and time.monotonic() - self._cache_at < CACHE_TTL_SEC):
+                    previous = {row['entity_id']: row for row in self._cached_entities}
+                    if all(r['entity_id'] in previous and not previous[r['entity_id']].get('missing')
+                           and previous[r['entity_id']].get('friendly_name') == r.get('friendly_name')
+                           for r in changes):
+                        for row in changes:
+                            self._patch_cached_entity(cfg, row, observation=True)
+                        return {'configured': True, **self.get_cached_status(cfg, _completed=True)}
         index_job = (self._pool.submit(self._devices.lookup, (url, token), _check_resolved_host_safe)
                      if self._devices and any(x.split('.')[0] not in ('input_boolean', 'scene', 'script', 'person', 'weather', 'automation') for x in entities)
                      else None)
@@ -1092,7 +1044,13 @@ class HomeAssistantClient:
         first_err = next((e for e in errors if e), '')
         ts_now = int(time.time())
         with self._lock:
+            # A command completed (or configuration changed) while this read was on the wire.
+            if generation != self.snapshots.generation:
+                self.snapshots.dirty.update(dirty)
+                return {'configured': True, **self.get_cached_status(cfg)}
             if fresh:
+                if self._cache_cfg_sig == sig and (fresh != self._cached_entities or not self._last_connected):
+                    self.snapshots.changed()
                 self._cached_entities = fresh
                 self._cache_cfg_sig = sig
                 self._cache_at = time.monotonic()
@@ -1108,6 +1066,8 @@ class HomeAssistantClient:
                     'entities': [dict(e) for e in fresh],
                 }
             # Total failure: keep stale cached entities for resilience if same config
+            if self._last_connected:
+                self.snapshots.changed()
             self._last_connected = False
             self._last_error = first_err or 'Home Assistant 无响应'
             self._cache_at = time.monotonic() - (CACHE_TTL_SEC - 4.0)  # retry sooner (4s)
@@ -1156,38 +1116,6 @@ class HomeAssistantClient:
             **catalog.catalog(raw_states, index, cfg, _format_entity, PANEL_DOMAINS if self._devices else READABLE_DOMAINS, ENTITY_ID_RE),
         }
 
-    def _patch_cached_entity(self, cfg: dict, new_ent: dict, *, short_ttl: bool = False) -> dict | None:
-        sig = (cfg['url'], cfg['token'], tuple(cfg['entities']), tuple(sorted(cfg['aliases'].items())))
-        ts_now = int(time.time())
-        with self._lock:
-            if self._cache_cfg_sig != sig or not self._cached_entities:
-                return None
-            prev = next((e for e in self._cached_entities if e['entity_id'] == new_ent['entity_id']), None)
-            if not prev or prev.get('missing') or not self._last_connected:
-                return None
-            if 'temperature_unit' in prev.get('attributes', {}):
-                unit = prev['attributes']['temperature_unit']
-                new_ent['attributes']['temperature_unit'] = unit
-                new_ent['extra'] = new_ent.get('extra', '').replace('°C', unit)
-            if 'device' in prev:
-                new_ent['device'] = prev['device']
-            updated_list = [new_ent if e.get('entity_id') == new_ent['entity_id'] else e for e in self._cached_entities]
-            if not any(e.get('entity_id') == new_ent['entity_id'] for e in updated_list):
-                return None
-            self._cached_entities = updated_list
-            self._cache_at = time.monotonic() - (CACHE_TTL_SEC - 2.0) if short_ttl else time.monotonic()
-            self._last_connected = True
-            self._last_error = ''
-            self._last_updated = ts_now
-            return {
-                'configured': True,
-                'connected': True,
-                'stale': False,
-                'error': '',
-                'updated_at': ts_now,
-                'entities': [dict(e) for e in updated_list],
-            }
-
     @staticmethod
     def _entity_changed(old_ent: dict, new_ent: dict) -> bool:
         if new_ent.get('state') != old_ent.get('state'):
@@ -1216,6 +1144,7 @@ class HomeAssistantClient:
         option: Any = None,
         from_voice: bool = False,
         expected_revision: str | None = None,
+        expected: list | None = None,
     ) -> dict:
         cfg = load_config(self.state_dir)
         if expected_revision is not None and expected_revision != panel_revision(self.state_dir):
@@ -1329,8 +1258,10 @@ class HomeAssistantClient:
             if not (lo_t <= t_val <= hi_t):
                 raise ValueError(f'目标温度超出安全范围（{lo_t:g} 到 {hi_t:g} 度）')
             service = 'set_temperature'
-            payload['temperature'] = round(t_val, 1)
-            unit = (ent.get('attributes') or {}).get('temperature_unit', '°C')
+            attrs = ent.get('attributes') or {}
+            step = _finite_float(attrs.get('target_temp_step'))
+            payload['temperature'] = round(t_val, 6 if step and step > 0 else 1)
+            unit = attrs.get('temperature_unit', '°C')
             if domain == 'climate' and hm_norm:
                 modes = (ent.get('attributes') or {}).get('hvac_modes')
                 if hm_norm not in ALLOWED_HVAC_MODES or (isinstance(modes, list) and hm_norm not in modes):
@@ -1466,7 +1397,18 @@ class HomeAssistantClient:
         if not IDENT_RE.fullmatch(service) or service not in ALLOWED_SERVICES.get(domain, frozenset()):
             raise ValueError(f'设备类型 {domain} 不支持服务 {service}')
 
+        with self.snapshots.command(eid, service) as current:
+            if expected is not None:
+                self.verify_confirmation(cfg, eid, expected)
+            return self._send_service(cfg, ent, expected_revision, current, service,
+                                      payload, pre_turn_on, reply_verb)
+
+    def _send_service(self, cfg, ent, expected_revision, current, service, payload, pre_turn_on, reply_verb):
+        eid, domain = ent['entity_id'], ent['domain']
+
         def check_current():
+            if not current():
+                raise ValueError('已发送停止指令，请以最新设备状态为准')
             # A status lookup can take seconds. Recheck permission before sending a command.
             if self._enabled is not None and not self._enabled():
                 raise ValueError('智能家居已关闭')
@@ -1542,6 +1484,7 @@ class HomeAssistantClient:
             else:
                 raise
 
+        check_current()
         # Prefer fast single-entity refresh + in-place cache patch; tolerate async Zigbee/MQTT state updates.
         new_ent = None
         side_ents: list[dict] = []
@@ -1574,12 +1517,18 @@ class HomeAssistantClient:
 
         affects_others = domain in (_STATELESS_DOMAINS | {'automation'})
         state_changed = new_ent is not None and self._entity_changed(ent, new_ent)
-        for se in side_ents:
-            self._patch_cached_entity(cfg, se, short_ttl=affects_others)
-        updated = self._patch_cached_entity(cfg, new_ent, short_ttl=(affects_others or not state_changed)) if new_ent is not None else None
+        check_current()
+        with self._lock:
+            if not current():
+                raise ValueError('已发送停止指令，请以最新设备状态为准')
+            for se in side_ents:
+                self._patch_cached_entity(cfg, se, short_ttl=affects_others)
+            updated = (self._patch_cached_entity(cfg, new_ent, short_ttl=affects_others or not state_changed)
+                       if new_ent is not None else None)
         if updated is None:
             self.invalidate()
             updated = self.get_status(force=True)
+            check_current()
             if new_ent is None:
                 new_ent = next((e for e in (updated.get('entities') or []) if e.get('entity_id') == eid), ent)
 
@@ -1604,8 +1553,11 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
             return False
 
     ha = HomeAssistantClient(state_dir, enabled=_enabled, device_cards=True)
+    feed = ForegroundFeed(ha.snapshots, lambda: panel_revision(state_dir) if _enabled() else '',
+                          lambda: load_config(state_dir), _check_resolved_host_safe, ha.notice)
 
     async def _cleanup(_app):
+        await feed.close()
         ha.close()
 
     app.on_cleanup.append(_cleanup)
@@ -1614,9 +1566,12 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
         en = _enabled()
         rev = panel_revision(state_dir) if en else ''
         headers = {'Cache-Control': 'no-store'}
+        if 'watch' in request.query:
+            return web.json_response(await feed.watch(request), headers=headers)
         if en and request.query.get('summary') == '1':
             return web.json_response({'ok': True, 'enabled': True, 'configured': bool(rev)}, headers=headers)
         if rev:
+            cursor = ha.snapshots.cursor
             force = request.query.get('force') == '1'
             st = await io_runner(lambda: ha.get_status(force=force))
             # A slow reply for a previous server or selection must never reopen its controls.
@@ -1625,7 +1580,7 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
                 pins = load_config(state_dir).get('favorites')
                 if rev == panel_revision(state_dir):
                     return web.json_response({'ok': True, 'enabled': True, **st,
-                                              'revision': rev, 'favorites': pins}, headers=headers)
+                                              'revision': rev, 'favorites': pins, 'watch': cursor}, headers=headers)
         return web.json_response(
             {'ok': True, 'enabled': en, 'configured': False, 'connected': False, 'entities': []},
             headers=headers,
@@ -1646,6 +1601,7 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
                 brightness_pct=data.get('brightness_pct'),
                 hvac_mode=str(data.get('hvac_mode') or ''),
                 expected_revision=data.get('revision'),
+                expected=data.get('expected'),
             ))
             return web.json_response({'ok': True, **res}, headers={'Cache-Control': 'no-store'})
         except LayoutChanged as exc:
@@ -1664,17 +1620,22 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
         with config_lock:
             if not _enabled() or not panel_revision(state_dir):
                 raise LayoutChanged()
-            return selection(data)[1]
+            revision = selection(data)[1]
+            ha.snapshots.changed()
+            return revision
 
     register_favorites(app, _enabled, save_favorites, body_of, io_runner)
 
     async def handle_settings(request):
         internal_check(request)
+        if request.method == 'GET' and 'watch' in request.query:
+            return web.json_response(await feed.watch(request), headers={'Cache-Control': 'no-store'})
         if request.method == 'POST':
             data = await body_of(request, 131072)
             try:
                 cfg, rev = await io_runner(lambda: selection(data))
                 ha.invalidate()
+                feed.reset()
             except LayoutChanged as exc:
                 return web.json_response({'ok': False, 'error': str(exc)}, status=409)
             except ValueError as exc:
@@ -1684,14 +1645,17 @@ def register_home_routes(app: Any, *, state_dir: Path, plg_on, internal_check, b
         else:
             cfg, rev = await io_runner(selection)
         en = _enabled()
-        if en and request.method == 'GET' and request.query.get('refresh') == '1' and cfg['url'] and cfg['token'] and cfg['entities']:
-            st = await io_runner(lambda: ha.get_status(force=True))
+        cursor = ha.snapshots.cursor
+        refresh = request.query.get('refresh')
+        if en and request.method == 'GET' and refresh in ('1', 'sync') and cfg['url'] and cfg['token'] and cfg['entities']:
+            st = await io_runner(lambda: ha.get_status(force=refresh == '1'))
         else:
             st = ha.get_cached_status(cfg) if en else {'connected': False, 'entities': [], 'error': ''}
         if rev != panel_revision(state_dir) or en != _enabled():
             return web.json_response({'ok': False, 'error': str(LayoutChanged())}, status=409)
         return web.json_response(
-            {'ok': True, **sanitize_for_admin(cfg, enabled=en), 'status': st, 'revision': rev},
+            {'ok': True, **sanitize_for_admin(cfg, enabled=en), 'status': st, 'revision': rev,
+             'watch': cursor if rev and en else ''},
             headers={'Cache-Control': 'no-store'},
         )
 

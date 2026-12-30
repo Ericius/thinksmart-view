@@ -105,7 +105,7 @@
 #haAdminCard .hc-sc-btn{max-width:min(100%,290px);overflow-wrap:anywhere}
 #haAdminCard .hc-sc-btn svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2}
 #haAdminCard .hc-sc-btn span{min-width:0;line-height:1.35;text-align:left}
-#haAdminCard .hc-find{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,28%);gap:8px;margin-top:10px}
+#haAdminCard .hc-find{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,28%);gap:8px;margin-top:10px}
 #haAdminCard :is(.hc-find,.hc-card) .inp{width:100%;max-width:100%;min-width:0;min-height:42px;font-size:15px}
 #haAdminCard .hc-pills{margin-top:10px}
 #haAdminCard .hc-pills .hc-pill{min-height:40px;max-width:95%;overflow:hidden;text-overflow:ellipsis}
@@ -114,7 +114,7 @@
 #haAdminCard .hc-step small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
 #haAdminCard .hc-step b{padding:4px;overflow-wrap:anywhere}
 #haAdminCard .hc-slider-row{font-size:13px;color:var(--muted);font-weight:700;min-height:42px}
-#haAdminCard .hc-slider-row input[type=range]{width:0;height:38px;margin:0}
+#haAdminCard .hc-slider-row input[type=range]{width:0;height:44px;margin:0;touch-action:pan-y}
 #haAdminCard .hc-slider-row output{color:var(--text);white-space:nowrap}
 #haAdminCard .hc-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:6px;font-size:13px;color:var(--muted)}
 #haAdminCard .hc-pair input{margin-top:5px}
@@ -123,7 +123,9 @@
 #haAdminCard .hc-chips.hc-options{display:flex;flex-wrap:wrap}
 #haAdminCard .hc-chips.hc-options button{font-size:14px;flex-basis:72px}
 #haAdminCard .hc-card button:disabled{opacity:.5;cursor:default}
-#haAdminCard .hc-swatches button{height:40px}
+#haAdminCard .hc-swatches button{height:44px}
+#haAdminCard .hc-dsec:has(.hc-swatches){container-type:inline-size}
+@container(max-width:393px){#haAdminCard .hc-swatches{grid-template-columns:repeat(4,minmax(0,1fr))}}
 #haAdminCard .hc-grid{align-items:stretch}
 #haAdminCard .hc-grid:has(.is-open){align-items:start}
 #haAdminCard .hc-card.is-open .hc-meta :is(b,small){white-space:normal;overflow-wrap:anywhere}
@@ -135,10 +137,17 @@
 #haAdminCard .hc-card.readings>.hc-metrics .hc-m b{font-size:21px}
 #haAdminCard .hc-card.readings>.hc-metrics .hc-m b.long{font-size:16px}
 #haAdminCard .hc-card .hc-note:empty{display:none}
-#haAdminCard .hc-card .hc-hd .plg-sw{position:relative}
-#haAdminCard .hc-card .hc-hd .plg-sw:before{content:"";position:absolute;inset:-7px -2px}
+#haAdminCard .hc-card .plg-sw{position:relative}
+#haAdminCard .hc-card .plg-sw:before{content:"";position:absolute;inset:-7px -2px}
 #haAdminCard .hc-card.is-lead .hc-step{background:var(--hc-soft)}
 #haAdminCard .hc-dsec{grid-template-columns:minmax(0,1fr)}
+#haAdminCard #haConsolePanel :is(select.inp, input.inp){min-height:44px;max-width:100%}
+#haAdminCard #haConsolePanel select.inp{
+ -webkit-appearance:none;appearance:none;height:44px;padding-right:27px;text-overflow:ellipsis;
+ background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+ background-position:right 15px center,right 10px center;background-size:5px 5px;background-repeat:no-repeat
+}
+@media(forced-colors:active){#haAdminCard #haConsolePanel select.inp{appearance:auto;background-image:none}}
 #haAdminCard .hc-dlbl span{overflow-wrap:anywhere}
 @media(min-width:1050px){
  #haAdminCard .hc-grid>.hc-card.readings>.hc-metrics .hc-m{padding:14px}
@@ -157,7 +166,7 @@
  #haAdminCard .hc-hd,#haAdminCard .hc-ident{gap:6px}
  #haAdminCard .hc-card .hc-ic{width:34px;height:36px}
  #haAdminCard .hc-step button{width:44px}
- #haAdminCard .hc-find .inp{font-size:16px;padding-left:8px}
+ #haAdminCard #haConsolePanel :is(input.inp,select.inp){font-size:16px;padding-left:8px}
 }
 @media(max-width:360px){
  #haAdminCard .hc-top .sub{order:4;flex-basis:100%}
@@ -256,10 +265,53 @@
     if (e.controllable||e.domain==='lock'||e.domain==='camera'||e.domain==='valve'||e.domain==='alarm_control_panel') return M.readout(e);
     return c.members.length>1?c.members.length+' 项读数':'只读';
   }
+  // A thermometer changing must not replace a keyboard editor, a touch target
+  // or the IME composition buffer of a different card. Match by ID, never index.
+  function updateConsole(box,html) {
+    const template=document.createElement('template');
+    template.innerHTML=html;
+    const key=n=>n.dataset.hcCard||n.id||n.classList[0]||n.localName;
+    function patch(parent,fresh) {
+      const old=new Map([...parent.children].map(n=>[key(n),n]));
+      let i=0;
+      for (const next of [...fresh.children]) {
+        const k=key(next), prev=old.get(k);
+        old.delete(k);
+        let el=prev;
+        if (!prev) el=next;
+        else if (next.id==='hcAdminGrid'||next.classList.contains('hc-find')) patch(prev,next);
+        else if (next.hasAttribute('data-hc-card')) {
+          const markup=next.outerHTML;
+          if (prev._hcMarkup!==markup) {
+            // Keep an unsent dual-setpoint pair only on the same entity,
+            // with the same targets, limits, step and current permissions.
+            const pair=prev.querySelector('.hc-pair');
+            if (pair?.isEqualNode(next.querySelector('.hc-pair'))) {
+              for(const a of next.attributes) prev.setAttribute(a.name,a.value);
+              patch(prev,next);
+            } else el=next;
+          }
+          el._hcMarkup=markup;
+        } else if (next.id!=='hcSearch' && !prev.isEqualNode(next)) {
+          if (next.classList.contains('hc-drawer')&&prev.querySelector('.hc-pair')&&
+              prev.querySelector('.hc-pair').isEqualNode(next.querySelector('.hc-pair'))) {
+            const a=prev.querySelector('.hc-pair'),b=next.querySelector('.hc-pair');
+            b.querySelectorAll('input').forEach((n,i)=>{n.value=a.querySelectorAll('input')[i].value;});
+          }
+          el=next;
+        }
+        if(el!==prev&&prev) prev.replaceWith(el);
+        if(parent.children[i]!==el) parent.insertBefore(el,parent.children[i]||null);
+        i++;
+      }
+      for(const el of old.values()) el.remove();
+    }
+    patch(box.firstElementChild,template.content.firstElementChild);
+  }
   function mount(root,esc,{getState,sendCmd,refreshLive,goTab,jumpToCard,showToast}) {
     const box=root.querySelector('#haConsolePanel'), ui=controls.create(esc);
     const expanded=new Set();
-    let filter='all',areaFilter='',query='',kind='',drag=false,typing=false;
+    let filter='all',areaFilter='',query='',kind='',drag=null;
     function renderCard(c,s,lead){
       const e=c.primary,open=expanded.has(c.key);
       const on=M.isOn(c), key=esc(c.key);
@@ -284,7 +336,7 @@
         ${face}
         ${caption&&!open?`<button type="button" class="hc-expand" ${button}>${esc(caption)}<span>›</span></button>`:''}
         ${open?`<div class="hc-drawer">${drawer}<div class="hc-foot"><span>${c.members.length} 项功能</span>
-          <button type="button" class="btn sm" data-hc-edit-card="${key}">改名 / 调序 ›</button></div></div>`:''}
+          <button type="button" class="btn sm" data-hc-edit-card="${key}"${s.busy?' disabled':''}>改名 / 调序 ›</button></div></div>`:''}
       </article>`;
     }
     const match=(name,words)=>words.every(x=>name.includes(x));
@@ -308,7 +360,7 @@
         empty.textContent=words.length||kind||areaFilter?'没有符合条件的设备。':filter==='need'?'目前没有需关注的设备。':filter==='on'?'目前没有开启的设备。':'只有快捷场景，尚未选择设备。';
       }
     }
-    function render(){
+    function render(quiet=false){
       const s=getState();
       if (!box||s.tab!=='console') return;
       if (!s.url||!s.tokenSet||!s.entities.length){
@@ -350,24 +402,28 @@
       const oldCard=focus?.closest('[data-hc-card]')?.dataset.hcCard;
       const tabs='button,input,select';
       const index=oldCard?[...focus.closest('[data-hc-card]').querySelectorAll(tabs)].indexOf(focus):-1;
-      box.innerHTML=`<div class="card">
+      const html=`<div class="card">
         <div class="card-hd hc-top"><h2>设备控制</h2><span class="sub" role="status">${esc(liveLabel)}</span>
           <button type="button" class="btn sm" id="btnHaLiveRefresh"${!s.enabled||s.busy||preview?' disabled':''}>刷新</button></div>
         ${warning?`<div class="note warn" role="status">${esc(warning)}</div>`:''}
         <div class="hc-kpi-row">${stats}</div>${quick}
         ${sceneView?'':areaPills+search+`<div class="hc-grid" id="hcAdminGrid">${shown.map(c=>renderCard(c,s,c===lead)).join('')}</div><div id="hcEmpty" class="ha-empty" hidden></div>`}
       </div>`;
+      if (quiet===true && box.querySelector('.hc-top')) updateConsole(box,html);
+      else box.innerHTML=html;
       const pills=box.querySelector('.hc-pills'),rail=box.querySelector('.hc-scenes');
       if (pills) pills.scrollLeft=left;
       if (rail) rail.scrollLeft=sl;
       let refocus=null;
       box.querySelectorAll('article').forEach((el,i)=>{
         const c=shown[i];
+        if (!el._hcMarkup) el._hcMarkup=el.outerHTML;
         el._search=[c.name,c.room,c.area,M.typeOf(c),...c.members.flatMap(e=>[e.entity_id,M.label(e),e.name,e.friendly_name])].join(' ').toLowerCase();
         el._type=M.typeOf(c);
         if (oldCard===c.key && index>=0) refocus=el.querySelectorAll(tabs)[index];
       });
       refreshGrid();
+      if (focus?.isConnected) return;
       if (refocus) refocus.focus({preventScroll:true});
       else if (focus?.id) root.querySelector('#'+focus.id)?.focus({preventScroll:true});
     }
@@ -397,7 +453,6 @@
         next?.scrollIntoView({block:'nearest',inline:'nearest'});
       } else if (ds.hcToggle){
         const k=ds.hcToggle;
-        typing=false;
         if (expanded.has(k)) expanded.delete(k);else expanded.add(k);
         render();
         const card=[...box.querySelectorAll('[data-hc-card]')].find(v=>v.dataset.hcCard===k);
@@ -413,26 +468,41 @@
       const el=ev.target;
       if (el.id==='hcSearch'){query=el.value;refreshGrid();return;}
       if (el.dataset.hcRange) el.closest('label').querySelector('output').textContent=controls.fmt(el.dataset.hcRange,+el.value);
-      if (el.type==='number') typing=true;
     });
     box.addEventListener('change',ev=>{
       const el=ev.target;
       if (el.id==='hcType'){kind=el.value;refreshGrid();return;}
       if (el.disabled||!box.contains(el)) return;
-      if ((el.dataset.hcRange&&el.value!==el.defaultValue)||(el.tagName==='SELECT'&&el.dataset.hcAct)) issue(el);
+      if ((el.dataset.hcRange&&el.value!==el.defaultValue&&drag?.slider!==el)||(el.tagName==='SELECT'&&el.dataset.hcAct)) issue(el);
     });
-    box.addEventListener('pointerdown',()=>{drag=true});
+    box.addEventListener('keydown',ev=>{
+      if(ev.key==='Enter' && !ev.isComposing && ev.target.type==='number') {
+        ev.preventDefault();
+        ev.target.closest('.hc-pair')?.querySelector('[data-hc-act]')?.click();
+      }
+    });
+    box.addEventListener('pointerdown',ev=>{
+      if (!ev.isPrimary) return;
+      drag={id:ev.pointerId,slider:ev.target.matches('input[type=range]:enabled')?ev.target:null};
+    });
     function release(ev){
-      if (!drag) return;
-      drag=false;
-      if (ev.type==='pointercancel'&&ev.target?.type==='range') render();
+      if(!drag || (ev.type==='blur'?ev.target!==window:ev.pointerId!==drag.id)) return;
+      const {slider}=drag;
+      drag=null;
+      if(!slider||!box.contains(slider)) return;
+      if(ev.type!=='pointerup') return render();
+      // On touch WebKit, pointerup may be the only end event. A native
+      // change replaces the old input synchronously before this fallback.
+      setTimeout(()=>{
+        if (!drag&&box.contains(slider)&&!slider.disabled&&slider.value!==slider.defaultValue) issue(slider);
+      },0);
     }
     for (const ev of ['pointerup','pointercancel','blur']) window.addEventListener(ev,release,true);
     function destroy(){
       for (const ev of ['pointerup','pointercancel','blur']) window.removeEventListener(ev,release,true);
     }
-    return {render,packCards,destroy,interacting:()=>drag||typing||box.contains(document.activeElement)&&document.activeElement.matches('input[type=number],select:focus-visible'),
-      clearTyping:()=>{typing=false;},reset:()=>{filter='all';areaFilter=kind=query='';expanded.clear();drag=typing=false;}};
+    return {render,packCards,destroy,interacting:()=>!!drag,
+      clearTyping:()=>{drag=null;},reset:()=>{filter='all';areaFilter=kind=query='';expanded.clear();drag=null;}};
   }
   window.tsHaConsole={style,mount,packCards,selectedRows,iconSvg,sceneIcon,tone,subline};
 })();

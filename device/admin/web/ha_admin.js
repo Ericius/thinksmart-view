@@ -1,4 +1,4 @@
-/* Home Assistant · 设置 → 内容与服务 → 智能家居（4 分页卡片控制台与编排后台） */
+/* Home Assistant · 内容与服务 → 智能家居 */
 (() => {
   if (window.__tsHaAdminInit) return;
   window.__tsHaAdminInit = true;
@@ -271,7 +271,6 @@
     if (quickOn) quickOn.hidden = !!(failed || !state.loaded || state.enabled || state.busy || !state.url || !state.tokenSet || !state.savedEntities.size);
     if (retryBtn.parentElement?.classList.contains('ha-acts')) retryBtn.parentElement.hidden = retryBtn.hidden && (!quickOn || quickOn.hidden);
 
-    // Tab badges
     const bCon = cardEl.querySelector('#haBadgeConsole');
     const bLay = cardEl.querySelector('#haBadgeLayout');
     const bPick = cardEl.querySelector('#haBadgePick');
@@ -279,7 +278,8 @@
     if (bLay) bLay.textContent = deadCount ? `!${deadCount}` : '';
     if (bPick) bPick.textContent = state.discovered.length ? String(state.discovered.length) : '';
 
-    cardEl.querySelector('#haForm').disabled = !state.loaded || !!state.busy;
+    cardEl.querySelector('#haForm').disabled = !state.loaded || (!!state.busy && !state.stoppable);
+    for (const b of cardEl.querySelectorAll('[data-ha-tab]')) b.disabled=!!state.stoppable;
     cardEl.querySelector('#haChanges').textContent = state.dirty ? '有更改尚未保存' : '';
     const sticky = cardEl.querySelector('#haStickySave');
     if (sticky) {
@@ -329,7 +329,7 @@
     }
   }
 
-  // Only send this flag. Configuration (including any unsaved token) stays out of the switch request.
+  // Never send a draft with the switch.
   async function toggleEnabled() {
     if (state.busy || typeof state.enabled !== 'boolean') return;
     if (typeof plgBusy !== 'undefined' && plgBusy) return showToast('正在更新其他功能，请稍后再试');
@@ -385,7 +385,7 @@
     }
     state.liveById = state.discovered.length ? Object.fromEntries(state.discovered.map(e => [e.entity_id, e])) : {};
     setEnabled(!!j.enabled);
-    live.receive(state.enabled ? j.status : null);
+    live.receive(state.enabled ? j.status : null,j.watch);
     if (prevUrl !== state.url) consoleView.reset();
     cardEl.querySelector('#haUrlInp').value = state.url;
     const connected = !!(state.url && state.tokenSet);
@@ -501,7 +501,7 @@
       if (view !== cardEl) return;
       state.discovered = Array.isArray(j.entities) ? j.entities : [];
       state.discoveredUrl = urlVal;
-      // Discovery is a compact catalogue and can describe an unsaved server.
+      // Discovery may refer to an unsaved server.
       state.groups = new Map((j.groups || []).map(g => [g.id,g]));
       picker.load(j);
       renderSelected();

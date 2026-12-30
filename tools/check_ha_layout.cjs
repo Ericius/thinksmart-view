@@ -111,7 +111,7 @@ module.exports = async function checkHaLayout(browser, openPage) {
     },{});
     const groups=Object.values(others);
     const scene=row('scene.n','n','晚安','快捷','on');
-    for(const [width,height] of [[800,1280],[1280,800]]){
+    for(const [width,height] of [[600,1024],[1024,600],[800,1280],[1280,800]]){
       await p.setViewportSize({width,height});
       for(let n=1;n<=6;n++)for(let place=0;place<n;place++){
         const list=groups.slice(0,n-1);
@@ -124,7 +124,7 @@ module.exports = async function checkHaLayout(browser, openPage) {
       await inspect('scenes '+width);
     }
     const battery=(key,value,unit='%')=>row('sensor.'+key,key,'电池 '+key,'电量',value,{device_class:'battery',unit_of_measurement:unit});
-    const pm=row('sensor.pm','ac','客厅空调','PM2.5','24',{device_class:'pm25'});
+    const pm=row('sensor.pm','ac','客厅空调','PM2.5','124',{device_class:'pm25',unit_of_measurement:'µg/m³'});
     const h=row('sensor.h','th','书房温湿度','湿度','40',{device_class:'humidity',unit_of_measurement:'%'});
     const t=row('sensor.t','th','书房温湿度','温度','23',{device_class:'temperature',unit_of_measurement:'°C'});
     const main=[{...ac,is_on:true},pm,t,h,battery('low','20'),battery('ok','21'),battery('volts','3.1','V')];

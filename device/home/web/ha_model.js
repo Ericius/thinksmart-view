@@ -205,12 +205,15 @@
     const a=attrs(e)[k+'s'];
     return Array.isArray(a)?a.filter(x=>typeof x==='string' && x.length>0 && x.length<=64):[];
   }
+  // Keep fractional thermostat ticks intact all the way to the service call.
+  const stepped=(value,delta)=>+(Number(value)+delta).toFixed(6);
+  const tempStep=a=>number(a.target_temp_step)&&a.target_temp_step>=0.01&&a.target_temp_step<=5?+a.target_temp_step:1;
   function limits(e) {
     const a=attrs(e), water=e.domain==='water_heater', humidity=e.domain==='humidifier';
     const f=tempUnit(e)==='°F',lower=humidity?0:f?50:10, cap=humidity?100:f?185:85, fallbackHi=humidity?100:f?149:65;
     const lo=humidity?a.min_humidity:a.min_temp, hi=humidity?a.max_humidity:a.max_temp;
     return {lo:number(lo)?Math.max(lower,+lo):lower,hi:number(hi)?Math.min(cap,+hi):fallbackHi,
-      step:water && number(a.target_temp_step) && +a.target_temp_step>0?Math.min(+a.target_temp_step,5):1,
+      step:water?tempStep(a):1,
       value:humidity?a.humidity:a.temperature};
   }
   const KNOWN_ROOMS = /^(客厅|起居室|卧室|主卧|次卧|儿童房|老人房|客房|书房|餐厅|厨房|卫生间|浴室|阳台|玄关|门厅|走廊|车库|庭院|露台)/;
@@ -227,6 +230,8 @@
   }
   const supports = (e, bit) => e.attributes?.supported_features == null ||
     !!(e.attributes.supported_features & bit);
+  const stoppable=(e,action)=>e.domain==='cover'&&supports(e,8)&&
+    ['turn_on','turn_off','cover_position'].includes(action);
   function fanSpeeds(e) {
     const step = Number(e.attributes?.percentage_step);
     const count = step > 0 ? Math.round(100 / step) : 3;
@@ -238,12 +243,10 @@
     const a = e?.attributes || {};
     const loRaw = a.min_temp != null && a.min_temp !== '' ? Number(a.min_temp) : NaN;
     const hiRaw = a.max_temp != null && a.max_temp !== '' ? Number(a.max_temp) : NaN;
-    const stepRaw = a.target_temp_step != null && a.target_temp_step !== '' ? Number(a.target_temp_step) : NaN;
     const f=a.temperature_unit==='°F';
     const lo = Number.isFinite(loRaw) ? Math.max(f?41:5,loRaw) : f?61:16;
     const hi = Number.isFinite(hiRaw) ? Math.min(f?100:38,hiRaw) : f?90:32;
-    const step = (Number.isFinite(stepRaw) && stepRaw >= 0.5 && stepRaw <= 2) ? stepRaw : 1;
-    return { lo, hi, step };
+    return { lo, hi, step:tempStep(a) };
   }
   const isRange=e=>e.panel_controls?.includes('climate_range') && number(attrs(e).target_temp_low) &&
     number(attrs(e).target_temp_high) && (!number(attrs(e).temperature) || ['heat_cool','auto'].includes(e.state));
@@ -296,8 +299,20 @@
     return power.test([text,e.friendly_name,e.name,e.entity_id].join(' ')) ||
       !media || !(SAFE_REMOTE_MEDIA.test(remoteKey(e)) || SAFE_REMOTE_NAV.test(remoteKey(e)));
   }
-  const isOn=e=>!!(e.controllable && !e.unavailable && !['scene','script','button'].includes(e.domain) && e.is_on);
-  const needsAttention=c=>!!(c.alert||c.missing||c.unavailable||c.down);
+  // Match the original confirmed target, not a later state under the same ID.
+  function confirmState(e) {
+    const a=attrs(e);
+    return [e.state,e.friendly_name||'',a.device_class??null,a.current_position??null,
+      a.current_tilt_position??null,a.member_count??null,a.unit_of_measurement??null];
+  }
+  // The console count and filter describe power, not whether a track is playing.
+  const isOn=e=>!!(e.controllable && !e.unavailable &&
+    !['scene','script','button'].includes(e.domain) &&
+    (e.domain==='media_player'?['on','paused','idle','playing','buffering'].includes(e.state):e.is_on));
+  // A lock may still report a battery level while its door state is unknown.
+  // Include that reading in the review list without labelling the lock offline.
+  const needsAttention=c=>!!(c.alert||c.missing||c.unavailable||c.down||
+    (c.statusUnknown&&c.members?.some(x=>x.domain!=='button'&&unknown(x.state))));
   // Artwork is a visual hint only. Never infer membership or command targets from a title.
   function sceneArt(name) {
     if (/离家|出门|外出|出行|出差|上班|度假|\b(?:away|leaving|depart(?:ure)?|vacation)\b/i.test(name)) return 'away';
@@ -341,8 +356,59 @@
     return Object.hasOwn(byType,kind)?byType[kind]:!x.controllable?'传感器':
       ['script','automation','button'].includes(x.domain)?'快捷操作':'电器';
   }
+  // Only the active panel/console waits for updates. Older servers omit the
+  // cursor entirely. Neither a hint nor a retry is allowed to issue an action.
+  function followChanges({request,active,busy,refresh}) {
+    let cursor='', timer=0, flight=null, queued=false, failures=0, epoch=0, applying=false;
+    const valid=x=>typeof x==='string' && /^\d{1,24}$/.test(x);
+    function stop(reset=false){
+      ++epoch;
+      clearTimeout(timer);timer=0;
+      flight?.abort();flight=null;applying=false;
+      if (reset) {cursor='';queued=false;failures=0;}
+    }
+    function start(delay=70){
+      if(!active()||!cursor||timer||flight||applying) return;
+      timer=setTimeout(run,delay);
+    }
+    function seen(v){
+      if(!valid(v)) {stop(true);return;}
+      cursor=v;
+      start();
+    }
+    async function run(){
+      timer=0;
+      if(!active()||!cursor) return;
+      const current=epoch;
+      if(queued){
+        if(busy()) return start(240);
+        queued=false;applying=true;
+        try{await refresh();}
+        catch(_){ /* The existing status refresh handles loss of connectivity. */ }
+        finally{if(current===epoch){applying=false;start(140);}}
+        return;
+      }
+      const ctl=flight=new AbortController(), from=cursor;
+      const timeout=setTimeout(()=>ctl.abort(),15000);
+      let delay=130;
+      try {
+        const j=await request(from,ctl.signal);
+        if (current!==epoch||!active()||from!==cursor) return;
+        if (typeof j?.changed!=='boolean'||(!valid(j.watch)&&j.watch!=='')) throw new Error();
+        if (j.changed) {queued=true; cursor=j.watch||from;}
+        else if(j.watch!==from) throw new Error();
+        failures=0;
+      }catch(_){
+        if(current===epoch) delay=Math.min(30000,1500*2**Math.min(5,failures++));
+      }finally{
+        clearTimeout(timeout);
+        if(current===epoch){flight=null;start(delay);}
+      }
+    }
+    return {start,seen,stop,supported:()=>!!cursor};
+  }
   window.tsHaModel=Object.freeze({typeOf:labelType,modes, modeText, titles, number, attrs, tempUnit, setting, raw, isAux, label,
-    cls, lowBattery, trends, warning, pack, useful, readout, allowedModes, options, limits, supports,
-    fanSpeeds, climateRange, isRange, climateSensors, needsConfirm, isOn, needsAttention, favorites, roomNames,
-    statusHint, lightLabels, remoteKey, hasRemote, sceneArt, chooseLead});
+    cls, lowBattery, trends, warning, pack, useful, readout, allowedModes, options, limits, supports, stoppable,
+    fanSpeeds, climateRange, stepped, isRange, climateSensors, needsConfirm, isOn, needsAttention, favorites, roomNames,
+    statusHint, lightLabels, remoteKey, hasRemote, sceneArt, chooseLead, followChanges, confirmState});
 })();

@@ -30,46 +30,6 @@
     sensor: line('M2 12h5l3-8 4 16 3-8h5'),
   };
 
-  const art = {
-    home: `<svg data-scene="home" viewBox="0 0 168 82" fill="none" aria-hidden="true">
-      <circle cx="106" cy="31" r="22" fill="#ffdf91"/>
-      <path d="M0 66Q41 34 74 50T141 38L170 28V85H0Z" fill="#dba578"/>
-      <path d="M44 82L87 53L116 49L166 31L173 85Z" fill="#b97d5e"/>
-      <path d="M98 70V41L118 23L151 44V70Z" fill="#f5daab"/>
-      <path d="M119 24L151 43V70H119Z" fill="#cc8053"/>
-      <path d="M92 45L117 21H132L159 45H141L117 26L96 45Z" fill="#79453c"/>
-      <path d="M128 47H138V57H128ZM105 48H114V66H105Z" fill="#fcf2bd"/>
-      <path d="M25 83Q51 69 82 70Q103 68 116 65Q138 58 168 67V85Z" fill="#84604c"/>
-      <path d="M76 67L85 38L93 67ZM144 71L154 31L164 71Z" fill="#626551"/>
-    </svg>`,
-    away: `<svg data-scene="away" viewBox="0 0 168 82" fill="none" aria-hidden="true">
-      <circle cx="124" cy="27" r="17" fill="#ffe2a0"/>
-      <path d="M65 23h27m-15-5h12m50 8h18" stroke="#d5f5ed" stroke-width="3" stroke-linecap="round"/>
-      <path d="M0 78L72 32l23 13 14-7 18 8 26-15 20 7v45H0Z" fill="#84bfb8"/>
-      <path d="M17 82Q84 32 132 49L168 40V82Z" fill="#48978d"/>
-      <path d="M102 49Q137 54 115 60T106 83H65Q67 71 100 62T102 49Z" fill="#ffe1aa"/>
-      <path d="M48 76l14-37 14 37Zm17-4 8-20 9 20Zm73-3 12-36 12 36Zm-17 12 14-31 14 31Z" fill="#205859"/>
-      <path d="M98 80Q143 63 170 66V83H98Z" fill="#256862"/>
-    </svg>`,
-    movie: `<svg data-scene="movie" viewBox="0 0 168 82" fill="none" aria-hidden="true">
-      <path d="M165 9L67 32V48L165 72Z" fill="#dcdaf5" opacity=".34"/>
-      <path d="M81 11L151 15L146 64L76 60Z" fill="#fff" opacity=".24"/>
-      <rect x="78" y="14" width="73" height="49" rx="7" fill="#465681"/>
-      <rect x="82" y="18" width="65" height="41" rx="4" fill="#bfc6ee"/>
-      <path d="M110 29Q110 27 112 28L127 37Q129 38 127 39L112 48Q110 49 110 47Z" fill="#545793"/>
-      <path d="M99 67H130" stroke="#485780" stroke-width="3" stroke-linecap="round"/>
-      <path d="M40 82Q43 69 63 69H72Q87 69 87 80Q87 71 100 71H116Q126 71 127 80Q128 67 139 67H164Q173 67 177 82Z" fill="#525985"/>
-      <path d="M56 23V31M52 27H60M157 9V16M154 12H160" stroke="#fefbdf" stroke-width="1.7" stroke-linecap="round"/>
-    </svg>`,
-    night: `<svg data-scene="night" viewBox="0 0 168 82" fill="none" aria-hidden="true">
-      <path d="M123 11A19 19 0 1 0 141 35A18 18 0 0 1 123 11" fill="#f3f3cc"/>
-      <path d="M0 82L65 45L83 51L106 40L127 51L168 33V82Z" fill="#719eb0"/>
-      <path d="M46 82L72 62L107 57L128 67L147 58L168 41V82Z" fill="#386583"/>
-      <path d="M59 82L69 47L79 82ZM71 82L83 62L93 82ZM140 82L154 40L169 82Z" fill="#284967"/>
-      <path d="M77 17V25M73 21H81M148 12V17M145 14H151M94 32V37M91 34H97" stroke="#e5f7fb" stroke-width="1.65" stroke-linecap="round"/>
-      <g fill="#f5fdfb"><circle cx="54" cy="35" r="1.5"/><circle cx="99" cy="9" r="1.3"/><circle cx="142" cy="45" r="1.3"/></g>
-    </svg>`,
-  };
   const page = document.createElement('section');
   page.id = 'haPage';
   page.setAttribute('role', 'dialog');
@@ -118,8 +78,18 @@
   const opened = () => !page.hidden;
   const available = () => enabled && ready;
   const awake = () => !document.hidden && !document.body.classList.contains('paused');
+  const updates=window.tsHaModel.followChanges({
+    active:()=>awake()&&opened()&&available(),
+    busy:()=>!!(activeRead||busy.size||sliding||draft||pinWrite),
+    request:async (watch,signal)=>{
+      const r=await fetch('/api/home/ha/status?watch='+watch,{cache:'no-store',signal});
+      if (!r.ok) throw new Error();
+      return r.json();
+    },
+    refresh:()=>read(false,true),
+  });
   const momentary = e => ['scene', 'script', 'button'].includes(e.domain);
-  const {isOn,needsConfirm,roomNames,fanSpeeds,climateRange,supports}=window.tsHaModel;
+  const {isOn,needsConfirm,roomNames,fanSpeeds,climateRange,stepped,supports}=window.tsHaModel;
   const entity = id => rows.find(e => e.entity_id === id);
   const devices = () => cards ? cards.pack(rows) : rows.filter(e => e.domain !== 'scene');
   const categories = ['灯光', '电器', '传感器', '场景'];
@@ -133,7 +103,8 @@
   }
   const favorites=list=>window.tsHaModel.favorites(list,pins,limit);
   const finite = n => n != null && n !== '' && Number.isFinite(Number(n));
-  const locked = e => !online || e.missing || e.unavailable || busy.has(e.entity_id) || !e.controllable;
+  const locked = (e,op) => !online || e.missing || e.unavailable || !e.controllable ||
+    (busy.has(e.entity_id) && !(op==='stop' && busy.get(e.entity_id).stoppable));
   const moving = e => ['opening','closing'].includes(e.state);
   function message(text) {
     clearTimeout(messageTimer);
@@ -145,10 +116,10 @@
   function controls(e, name, dial=false) {
     const a = e.attributes || {}, on = isOn(e), disabled = locked(e);
     const button = (op, label, html, off, selected) =>
-      `<button data-command="${op}" aria-label="${name}${label}"${disabled || off ? ' disabled' : ''}${selected == null ? '' : ' aria-pressed="' + selected + '"'}>${html}</button>`;
+      `<button data-command="${op}" aria-label="${name}${label}"${locked(e,op) || off ? ' disabled' : ''}${selected == null ? '' : ' aria-pressed="' + selected + '"'}>${html}</button>`;
     if (e.domain === 'climate' && finite(a.temperature)) {
       const {lo, hi, step} = climateRange(e), n = Number(a.temperature);
-      const down = Math.round((n - step) * 10) / 10, up = Math.round((n + step) * 10) / 10;
+      const down = stepped(n,-step), up = stepped(n,step);
       return button('cooler','降温',icons.minus,!on || e.state==='fan_only' || down < lo) +
         `<b>${dial?'调温':n+(a.temperature_unit==='°F'?'°F':'°C')}</b>` + button('warmer','升温',icons.add,!on || e.state==='fan_only' || up > hi);
     }
@@ -219,7 +190,7 @@
   function shortcut(e) {
     const style = window.tsHaModel.sceneArt(e.name);
     return `<button class="ha-scene" data-unit="${esc(e.entity_id)}" data-command="main" data-art="${style}"
-       aria-label="执行${esc(e.name)}场景" ${locked(e) ? 'disabled' : ''}>${art[style]}<span>${esc(e.name)}</span></button>`;
+       aria-label="执行${esc(e.name)}场景" ${locked(e) ? 'disabled' : ''}>${cards?.art?.[style]||''}<span>${esc(e.name)}</span></button>`;
   }
   function order(list) {
     const sorted = [...draft.map(id=>list.find(x=>x.entity_id===id)).filter(Boolean), ...list.filter(e => !draft.includes(e.entity_id))];
@@ -233,15 +204,21 @@
     }).join('');
   }
   function fill(el, html) {
-    if (el._html === html) return;
+    // A meter can update several times during a tap. Do not recreate unrelated
+    // cards or their input nodes. A reorder or explicit reset gets a full pass.
+    const slots=Array.isArray(html), prev=el._html;
+    const patch=slots && Array.isArray(prev) && prev.length===html.length && el.children.length===html.length;
+    if (prev===html || (patch && html.every((markup,i)=>markup===prev[i]))) return;
     const ae = document.activeElement;
     const id = el.contains(ae) && ae.closest('[data-unit]')?.dataset.unit;
     const pos = body.scrollTop, left = el.scrollLeft;
-    el.innerHTML = html;
+    if (patch) {
+      html.forEach((markup,i)=>{ if (markup!==prev[i]) el.children[i].outerHTML=markup; });
+    } else el.innerHTML=slots?html.join(''):html;
     el._html = html;
     body.scrollTop = pos;
     el.scrollLeft = left;
-    if (id) {
+    if (id && !ae.isConnected) {
       const btn = [...el.querySelectorAll('button:enabled,input:enabled')].find(
         node => node.closest('[data-unit]')?.dataset.unit === id &&
           node.dataset.command === ae.dataset.command && node.dataset.order === ae.dataset.order &&
@@ -257,7 +234,13 @@
     const quick = rows.filter(e => e.domain === 'scene');
     const fav = favorites(list);
     if (draft) draft = list.length < 2 ? null : draft.filter(id => list.some(e => e.entity_id === id));
-    if (pending && (!entity(pending.id) || locked(entity(pending.id)))) dismiss();
+    if (pending) {
+      const target=entity(pending.id);
+      if (!target || locked(target) || JSON.stringify(window.tsHaModel.confirmState(target))!==JSON.stringify(pending.state)) {
+        dismiss();
+        message('设备状态已变化，请重新确认');
+      }
+    }
     connection.classList.toggle('online', online);
     connection.textContent = draft ? (draft.length ? `已选 ${draft.length} / ${limit}` : '至少选择 1 项') :
       online ? '已连接' : cached ? '离线缓存' : activeRead ? '连接中' : '未连接';
@@ -306,7 +289,7 @@
     page.classList.toggle('solo',solo && !draft);
     grid.classList.toggle('paged',!pages.hidden);
     const lead=cards?.chooseLead(visible,solo,quick.length>0);
-    if (!sliding) fill(grid,draft ? order(list) : visible.map(e => e.primary ? cards.draw(e,e===lead,solo) : tile(e,solo)).join(''));
+    if (!sliding) fill(grid,draft ? order(list) : visible.map(e => e.primary ? cards.draw(e,e===lead,solo) : tile(e,solo)));
     cards?.refresh(list);
     empty.hidden = !!draft || items.length > 0 || quick.length > 0 && !list.length;
     empty.textContent = rows.length ? (filter==='需关注'?'目前没有需要关注的设备':filter.startsWith('find:')?'暂无符合此条件的设备':'目前没有开启的设备') : activeRead ? '正在读取设备状态…' : (lastError || '暂时无法连接，请稍后刷新');
@@ -343,6 +326,7 @@
   }
   function close() {
     if (!opened()) return;
+    updates.stop(true);
     if (integrated) { clearInterval(polling); polling = 0; }
     cancelRead();
     clearBusy();
@@ -387,7 +371,7 @@
     cached = !!data.stale && rows.length > 0;
     lastError = typeof data.error === 'string' ? data.error : '';
   }
-  async function read(force = false) {
+  async function read(force = false, quiet = false) {
     if (!enabled || !awake() || pinWrite) return;
     if (activeRead) { if (opened() && force) refreshPending = true; return; }
     const full = opened();
@@ -396,13 +380,13 @@
     const controller = activeRead = new AbortController();
     const timer = setTimeout(() => controller.abort(), full ? 30000 : 5000);
     try {
-      if (full) { refresh.disabled = true; render(); }
+      if (full && !quiet) { refresh.disabled = true; render(); }
       const tail = full ? (force ? '?force=1' : '') : '?summary=1';
       const r = await fetch('/api/home/ha/status' + tail, {cache:'no-store', signal:controller.signal});
       const result = await r.json();
       if (activeRead !== controller || !enabled) return;
       if (!r.ok || !result?.ok) throw new Error();
-      if (full) apply(result);
+      if (full) { apply(result); if(opened()) updates.seen(result.watch); }
       else setReady(result.enabled === true && result.configured === true);
     } catch (_) {
       if (activeRead !== controller) return;
@@ -439,19 +423,21 @@
   }
   function dismiss() {
     const focus = pending?.focus;
+    clearTimeout(pending?.timer);
     pending = null;
     prompt.hidden = true;
     if (focus?.isConnected && opened()) focus.focus({preventScroll:true});
   }
   function requestCommand(e, op, btn) {
-    if (pending || draft || locked(e)) return;
+    if (pending || draft || locked(e,op)) return;
     if (btn?.getAttribute('aria-pressed') === 'true' && (btn.dataset.fv != null && !btn.closest('.hf-transport'))) return;
     const gated = e.domain === 'cover' && op !== 'stop' &&
       ['door','garage','garage_door','gate'].includes(e.attributes?.device_class);
     const area=op.startsWith('fx:["vacuum_area"');
     const editing=op.startsWith('fx:') && /^(input_)?(number|select)$/.test(e.domain);
     if (needsConfirm(e,area?'vacuum_area':op)) {
-      pending = {id:e.entity_id, op, focus:btn};
+      pending = {id:e.entity_id, op, focus:btn, state:window.tsHaModel.confirmState(e),
+        timer:setTimeout(()=>{dismiss();message('确认已过期，请重新操作');},30000)};
       $ha('#haQuestion').textContent = `${gated ? (op === 'open' ? '打开' : '关闭') : '执行'}「${e.name}」？`;
       $ha('#haConfirm p').textContent = gated ? '请确认门口安全。' : e.domain==='button' ? '将向这台设备发送指令。' : '此操作可能同时改变多台设备的状态。';
       if (gated&&op.startsWith('fx:')) {
@@ -472,15 +458,16 @@
   $ha('#haCancel').onclick = dismiss;
   $ha('#haAccept').onclick = () => {
     if (!pending) return;
-    const {id,op,focus} = pending;
+    const {id,op,focus,state} = pending;
     dismiss();
     const e = entity(id);
-    if (e) { cards?.stopView(); command(e,op,undefined,focus); }
+    if (e) { cards?.stopView(); command(e,op,undefined,focus,state); }
   };
-  async function command(e, op, value, srcBtn) {
+  async function command(e, op, value, srcBtn, expected) {
     const id = e.entity_id;
-    if (!available() || !opened() || !awake() || locked(e) || draft || pending || entity(id) !== e) return;
+    if (!available() || !opened() || !awake() || locked(e,op) || draft || pending || entity(id) !== e) return;
     const data = {entity_id:id, action:isOn(e) ? 'turn_off' : 'turn_on'};
+    if (expected && updates.supported()) data.expected=expected;
     if (op === 'main') {
       if (e.domain === 'cover') return;
       if (e.domain === 'button') data.action = 'press';
@@ -489,7 +476,7 @@
       if (e.domain !== 'climate' || e.state==='fan_only' || !isOn(e) || !finite(e.attributes?.temperature)) return;
       const {lo,hi,step} = climateRange(e);
       data.action = 'set_temperature';
-      data.temperature = Math.round((Number(e.attributes.temperature) + (op === 'warmer' ? step : -step))*10)/10;
+      data.temperature = stepped(e.attributes.temperature,op==='warmer'?step:-step);
       if (data.temperature < lo || data.temperature > hi) return;
     } else if (op === 'brightness' && e.domain === 'light' && isOn(e)) {
       if (!Number.isInteger(value) || value < 1 || value > 100) return;
@@ -510,6 +497,7 @@
     if (activeRead || busy.size) refreshPending = true;
     cancelRead();
     const controller = new AbortController();
+    controller.stoppable=window.tsHaModel.stoppable(e,data.action);
     busy.set(id, controller);
     const gen = epoch, view = revision;
     render();
@@ -520,7 +508,7 @@
         body: JSON.stringify(configRev?{...data,revision:configRev}:data),
       });
       const result = await r.json();
-      if (gen !== epoch || view !== revision) return;
+      if (gen !== epoch || view !== revision || busy.get(id)!==controller) return;
       if (result?.disabled) { syncFlag(false); return; }
       if (!r.ok || !result?.ok) throw new Error(result?.error || '控制失败，请刷新后重试');
       if (result.status && !refreshPending) apply(result.status);
@@ -543,7 +531,7 @@
         }
       }
     } catch (err) {
-      if (gen === epoch && view === revision) {
+      if (gen === epoch && view === revision && busy.get(id)===controller) {
         message(err.name === 'AbortError' ? '操作超时，正在核对状态' : err.message || '操作失败');
         refreshPending = true;
       }
@@ -580,6 +568,7 @@
   }
   function resetPanel(show = false) {
     ++epoch;
+    updates.stop(true);
     cancelRead();
     clearBusy();
     clearInterval(polling);

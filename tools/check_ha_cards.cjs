@@ -60,7 +60,7 @@ module.exports = async function checkHaCards(browser, openPage) {
       state.home_theme={active};
       await p.evaluate(view=>{st=view;render();},state);
       await p.waitForFunction(id=>document.documentElement.dataset.homeTheme===id,active);
-      for (const [width,height] of [[1280,800],[800,1280]]) {
+      for (const [width,height] of [[1024,600],[600,1024],[1280,800],[800,1280]]) {
         await p.setViewportSize({width,height});
         await p.evaluate(()=>document.fonts.ready);
         const failures=await p.evaluate(()=>{
