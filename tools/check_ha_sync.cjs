@@ -189,7 +189,7 @@ module.exports = async function checkHaSync(browser, openPage) {
       await open.tap({timeout:3500});
       await until(s=>s.commands.length===6+2*i);
       assert(await open.isDisabled());
-      assert(await button(i?'turn_off':'shut').isDisabled());
+      if (!i) assert(await button('shut').isDisabled());   // in the admin the other direction waits for its turn
       assert(await button('stop').isEnabled(),'the stop key was locked during motion');
       await button('stop').tap({timeout:1800});
       await until(s=>s.commands.length===7+2*i&&superseded.length===i+1);

@@ -5,8 +5,8 @@
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  function showToast(msg) {
-    if (typeof window.toast === 'function') window.toast(msg);
+  function showToast(msg, kind) {
+    if (typeof window.toast === 'function') window.toast(msg, kind);
   }
 
   async function haApi(path, opts) {
@@ -46,7 +46,7 @@
 #haAdminCard .ha-subtab b{font-size:12px;padding:1px 6px;border-radius:10px;background:var(--surface-2);color:var(--muted);font-weight:700}
 #haAdminCard .ha-subtab[aria-selected=true] b{background:var(--accent);color:var(--on-fill)}
 #haAdminCard .ha-subtab b:empty{display:none}
-#haAdminCard .ha-pane{margin-top:12px}
+#haAdminCard .ha-pane{margin-top:0}
 #haAdminCard .ha-hint{font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
 #haAdminCard .ha-acts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
 #haAdminCard .ha-acts .btn{min-height:38px}
@@ -64,14 +64,13 @@
 #haAdminCard .ha-raw-ta{min-height:94px;margin-top:6px;font-family:monospace;font-size:14px;padding:10px}
 #haAdminCard .ha-imp-box{margin-top:10px;padding:10px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line)}
 #haAdminCard .ha-empty{border-radius:14px;padding:16px;background:var(--surface-2);font-size:14px;color:var(--muted);line-height:1.6}
-#haAdminCard .ha-voice-box{margin-top:12px;padding:12px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line)}
-#haAdminCard .ha-voice-box summary{font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:space-between}
 #haAdminCard .ha-voice-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-#haAdminCard .ha-voice-chips button{min-height:32px;padding:0 10px;border-radius:14px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--text)}
+#haAdminCard .ha-voice-chips button{min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:var(--surface-2);font-size:14px;color:var(--text)}
 #haAdminCard .ha-voice-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-#haAdminCard .ha-voice-row .inp{flex:1 1 180px;min-height:42px}
-#haAdminCard .ha-voice-res{margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
-#haAdminCard .ha-voice-res.err{color:var(--bad-ink);border-color:var(--bad-line,var(--bad-ink))}
+#haAdminCard .ha-voice-row .inp{flex:1 1 180px;min-height:44px}
+#haAdminCard .ha-voice-row .btn{min-height:44px}
+#haAdminCard .ha-voice-res{margin-top:10px;padding:12px 14px;border-radius:14px;background:var(--surface-2);font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#haAdminCard .ha-voice-res.err{color:var(--bad-ink)}
 #haAdminCard .ha-tok-wrap{display:flex;gap:8px;align-items:center}
 #haAdminCard .ha-tok-wrap .inp{flex:1;min-width:0}
 #haAdminCard .ha-diag{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
@@ -88,7 +87,9 @@
 @media(max-width:520px){
  #haAdminCard .ha-sel-item{grid-template-columns:minmax(0,1fr)}
  #haAdminCard .ha-tools{justify-content:flex-end}
- #haAdminCard .ha-diag{grid-template-columns:minmax(0,1fr)}
+ #haAdminCard .ha-diag{gap:6px}
+ #haAdminCard .ha-diag div{padding:9px 8px}
+ #haAdminCard .ha-diag b{font-size:14px}
  #haAdminCard .ha-subtab{padding:0 4px;font-size:13px;gap:3px}
  #haAdminCard .ha-subtab b{font-size:11px;padding:1px 5px}
 }
@@ -120,6 +121,8 @@
     revision: '',
     favorites: null,
     favoritesEdited: false,
+    discoverDone: false,
+    finding: null,                       // the running search for devices
     url: '',
     discoveredUrl: '',
     tokenSet: false,
@@ -155,7 +158,17 @@
     if (state.tab === 'console') { consoleView?.render(); if (userAction) live?.kick(); }
     else { consoleView?.clearTyping(); live?.stop(); }
     if (state.tab === 'layout') renderSelected();
-    if (state.tab === 'pick' && userAction) picker.render();
+    if (state.tab === 'pick') {
+      if (userAction) picker.render();
+      autoDiscover();
+    }
+  }
+
+  // The device list loads by itself when the tab is opened. The rest of the page stays usable meanwhile.
+  function autoDiscover() {
+    if (state.tab !== 'pick' || state.discovered.length || state.discoverDone) return;
+    if (!state.url || !state.tokenSet || state.clearToken || urlChanged() || cardEl.querySelector('#haTokInp').value) return;
+    discoverDevices({ quiet: true });
   }
 
   function missingIds() {
@@ -177,21 +190,10 @@
     if (!cardEl) return;
     const chips = cardEl.querySelector('#haVoiceChips');
     if (!chips) return;
-    const rows = state.entities.map(id => state.liveById[id] || state.discovered.find(x => x.entity_id === id)).filter(Boolean);
-    const { cards } = window.tsHaConsole.packCards(rows);
-    const samples = [{ label: '查全部状态', op: 'status', target: '' }];
-    for (const c of cards) {
-      if (samples.length >= 6) break;
-      if (c.domain === 'climate') {
-        samples.push({ label: `查${c.name}`, op: 'status', target: c.name });
-      } else if (c.domain === 'light') {
-        samples.push({ label: `查${c.name}`, op: 'status', target: c.name });
-      } else if (!c.controllable) {
-        samples.push({ label: `查${c.name}`, op: 'status', target: c.name });
-      }
-    }
-    chips.innerHTML = samples.map((s, i) => `<button type="button" data-voice-sample="${i}">${esc(s.label)}</button>`).join('');
-    chips._samples = samples;
+    const { cards } = window.tsHaConsole.packCards(window.tsHaConsole.selectedRows(state).filter(e => !e.waiting));
+    const telling = cards.filter(c => ['climate', 'light'].includes(c.domain) || !c.controllable).slice(0, 5);
+    chips._samples = ['', ...telling.map(c => c.name)];
+    chips.innerHTML = chips._samples.map((name, i) => `<button type="button" data-voice-sample="${i}">${name ? esc(name) : '全部状态'}</button>`).join('');
   }
 
   function renderSelected() {
@@ -200,12 +202,9 @@
     const box = cardEl.querySelector('#haSelList');
     const rawTa = cardEl.querySelector('#haRawEntities');
     const cards = picker.cards();
-    const scenes = cards.filter(g => g.ids[0].startsWith('scene.')).length;
-    const devCards = Math.max(0, cards.length - scenes);
-    const pages = Math.max(1, Math.ceil(devCards / 6));
-    cardEl.querySelector('#haCount').textContent = `${devCards} 张卡${scenes ? ' · ' + scenes + ' 场景' : ''} · ${state.entities.length} / 128 项`;
-    const pageHint = cardEl.querySelector('#haLayoutHint');
-    if (pageHint) pageHint.textContent = devCards ? `预计在大屏展示 ${devCards} 张卡片（共 ${pages} 页）${scenes ? ` + 顶部 ${scenes} 个快捷场景` : ''}` : '暂未选择卡片，可前往「选设备」快速勾选。';
+    cardEl.querySelector('#haCount').textContent = picker.summary(cards);
+    cardEl.querySelector('#haLayoutHint').hidden = cards.length < 2;
+    cardEl.querySelector('#haSortTools').hidden = cards.length < 2 && !missingIds().length;
     const dead = missingIds();
     const cleanBtn = cardEl.querySelector('#btnHaCleanMissing');
     if (cleanBtn) {
@@ -214,7 +213,7 @@
     }
     if (!state.rawDirty) rawTa.value = state.entities.join('\n');
     if (!state.entities.length) {
-      box.innerHTML = '<div class="ha-empty">还没有选择功能。前往「选设备」发现后一键勾选，即可生成大屏卡片。</div>';
+      box.innerHTML = '<div class="ha-empty">还没有选择设备。到「选设备」勾选后，大屏卡片会自动生成。</div>';
       renderVoiceSuggestions();
       return;
     }
@@ -278,15 +277,11 @@
     if (bLay) bLay.textContent = deadCount ? `!${deadCount}` : '';
     if (bPick) bPick.textContent = state.discovered.length ? String(state.discovered.length) : '';
 
-    cardEl.querySelector('#haForm').disabled = !state.loaded || (!!state.busy && !state.stoppable);
-    for (const b of cardEl.querySelectorAll('[data-ha-tab]')) b.disabled=!!state.stoppable;
-    cardEl.querySelector('#haChanges').textContent = state.dirty ? '有更改尚未保存' : '';
-    const sticky = cardEl.querySelector('#haStickySave');
-    if (sticky) {
-      sticky.hidden = !(state.dirty || state.rawDirty);
-      const stTxt = cardEl.querySelector('#haStickyText');
-      if (stTxt) stTxt.textContent = state.rawDirty ? '手动实体清单尚未应用' : `有未保存修改（${devCards} 张卡 · ${state.entities.length} / 128 项）`;
-    }
+    cardEl.querySelector('#haForm').disabled = !state.loaded || (!!state.busy && state.busy !== 'control');
+    picker?.finding(!!state.finding);
+    cardEl.querySelector('#haStickySave').hidden = !(state.dirty || state.rawDirty);
+    cardEl.querySelector('#haStickyText').textContent = state.rawDirty ? '手动实体清单还没应用'
+      : `改了智能家居，还没保存（${devCards} 张卡 · ${state.entities.length} / 128 项）`;
     const token = cardEl.querySelector('#haTokInp');
     const clear = cardEl.querySelector('#btnHaClearTok');
     const changed = urlChanged();
@@ -303,7 +298,7 @@
     const diagCap = cardEl.querySelector('#haDiagCap');
     if (diagConn) diagConn.textContent = state.url && state.tokenSet ? (state.liveConnected ? '在线正常' : '已配置') : '未配置';
     if (diagEnt) diagEnt.textContent = `${state.entities.length} / 128 项`;
-    if (diagCap) diagCap.textContent = state.discovered.length ? `已发现 ${state.discovered.length} 项` : '尚未扫描';
+    if (diagCap) diagCap.textContent = state.discovered.length ? `${state.discovered.length} 项` : '尚未读取';
   }
 
   function urlChanged() {
@@ -368,7 +363,7 @@
     state.favorites = Array.isArray(j.favorites) ? j.favorites.slice() : null;
     state.favoritesEdited = false;
     layout.reset();
-    state.dirty = state.rawDirty = state.clearToken = false;
+    state.dirty = state.rawDirty = state.clearToken = state.discoverDone = false;
     state.url = j.url || '';
     state.tokenSet = !!j.token_set;
     state.tokenHint = j.token_hint || '';
@@ -430,6 +425,7 @@
         syncHeader();
         consoleView?.render();
         live.kick();
+        autoDiscover();
       }
     }
   }
@@ -467,15 +463,15 @@
         ? '配置已保存。请打开顶部「智能家居」开关以在大屏显示'
         : '智能家居配置已保存并同步大屏');
     } catch (err) {
-      if (view === cardEl) showToast(err.message || '保存失败');
+      if (view === cardEl) showToast(err.message || '保存失败', 'error');
     } finally {
       if (view === cardEl) { state.busy = ''; syncHeader(); consoleView?.render(); live.kick(); }
     }
   }
 
-  async function discoverDevices() {
-    if (!state.loaded || state.busy) return;
-    const view = cardEl;
+  async function discoverDevices(opts) {
+    if (!state.loaded || state.busy || state.finding) return;
+    const view = cardEl, quiet = opts?.quiet === true;
     const urlVal = cardEl.querySelector('#haUrlInp').value.trim();
     const tokVal = cardEl.querySelector('#haTokInp').value.trim();
     if (!urlVal) {
@@ -488,50 +484,53 @@
       showToast('已标记清除令牌，请先输入新令牌或取消清除后再测试');
       return;
     }
-    const btn = cardEl.querySelector('#btnHaDiscover');
-    state.busy = 'discover';
+    const run = state.finding = {};
+    if (!quiet) state.busy = 'discover';
     syncHeader();
-    const oldText = btn.textContent;
-    btn.textContent = '读取中…';
+    picker.loading();
     try {
       const body = {};
       if (urlVal) body.url = urlVal;
       if (tokVal) body.token = tokVal;
       const j = await haApi('api/ha/discover', { method: 'POST', json: body, timeout: 28000 });
-      if (view !== cardEl) return;
+      if (view !== cardEl || state.finding !== run) return;
       state.discovered = Array.isArray(j.entities) ? j.entities : [];
       state.discoveredUrl = urlVal;
+      state.discoverDone = true;
       // Discovery may refer to an unsaved server.
       state.groups = new Map((j.groups || []).map(g => [g.id,g]));
       picker.load(j);
-      renderSelected();
+      if (cardEl.querySelector('#haSelList').contains(document.activeElement)) layout.render();   // a name is being typed
+      else renderSelected();
       consoleView?.render();
-      if (state.tab === 'connect') setTab('pick', true);
-      showToast(j.truncated ? j.message : `已发现 ${state.discovered.length} 项可选功能`);
+      if (!quiet && state.tab === 'connect') setTab('pick', true);
+      if (!quiet) showToast(j.truncated ? j.message : `已发现 ${state.discovered.length} 项可选功能`);
     } catch (err) {
-      if (view === cardEl) {
+      if (view === cardEl && state.finding === run) {
         const msg = err.message || '连接 Home Assistant 失败';
         picker.error(msg);
-        showToast(msg);
-        btn.textContent = oldText;
+        if (!quiet) showToast(msg, 'error');
       }
     } finally {
-      if (view === cardEl) { state.busy = ''; syncHeader(); }
+      if (view === cardEl) {
+        if (!quiet) state.busy = '';
+        if (state.finding === run) state.finding = null;
+        syncHeader();
+      }
     }
   }
 
-  async function runVoiceTest(payload) {
+  async function runVoiceTest(target) {
     if (!cardEl || state.busy) return;
     if (!state.enabled) return showToast('请先打开顶部「智能家居」开关');
     if (state.dirty || state.rawDirty) return showToast('请先保存或撤销排布修改');
-    if (payload.op !== 'status') return;
     const out = cardEl.querySelector('#haVoiceRes');
     out.hidden = false;
     out.className = 'ha-voice-res';
-    out.textContent = '正在请求小智智能家居语音接口…';
+    out.textContent = '正在问…';
     try {
-      const j = await haApi('api/ha/voice', { method: 'POST', json: payload });
-      out.textContent = j.text || '执行完成';
+      const j = await haApi('api/ha/voice', { method: 'POST', json: { op: 'status', target } });
+      out.textContent = j.text || '没有得到回答';
     } catch (err) {
       out.className = 'ha-voice-res err';
       out.textContent = err.message || '语音测试失败';
@@ -554,7 +553,7 @@
     state.entities = list.flatMap(g => g.ids);
     markDirty();
     renderSelected();
-    showToast(mode === 'room' ? '已按房间归类排序，请点击保存生效' : '已将空调、灯光等常用电器置顶，请点击保存生效');
+    showToast(mode === 'room' ? '已按房间排好，记得保存' : '空调、灯光等常用电器已排到前面，记得保存');
   }
 
   function jumpToCard(key) {
@@ -605,30 +604,29 @@
         </section>
 
         <section class="ha-pane" data-ha-pane="layout" hidden>
-          <div class="card">
-            <div class="card-hd"><h2>大屏卡片排布与别名</h2><span class="sub" id="haCount"></span></div>
-            <p class="lead" id="haLayoutHint">点名称展开功能、改别名或移除。箭头调整大屏卡片顺序。</p>
+          <div class="card" hidden>
+            <div class="card-hd"><h2>大屏预览</h2></div>
             <div id="haLayoutStudio" hidden></div>
-            <div class="ha-toolbar">
+          </div>
+          <div class="card">
+            <div class="card-hd"><h2>顺序和名称</h2><span class="sub" id="haCount"></span></div>
+            <p class="lead" id="haLayoutHint">按住左边的点上下拖动排序。点名称可以改别名、移除功能。</p>
+            <div class="ha-toolbar" id="haSortTools">
               <button type="button" class="btn sm" id="btnHaSortRoom">按房间归类</button>
               <button type="button" class="btn sm" id="btnHaSortCommon">常用电器置顶</button>
               <button type="button" class="btn sm bad" id="btnHaCleanMissing" hidden>清理失效项</button>
             </div>
-            <details class="ha-voice-box" id="haVoiceBox">
-              <summary>语音查询测试</summary>
-              <p class="ha-hint" style="margin-top:6px">点示例或输入设备名，查看小智会如何回答。这里只查询状态。</p>
-              <div class="ha-voice-chips" id="haVoiceChips"></div>
-              <div class="ha-voice-row">
-                <input class="inp" id="haVoiceInp" type="text" placeholder="输入设备名，如：客厅空调、卧室温湿度" maxlength="48">
-                <button type="button" class="btn sm tint" id="btnHaVoiceQuery">测试查询</button>
-              </div>
-              <div class="ha-voice-res" id="haVoiceRes" role="status" hidden></div>
-            </details>
             <div class="ha-sel-list" id="haSelList"></div>
-            <div class="ha-acts">
-              <button type="button" class="btn solid" id="btnHaSave">保存配置</button>
-              <span id="haChanges" class="ha-hint" role="status"></span>
+          </div>
+          <div class="card">
+            <div class="card-hd"><h2>试试问小智</h2></div>
+            <p class="lead">点一个设备，或输入名称，看小智会怎么回答。只查状态，不会控制家电。</p>
+            <div class="ha-voice-chips" id="haVoiceChips"></div>
+            <div class="ha-voice-row">
+              <input class="inp" id="haVoiceInp" type="text" aria-label="设备名称" placeholder="如：客厅空调" maxlength="48">
+              <button type="button" class="btn sm tint" id="btnHaVoiceQuery">问一下</button>
             </div>
+            <div class="ha-voice-res" id="haVoiceRes" role="status" hidden></div>
           </div>
         </section>
 
@@ -647,15 +645,14 @@
                 <span class="ha-hint" id="haTokHint"></span>
               </label>
               <div class="ha-acts">
-                <button type="button" class="btn sm tint" id="btnHaConnDiscover">测试连接并选设备</button>
-                <button type="button" class="btn sm solid" id="btnHaConnSave">保存连接</button>
+                <button type="button" class="btn sm solid" id="btnHaConnDiscover">测试连接并选设备</button>
                 <button type="button" class="btn sm" id="btnHaClearTok" hidden>清除令牌</button>
               </div>
             </details>
             <div class="ha-diag">
               <div><span>连接状态</span><b id="haDiagConn">读取中</b></div>
-              <div><span>本屏功能额度</span><b id="haDiagEnt">0 / 128</b></div>
-              <div><span>设备目录</span><b id="haDiagCap">未扫描</b></div>
+              <div><span>本屏已选</span><b id="haDiagEnt">0 / 128</b></div>
+              <div><span>可选功能</span><b id="haDiagCap">尚未读取</b></div>
             </div>
           </div>
 
@@ -685,14 +682,14 @@
         </section>
 
         <div class="save-bar dirty ha-savebar" id="haStickySave" role="status" hidden>
-          <span id="haStickyText">有更改尚未保存</span>
-          <button type="button" class="btn sm" id="btnHaDiscard">放弃修改</button>
-          <button type="button" class="btn sm solid" id="btnHaStickySave">保存并同步大屏</button>
+          <span id="haStickyText"></span>
+          <button type="button" class="btn sm" id="btnHaDiscard">不改了</button>
+          <button type="button" class="btn sm solid" id="btnHaSave">保存</button>
         </div>
       </fieldset>`;
     page.appendChild(cardEl);
 
-    picker = window.tsHaPicker.mount(cardEl, esc, () => state, saveConfig, (ids, add) => {
+    picker = window.tsHaPicker.mount(cardEl, esc, () => state, (ids, add) => {
       const chosen = new Set(state.entities);
       let changed = false;
       for (const id of ids) {
@@ -722,7 +719,7 @@
     consoleView = window.tsHaConsole.mount(cardEl, esc, {
       getState: () => state,
       showToast,
-      sendCmd: (data,verb) => live.send(data,verb),
+      sendCmd: (data,verb,how) => live.send(data,verb,how),
       refreshLive: () => live.refresh(),
       goTab: t => setTab(t, true),
       jumpToCard: key => {
@@ -754,19 +751,22 @@
       markDirty();
       renderSelected();
       picker.render();
-      showToast(`已移除 ${dead.size} 项失效实体，请点击保存生效`);
+      showToast(`已移除 ${dead.size} 项失效功能，记得保存`);
     });
     cardEl.querySelector('#haVoiceChips').addEventListener('click', ev => {
       const b = ev.target.closest('[data-voice-sample]');
       if (!b) return;
-      const sample = cardEl.querySelector('#haVoiceChips')._samples?.[Number(b.dataset.voiceSample)];
-      if (!sample) return;
-      if (sample.target) cardEl.querySelector('#haVoiceInp').value = sample.target;
-      runVoiceTest(sample);
+      const name = cardEl.querySelector('#haVoiceChips')._samples[Number(b.dataset.voiceSample)] || '';
+      cardEl.querySelector('#haVoiceInp').value = name;
+      runVoiceTest(name);
     });
     cardEl.querySelector('#btnHaVoiceQuery').addEventListener('click', () => {
-      const q = cardEl.querySelector('#haVoiceInp').value.trim();
-      runVoiceTest({ op: 'status', target: q });
+      runVoiceTest(cardEl.querySelector('#haVoiceInp').value.trim());
+    });
+    cardEl.querySelector('#haVoiceInp').addEventListener('keydown', ev => {
+      if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+      ev.preventDefault();
+      runVoiceTest(ev.target.value.trim());
     });
     cardEl.querySelector('#btnHaEye').addEventListener('click', () => {
       const inp = cardEl.querySelector('#haTokInp');
@@ -779,6 +779,7 @@
       markDirty();
     });
     function connectionEdited() {
+      state.finding = null;
       state.discovered = [];
       state.groups.clear();
       state.liveById = {};
@@ -799,8 +800,6 @@
       connectionEdited();
     });
     cardEl.querySelector('#btnHaSave').addEventListener('click', saveConfig);
-    cardEl.querySelector('#btnHaConnSave').addEventListener('click', saveConfig);
-    cardEl.querySelector('#btnHaStickySave').addEventListener('click', saveConfig);
     cardEl.querySelector('#btnHaDiscard').addEventListener('click', () => {
       state.dirty = state.rawDirty = false;
       loadConfig();
@@ -878,20 +877,14 @@
         }
         return;
       }
-      const move = e.target.closest('button[data-move]:enabled');
-      if (move) {
-        const list = picker.cards(), i = Number(move.dataset.pos), j = i + Number(move.dataset.move);
-        if (list[i] && list[j]) {
-          [list[i], list[j]] = [list[j], list[i]];
-          state.entities = list.flatMap(card => card.ids);
-          markDirty();
-          renderSelected();
-          const dest = cardEl.querySelectorAll('.hp-current')[j];
-          dest?.querySelector('summary')?.focus({ preventScroll: true });
-          dest?.querySelector('summary')?.scrollIntoView({ block: 'nearest' });
-        }
-        return;
-      }
+    });
+    const order = window.tsHaSort.mount(cardEl.querySelector('#haSelList'), (from, to) => {
+      const list = picker.cards();
+      list.splice(to, 0, ...list.splice(from, 1));
+      state.entities = list.flatMap(card => card.ids);
+      markDirty();
+      renderSelected();
+      order.focus(to);
     });
     cardEl.querySelector('#btnHaApplyRaw').addEventListener('click', () => {
       const raw = cardEl.querySelector('#haRawEntities').value || '';
@@ -974,7 +967,7 @@
         markDirty();
         renderSelected();
         picker.render();
-        showToast(`已导入 ${dedup.length} 项功能和 ${Object.keys(aliases).length} 个别名，请点「保存并同步大屏」`);
+        showToast(`已导入 ${dedup.length} 项功能和 ${Object.keys(aliases).length} 个别名，记得保存`);
       } catch (err) {
         showToast('导入失败：' + (err.message || 'JSON 格式错误'));
       }

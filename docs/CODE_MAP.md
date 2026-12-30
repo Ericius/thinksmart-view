@@ -56,14 +56,15 @@
 | `study_tools.js` + `study_tools.css` | 224 / 77 KB | 学习工具箱（词典/音标/课程表/汇率/世界时钟/潮汐）前端 |
 | `market.html` | 100 KB | 独立全屏金融行情页面（含经典/光谱/窗景三套主题配色） |
 | `muse-family.js` + `muse-room.js` | 28 / 8 KB | Muse 家庭成员卡片与实时语音通话房间 |
-| `ha_panel.js` + `ha_panel.css`（及 `admin/web/ha_admin.js`） | 38 / 22 / 49 KB | Home Assistant 底栏入口和五主题独立面板。每屏独立保存最多六张常用卡，房间按 HA 区域、别名或名称前缀分组，场景批量操作先确认。后台「设置 → 内容与服务 → 智能家居」位于服务器监控下方（`#cfg-ha`），独立控制开关、连接和设备。底栏随主页状态 `ha_rev` 刷新，关闭、缺少地址或令牌、未选有效设备时隐藏。入口检测只读本地配置，分组开关不控制智能家居。 |
+| `ha_panel.js` + `ha_panel.css`（及 `admin/web/ha_admin.js`） | 33 / 17 / 48 KB | Home Assistant 底栏入口和五主题独立面板。每屏独立保存最多六张常用卡，房间按 HA 区域、别名或名称前缀分组，场景批量操作先确认。后台「设置 → 内容与服务 → 智能家居」位于服务器监控下方（`#cfg-ha`），独立控制开关、连接和设备。底栏随主页状态 `ha_rev` 刷新，关闭、缺少地址或令牌、未选有效设备时隐藏。入口检测只读本地配置，分组开关不控制智能家居。 |
 | `ha_recipes.js` | 27 KB | [内置的社区组件](HA_PICKER.md#内置的社区组件)。由 `tools/vendor_ha_recipes.py` 校验归档并生成，包含筛选、类型排序、模式图标、读数与能力推荐逻辑及上游许可证。先于其他 HA 面板脚本加载。 |
-| `ha_model.js` | 26 KB | 屏幕与后台共用的设备分组、场景、告警、常用顺序、确认规则和前台变动通知，先于卡片引入。 |
+| `ha_model.js` | 32 KB | 屏幕与后台共用的设备分组、场景、告警、常用顺序、确认规则、前台变动通知，以及「先显示、后确认」和连点合并（`wishes()`），先于卡片引入。 |
 | `system/bin/thinksmart_ha_sync.py` | 18 KB | HA 已选实体的前台订阅和按需更新、并发读合并、操作过期保护和状态缓存。后台与设备共享主页服务的订阅。 |
-| `admin/web/ha_console.js` + `ha_controls.js` + `ha_live.js` + `ha_layout.js` | 36 / 20 / 9 / 10 KB | 网页控制台、分类型控件、前台刷新和操作、横竖屏排布预览与常用编排。排布不发送家电指令。 |
-| `ha_cards.js` + `ha_cards.css` | 39 / 23 KB | 按 HA 设备组合已选实体，提供分路、温控、传感器、遥控器等卡片，以及历史趋势、设备类型与状态分类、需关注、区域筛选和滑动翻页。面板负责常用、确认和发送指令。 |
-| `ha_features.js` + `ha_features.css` + `system/bin/thinksmart_ha_features.py` | 21 / 7 / 18 KB | 按 HA 能力显示灯光、温控、媒体、风扇、扫地机、窗帘、通用数值与选择等控制。服务端检查当前状态、设备和参数范围，按需读取指定传感器曲线、摄像头画面和扫地机区域。趋势图支持触控和键盘逐点查看。 |
-| `system/bin/thinksmart_ha_catalog.py` + `admin/web/ha_picker.js` | 29 / 27 KB | [按设备选择 HA 功能](HA_PICKER.md)。从允许的状态列表构建清单，按注册表设备、类型和区域归类，整台勾选常用项，单选高级项。提供卡片调序和只读语音状态摘要，阻止格式化、重置等操作。管理端通过原有 `/admin/ha_admin.js` 按依赖顺序加载共享模型与后台脚本。 |
+| `admin/web/ha_console.js` + `ha_controls.js` + `ha_live.js` + `ha_layout.js` + `ha_sort.js` | 37 / 22 / 10 / 10 / 4 KB | 网页控制台、分类型控件、前台刷新和排队发送、横竖屏排布预览与常用编排、拖动排序。排布不发送家电指令。 |
+| `ha_faces.js` + `ha_faces.css` | 27 / 15 KB | 每种设备卡片的正面：名称、一个主要数字或状态、一排操作，以及 1 到 6 张卡片在横屏和竖屏上的位置。 |
+| `ha_cards.js` + `ha_cards.css` | 17 / 7 KB | 按 HA 设备组合已选实体，提供设备类型与状态分类、需关注、区域筛选、滑动翻页和详情框架。面板负责常用、确认和发送指令。 |
+| `ha_features.js` + `ha_features.css` + `system/bin/thinksmart_ha_features.py` | 28 / 7 / 25 KB | 按 HA 能力显示灯光、温控、媒体、风扇、扫地机、窗帘、通用数值与选择等控制。服务端检查当前状态、设备和参数范围，按需读取指定传感器曲线、摄像头画面和扫地机区域。趋势图支持触控和键盘逐点查看。 |
+| `system/bin/thinksmart_ha_catalog.py` + `admin/web/ha_picker.js` | 35 / 26 KB | [按设备选择 HA 功能](HA_PICKER.md)。从允许的状态列表构建清单，按注册表设备、类型和区域归类，整台勾选常用项，单选高级项。提供卡片调序和只读语音状态摘要，阻止格式化、重置等操作。管理端通过原有 `/admin/ha_admin.js` 按依赖顺序加载共享模型与后台脚本。 |
 | `qqmusic/web/sources.js` + `sources.css` | 17 / 18 KB | 音乐页四个来源（QQ音乐 / 网易云 / 电台 / 本地）的公共部分：左边选来源、上面一行选分组、封面墙、列表页的开合、「正在播放」的记号；QQ 的歌单墙和排行榜也在这里 |
 | `qqmusic/web/radio_ui.js` / `library_ui.js` / `netease_ui.js` | 19 / 26 / 8 KB | 电台（分类、节目单、续播）、本地（NAS / 飞牛 / SMB / 本机 / U盘）、网易云（推荐、歌单）各自的内容。都在主脚本前面载入，主脚本里的变量用到时才读 |
 | `qqmusic/web/account_ui.js` | 20 KB | 左边「账号」一页：QQ音乐和网易云的登录、换账号、退出、音质，登录快到期的提醒。同一时间只有一张二维码，看得见才去问，离开就停 |

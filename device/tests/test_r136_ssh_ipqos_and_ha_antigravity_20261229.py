@@ -94,6 +94,7 @@ class TestSshIpqosAndQuietConsole(unittest.TestCase):
             '/usr/local/share/thinksmart-admin/ha_controls.js': 0o644,
             '/usr/local/share/thinksmart-admin/ha_live.js': 0o644,
             '/usr/local/share/thinksmart-admin/ha_layout.js': 0o644,
+            '/usr/local/share/thinksmart-admin/ha_sort.js': 0o644,
             '/usr/local/share/thinksmart-admin/ha_console.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.js': 0o644,
             '/usr/local/share/thinksmart-home/ha_panel.css': 0o644,

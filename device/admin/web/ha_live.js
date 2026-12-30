@@ -33,6 +33,7 @@
   }
   function mount(root,s,{active,api,toast,sync,paint,redraw,view,picker,load}) {
     let timer=0,poll=null,needsRefresh=false,failures=0,command=0;
+    const turns=[];                              // commands waiting for the running one
     const shown=()=>active()&&s.tab==='console'&&!document.hidden&&root.getClientRects().length>0;
     const ready=()=>s.loaded&&s.enabled&&s.url&&s.tokenSet&&s.savedEntities.size&&!s.dirty&&!s.rawDirty&&!s.clearToken;
     const busy=()=>s.busy||view.interacting();
@@ -63,6 +64,7 @@
     function stop(leave=true){
       if (leave) {
         updates.stop();
+        view.flush();                            // the last taps still go out
         // A server without a live feed can change even during a short tab switch.
         if (s.loaded && ready()) needsRefresh=true;
       }
@@ -131,29 +133,42 @@
         }
       }
     }
-    async function send(payload,hint){
-      const eid=payload.entity_id,e=s.liveById[eid];
+    // how: '' asks and reports · 'quiet' the control itself shows the result · 'wish' comes back later
+    // when something is running (null) · 'leaving' the page is going away, nobody waits for the answer.
+    async function send(payload,hint='',how=''){
+      const eid=payload.entity_id;
+      const body=()=>s.revision?{...payload,revision:s.revision}:{...payload};
+      if (how==='leaving') {
+        fetch('api/ha/call',{method:'POST',keepalive:true,credentials:'same-origin',
+          headers:{'Content-Type':'application/json','X-TS-Admin':'1'},body:JSON.stringify(body())}).catch(()=>{});
+        needsRefresh=true;
+        return true;
+      }
+      if (how==='wish'&&s.busy) return null;
       if (age()>=45000) {guard();kick();return false;}
-      const allowed=()=>shown()&&ready()&&e&&s.liveById[eid]===e&&window.tsHaControls.available(s,e,payload.action);
-      if (!allowed()) return false;
+      const e=s.liveById[eid];
+      const allowed=()=>shown()&&ready()&&!!s.liveById[eid]&&window.tsHaControls.available(s,s.liveById[eid]);
+      if (!e||!allowed()) return false;
       if (root.querySelector('#haTokInp').value||normalUrl(root.querySelector('#haUrlInp').value)!==normalUrl(s.url)) return false;
-      const q=confirmMessage(e,payload,hint);
+      const q=confirmMessage(e,payload,hint), state=JSON.stringify(M.confirmState(e));
       const before=performance.now();
       if (q&&!window.confirm(q)) return false;
       if (q&&performance.now()-before>=30000) {toast('确认已过期，请重新操作');needsRefresh=true;kick();return false;}
       if (age()>=45000) {guard();kick();return false;}
-      if (!allowed()) return false;
+      // One command at a time. The next one waits for its turn, "stop" does not.
+      while (s.busy==='control'&&payload.action!=='stop') await new Promise(go=>turns.push(go));
+      if (!allowed()||q&&JSON.stringify(M.confirmState(s.liveById[eid]))!==state) {
+        if (active()) toast('设备状态有变动，这一步没有执行，请再试一次');
+        return false;
+      }
       stop(false);
       const ticket=++command;
-      s.stoppable=M.stoppable(e,payload.action)?eid:'';
       s.busy='control';
-      view.clearTyping();
-      sync();view.render();
+      sync();view.render(true);
       try {
-        const body={...payload};
-        if (s.revision) body.revision=s.revision;
-        if (q&&updates.supported()) body.expected=M.confirmState(e);
-        const j=await api('api/ha/call',{method:'POST',json:body,timeout:28000});
+        const json=body();
+        if (q&&updates.supported()) json.expected=M.confirmState(e);
+        const j=await api('api/ha/call',{method:'POST',json,timeout:28000});
         if (!active()||ticket!==command) return false;
         if (j.status) receive(s,j.status);
         if (j.entity?.entity_id===eid){
@@ -165,26 +180,26 @@
           }
         }
         if (!j.status&&!j.entity) fail('已发送，等待设备返回状态。');
-        toast(j.message||'操作已发送');
+        if (!how) toast(j.message||'操作已发送');
         needsRefresh=true;
         return true;
       } catch(err){
         if (active()&&ticket===command) {
           fail('未确认操作结果，正在核对状态。');
           needsRefresh=true;
-          toast(err.message||'操作失败');
+          toast(err.message||'操作失败','error');
         }
         return false;
       } finally {
         if (active()&&ticket===command) {
-          s.stoppable='';
           s.busy='';
-          sync();view.render();
+          sync();view.render(true);
           if (s.tab==='layout') paint();
           if (s.tab==='pick') redraw();
           updates.start();
           later(e.domain==='cover'?2200:1050);
         }
+        turns.shift()?.();
       }
     }
     const switchPage=()=>{
@@ -198,6 +213,7 @@
     window.addEventListener('pageshow',switchPage);
     function destroy(){
       stop();observer.disconnect();view.destroy();
+      while (turns.length) turns.shift()();
       document.removeEventListener('visibilitychange',switchPage);
       window.removeEventListener('pageshow',switchPage);
     }

@@ -24,6 +24,7 @@ module.exports = async function checkHaPicker(browser, openPage) {
     item('d5','button.diagnose','设备诊断 <img src=x>',false)];
   for (const width of [390,1440]) {
     const writes = [], controls = [];
+    let finds = 0;
     const cfg = {ok:true,enabled:true,url:'http://ha.local:8123',token_set:true,
       entities:[one],aliases:{},status:{entities:entities.slice(0,1)}};
     const {page:p,errors} = await openPage(browser,'admin',width,async (url,req)=>{
@@ -36,7 +37,10 @@ module.exports = async function checkHaPicker(browser, openPage) {
         return {json:cfg};
       }
       if (url === '/admin/api/ha/call') controls.push(url);
-      if (url === '/admin/api/ha/discover') return {json:{ok:true,registry:true,groups,entities,blocked:3}};
+      if (url === '/admin/api/ha/discover') {
+        finds++;
+        return {json:{ok:true,registry:true,groups,entities,blocked:3}};
+      }
       return {json:{ok:true,logged_in:true,plugins:{home_assistant:true},themes:[],settings:{},items:[]}};
     });
     await p.evaluate(w => {document.documentElement.dataset.theme=w===390?'light':'dark';location.hash='cfg-ha';},width);
@@ -45,9 +49,13 @@ module.exports = async function checkHaPicker(browser, openPage) {
     const search = q => by('#haPickSearch').fill(q);
     const pick = id => by('[data-ha-pick="'+id+'"]');
     const groupsEl = by('.hp-group');
+    // The list loads by itself, the button reads it again.
     await goTab('pick');
-    await by('#btnHaDiscover:enabled').click();
     await groupsEl.first().waitFor();
+    assert.equal(finds,1);
+    await by('#btnHaDiscover:enabled').click();
+    await by('#btnHaDiscover:enabled').waitFor();
+    assert.equal(finds,2);
     assert.equal(await groupsEl.count(),5);
     assert.equal(await by('#haPickList [data-ha-pick]').count(),0);
     assert.match(await by('#hpIntro').textContent(),/隐藏 3 项/);
@@ -96,8 +104,8 @@ module.exports = async function checkHaPicker(browser, openPage) {
     await by('[data-hp-tab=selected]').click();
     assert.equal(await groupsEl.count(),2);
     assert.deepEqual(writes,[]);
-    await by('#hpSave').click();
-    await by('#hpSave:enabled').waitFor();
+    await by('#btnHaSave').click();
+    await by('#haStickySave').waitFor({state:'hidden'});
     assert.deepEqual(writes,[{url:cfg.url,entities:[one,long],aliases:{[long]:'客厅温度'}}]);
     await search('客厅温度');
     assert.equal(await pick(long).isChecked(),true);
@@ -123,14 +131,30 @@ module.exports = async function checkHaPicker(browser, openPage) {
     await by('[data-ha-up="sensor.fridge"]').click();
     assert.equal((await by('#haRawEntities').inputValue()).split('\n')[1],'sensor.fridge');
     await by('[data-ha-up="sensor.freezer"]').click();
-    await by('[data-pos="1"][data-move="-1"]').click();
-    assert.deepEqual((await by('#haRawEntities').inputValue()).split('\n'),['sensor.freezer','sensor.fridge',one,'sensor.study']);
+    // Order: arrow keys on the grip, then the same way back and forth with a drag.
+    const order = async () => (await by('#haRawEntities').inputValue()).split('\n');
+    const grip = i => by('.hp-block .ts-dock-grip').nth(i);
+    await grip(1).press('ArrowUp');
+    assert.deepEqual(await order(),['sensor.freezer','sensor.fridge',one,'sensor.study']);
+    const drag = async (from,to) => {
+      await grip(from).evaluate(e=>e.scrollIntoView({block:'center'}));
+      const a = await grip(from).boundingBox(), x = a.x+a.width/2;
+      await p.mouse.move(x,a.y+a.height/2);
+      await p.mouse.down();
+      const b = await grip(to).boundingBox(), end = b.y+b.height/2+(to>from?16:-16);   // opened cards close when a drag starts
+      for (let i=1;i<=8;i++) await p.mouse.move(x,a.y+a.height/2+(end-a.y-a.height/2)*i/8);
+      await p.mouse.up();
+    };
+    await drag(0,1);
+    assert.deepEqual(await order(),[one,'sensor.freezer','sensor.fridge','sensor.study']);
+    await drag(1,0);
+    assert.deepEqual(await order(),['sensor.freezer','sensor.fridge',one,'sensor.study']);
     assert.equal(await by('#haAdminCard').evaluate(d=>d.scrollWidth<=d.clientWidth+1),true);
     if (process.env.HA_TEST_SHOTS) await by('.hp-current[open] summary').evaluateAll(nodes=>nodes.forEach(n=>n.parentElement.open=false));
     if (process.env.HA_TEST_SHOTS) await by('#haSelList').locator('..').screenshot({
       path:process.env.HA_TEST_SHOTS+'/selected-'+width+'.png'});
     await by('#btnHaSave').click();
-    await by('#btnHaSave:enabled').waitFor();
+    await by('#haStickySave').waitFor({state:'hidden'});
     assert.deepEqual(writes.at(-1).entities,['sensor.freezer','sensor.fridge',one,'sensor.study']);
     await goTab('connect');
     await by('#hpConnect summary').click();

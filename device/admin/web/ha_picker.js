@@ -14,20 +14,22 @@
 #haAdminCard .ha-raw>summary::before{margin-right:10px}
 #haAdminCard .hp-connect[open]>summary::after,#haAdminCard .hp-group[open]>summary::after,#haAdminCard .hp-more[open]>summary::after,#haAdminCard .ha-raw[open]>summary::before{transform:rotate(45deg)}
 #haAdminCard .hp-head h2{margin:0;font-size:17px;font-weight:650}
-#haAdminCard .hp-head .btn,#haAdminCard .hp-save .btn{min-height:40px}
+#haAdminCard .hp-head .btn{min-height:40px}
 #haAdminCard #haPickSearch{width:100%;min-height:44px;margin:12px 0;font-size:16px}
 #haAdminCard .hp-filter{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 #haAdminCard .hp-filter select{flex:1 1 120px;min-width:120px;max-width:100%;appearance:none;-webkit-appearance:none;height:44px;padding:0 28px 0 12px;font-size:15px;border-radius:12px;color:inherit;background:linear-gradient(45deg,transparent 50%,currentColor 50%) right 16px center/5px 5px no-repeat,linear-gradient(135deg,currentColor 50%,transparent 50%) right 11px center/5px 5px no-repeat,var(--surface-2);border:1px solid var(--line);text-overflow:ellipsis}
 #haAdminCard .hp-filter select:focus-visible{outline:2px solid var(--accent)}
 #haAdminCard .hp-filter button{font-size:13px}
 #haAdminCard .hp-block{position:relative;min-width:0}
-#haAdminCard .hp-current{border:1px solid var(--line);border-radius:14px;min-width:0;position:relative}
-#haAdminCard .hp-current>summary{display:flex;align-items:center;gap:10px;padding:10px 100px 10px 12px;min-height:68px}
-#haAdminCard .hp-current>summary::before{content:"";width:8px;height:8px;flex:none;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(-45deg)}
-#haAdminCard .hp-current[open]>summary::before{transform:rotate(45deg)}
-#haAdminCard .hp-sort{position:absolute;right:8px;top:13px;display:flex;gap:4px}
-#haAdminCard .hp-sort .btn{width:40px;min-height:40px;padding:0;font-size:18px}
-#haAdminCard .hp-current .ha-sel-item{margin:0 6px 6px;border:0;border-radius:10px}
+#haAdminCard .hp-current{border:1px solid var(--line);border-radius:14px;min-width:0;background:var(--surface)}
+#haAdminCard .hp-current>summary{display:flex;align-items:center;gap:10px;padding:8px 16px 8px 44px;min-height:60px}
+#haAdminCard .hp-current>summary::after{content:"";width:8px;height:8px;margin-right:3px;flex:none;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+#haAdminCard .hp-current[open]>summary::after{transform:translateY(2px) rotate(225deg)}
+#haAdminCard .hp-block>.ts-dock-grip{position:absolute;left:6px;top:7px;z-index:1;scroll-margin:calc(var(--tb,64px) + 16px) 0 120px}
+#haAdminCard .hp-block.dragging{z-index:2}
+#haAdminCard .hp-block.dragging>.ts-dock-grip{cursor:grabbing;color:var(--accent)}
+#haAdminCard .hp-block.dragging>.hp-current{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 12px 26px -8px rgba(0,0,0,.45)}
+#haAdminCard .hp-current .ha-sel-item{margin:0 8px 8px;border:0;border-radius:10px}
 #haAdminCard .hp-current b{overflow-wrap:anywhere}
 #haAdminCard .hp-tabs{display:flex;align-items:center;gap:2px;border-radius:12px;background:var(--surface-2);padding:3px}
 #haAdminCard .hp-tabs button{border:0;padding:0 13px;background:transparent;border-radius:10px;min-height:36px;font:inherit;font-size:14px;color:var(--muted);cursor:pointer}
@@ -42,7 +44,7 @@
 #haAdminCard .hp-device input{appearance:auto;accent-color:var(--accent);width:21px;height:21px;margin:0;cursor:pointer}
 #haAdminCard .hp-icon{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--surface-2);color:var(--muted);flex-shrink:0}
 #haAdminCard .hp-group[open] .hp-icon,#haAdminCard .hp-group[data-picked] .hp-icon{background:var(--accent);color:var(--on-fill)}
-#haAdminCard .hp-icon svg{width:21px;height:21px}
+#haAdminCard .hp-icon svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #haAdminCard .hp-meta{flex:1;min-width:0;overflow-wrap:anywhere}
 #haAdminCard .hp-meta b{display:block;font-weight:600;font-size:15px}
 #haAdminCard .hp-meta small{display:block;line-height:1.5;font-size:12px;color:var(--muted);margin-top:2px}
@@ -58,14 +60,12 @@
 #haAdminCard .hp-row small{display:block;color:var(--muted);font-weight:400;font-size:12px}
 #haAdminCard .hp-now{font-size:13px;color:var(--muted);max-width:32%;text-align:right}
 #haAdminCard .hp-more>summary{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;min-height:44px;line-height:1.4;color:var(--muted);font-size:14px}
-#haAdminCard .hp-save{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px}
-#haAdminCard .hp-save .btn{flex-shrink:0}
+#haAdminCard .hp-count{margin:10px 0 0;text-align:right}
 #haAdminCard .hp-list :focus-visible,#haAdminCard .hp-tabs :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 @media(max-width:520px){
- #haAdminCard .hp-group>summary{gap:7px;padding:10px}
- #haAdminCard .hp-device+.hp-icon{display:none}
- #haAdminCard .hp-icon{width:30px;height:30px;border-radius:10px}
- #haAdminCard .hp-icon svg{width:18px;height:18px}
+ #haAdminCard .hp-group>summary{gap:8px;padding:10px 12px 10px 6px}
+ #haAdminCard .hp-icon{width:32px;height:32px;border-radius:10px}
+ #haAdminCard .hp-icon svg{width:19px;height:19px}
  #haAdminCard .hp-items{padding:0 6px 6px}
  #haAdminCard .hp-list{max-height:52vh;scrollbar-gutter:auto}
  #haAdminCard .hp-tabs button{min-height:38px;padding:0 12px}
@@ -73,7 +73,7 @@
 }
 `;
   const markup = `
-    <div class="hp-head"><h2>选择设备</h2><button type="button" class="btn sm tint" id="btnHaDiscover">测试连接并发现设备</button></div>
+    <div class="hp-head"><h2>选择设备</h2><button type="button" class="btn sm tint" id="btnHaDiscover">读取设备</button></div>
     <div class="hp-info" id="hpIntro" role="status"></div>
     <div id="haPickWrap" hidden>
       <input class="inp" id="haPickSearch" type="search" aria-label="搜索全部设备和功能" placeholder="搜索设备、房间、功能或实体 ID" autocomplete="off" spellcheck="false">
@@ -91,45 +91,24 @@
         <div id="hpStats" class="ha-hint" aria-live="polite"></div>
       </div>
       <div class="hp-list" id="haPickList" aria-label="可选设备"></div>
-      <div class="hp-save"><span class="ha-hint" id="hpCount"></span>
-        <button type="button" class="btn solid" id="hpSave">保存到本屏</button></div>
+      <p class="ha-hint hp-count" id="hpCount"></p>
     </div>`;
-  const paths = {
-    light:'M9 18h6M10 21h4M9 15c0-2-4-3-4-7a7 7 0 1 1 14 0c0 4-4 5-4 7Z',
-    climate:'M3 4h18v9H3ZM6 10h12M7 16c0 2-1 3-2 3M12 16v5M17 16c0 2 1 3 2 3',
-    plug:'M8 3v4M16 3v4M5 8h14v3a7 7 0 0 1-14 0ZM12 18v3',
-    sensor:'M10 14V5a3 3 0 1 1 6 0v9a5 5 0 1 1-6 0ZM13 8v9M4 6h2M4 10h2',
-    toggle:'M8 6h8a6 6 0 0 1 0 12H8A6 6 0 0 1 8 6ZM16 10a2 2 0 1 1 0 4 2 2 0 1 1 0-4Z',
-    video:'M3 6h13v12H3ZM16 10l5-3v10l-5-3',
-    appliance:'M5 3h14v18H5ZM5 8h14M8 12v2M8 5v1',
-    cooking:'M4 9h16v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 9h20M10 6h4M8 2l-1 2m10-2-1 2',
-    hub:'M4 14h16v6H4zM8 17h.2M12 17h.2M5 6q7-6 14 0m-11 3q4-3 8 0M12 11h.2',
-    lock:'M5 10h14v11H5zM7 10V7a5 5 0 1 1 10 0v3M12 14v3',
-    alarm:'M6 16h12l-1-3V9a5 5 0 0 0-10 0v4zM10 20q2 2 4 0M2 11q0-5 3-8M22 11q0-5-3-8',
-    energy:'M14 2 4 14h7l-1 8 10-12h-7z',
-    media:'M2 4h20v14H2zM9 21h6M10 8l5 3-5 3z',
-    cover:'M2 4h20M4 4v16l6-2V4m10 0v16l-6-2V4M7 4v8m10-8v8',
-    vacuum:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M5 15a8 8 0 0 0 14 0M14 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
-    fan:'M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M12 10c0-5 3-9 6-7 3 3-2 7-6 7M14 12c5 0 9 3 7 6-3 3-7-2-7-6M12 14c0 5-3 9-6 7-3-3 2-7 6-7M10 12c-5 0-9-3-7-6 3-3 7 2 7 6',
-    generic:'M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM17 14v6M14 17h6',
-  };
   const kinds={hub:'网关',cooking:'厨电',speaker:'影音',purifier:'净化器',light:'灯光',plug:'开关插座',switch:'开关插座',climate:'温控',humidifier:'加湿除湿',fan:'风扇',
     water_heater:'热水器',fridge:'厨电',laundry:'洗护',media:'影音',camera:'摄像头',cover:'窗帘门窗',
     alarm:'门锁安防',lock:'门锁安防',contact:'门锁安防',vacuum:'清扫',presence:'人体感应',energy:'用电',
     temperature:'温湿度',humidity:'温湿度',air:'空气质量',battery:'电池',sensor:'传感器',number:'调节设置',
     select:'调节设置',scene:'快捷操作',valve:'阀门',water:'用水',sun:'光照'};
   const kindName=g=>Object.hasOwn(kinds,g.kind)?kinds[g.kind]:g.other?'其他':'其他设备';
-  function icon(g) {
-    const n=g.name, map={speaker:'media',purifier:'fan',switch:'toggle',camera:'video',temperature:'sensor',humidity:'sensor',fridge:'appliance',
-      laundry:'appliance',water_heater:'appliance',contact:'lock',humidifier:'sensor',air:'fan',battery:'energy',presence:'alarm',
-      water:'sensor',sun:'light',number:'toggle',select:'toggle',valve:'lock',scene:'generic'};
-    const k=(g.kind==='sensor'&&/门锁|智能锁/.test(n))?'lock':Object.hasOwn(paths,g.kind)?g.kind:Object.hasOwn(map,g.kind)?map[g.kind]:
-      /门锁/.test(n)?'lock':/空调/.test(n)?'climate':/摄像/.test(n)?'video':/插座|插线/.test(n)?'plug':
-      /灯/.test(n)?'light':/冰箱|洗衣|热水|干衣/.test(n)?'appliance':/温湿|传感/.test(n)?'sensor':/开关/.test(n)?'toggle':'generic';
-    return `<span class="hp-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg></span>`;
+  const named=[[/门锁|智能锁/,'lock'],[/空调/,'climate'],[/摄像/,'camera'],[/插座|插线/,'plug'],[/灯/,'light'],[/冰箱/,'fridge'],
+    [/洗衣|干衣/,'laundry'],[/热水/,'water_heater'],[/温湿/,'temperature'],[/传感/,'sensor'],[/开关/,'switch']];
+  function icon(g,title=g.name) {
+    const C=window.tsHaConsole, byName=named.find(([re])=>re.test(title))?.[1];
+    const scene=(g.ids?.[0]||g.rows?.[0]?.entity_id||'').startsWith('scene.');
+    const kind=g.kind==='sensor'&&byName==='lock'?'lock':C.hasIcon(g.kind)?g.kind:byName||'button';
+    return `<span class="hp-icon" aria-hidden="true">${scene?C.sceneIcon(window.tsHaModel.sceneArt(title)):C.iconSvg(kind)}</span>`;
   }
 
-  function mount(root, esc, getState, save, selectCommon) {
+  function mount(root, esc, getState, selectCommon) {
     const $ = s => root.querySelector(s);
     const list = $('#haPickList'), search = $('#haPickSearch');
     const area=$('#hpRoom'), type=$('#hpKind'), resetFilters=$('#hpReset'), roomAll=$('#hpRoomAll');
@@ -137,6 +116,7 @@
     const tabs = [...root.querySelectorAll('[data-hp-tab]')];
     const intro = $('#hpIntro'), btn = $('#btnHaDiscover');
     let groups = [], query = '', scope = 'common', note = '';
+    const guide = '勾选设备，常用功能会一起选上。点名称可以单选，或添加高级功能。只影响这一台屏。';
     const norm = s => String(s || '').toLowerCase().replace(/\s+/g, '');
     const isPicked = x => getState().entities.includes(x.entity_id);
     const picked = rows => rows.filter(isPicked).length;
@@ -216,26 +196,28 @@
       }
       return [...byKey.values()];
     }
+    const summary=list=>{
+      const scenes=list.filter(g=>g.ids[0].startsWith('scene.')).length;
+      return `${list.length-scenes} 张卡${scenes?` · ${scenes} 个场景`:''} · ${getState().entities.length} / 128 项`;
+    };
     function selected(box,rows) {
-      const list=cards(), s=getState();
+      const list=cards(), s=getState(), C=window.tsHaConsole;
+      const kinds=new Map(C.packCards(C.selectedRows(s)).cards.map(c=>[c.key,c.groupKind]));
       const discById = new Map((s.discovered || []).map(x => [x.entity_id, x]));
       const open=new Set([...box.querySelectorAll('details[open]')].map(el=>el.dataset.card));
       const prior=new Set([...box.querySelectorAll('details')].map(el=>el.dataset.card));
       const parts=new Map(s.entities.map((id,i)=>[id,rows[i]]));
-      const scenes=list.filter(g=>g.ids[0].startsWith('scene.')).length;
-      $('#haCount').textContent=`${list.length-scenes} 张卡${scenes?' · '+scenes+' 个场景':''} · ${rows.length} / 128 项`;
       if (rows.length===1) { box.innerHTML=rows[0];return; }
-      box.innerHTML=list.map((g,i)=>{
+      box.innerHTML=list.map(g=>{
         const expanded=open.has(g.key)||(!prior.has(g.key)&&rows.length<=3);
         const lookup=id=>s.liveById[id] || discById.get(id);
         const missingAll=g.ids.every(id=>lookup(id)?.missing || (s.discovered.length>0 && !lookup(id)));
         const down=!missingAll && g.ids.every(id=>lookup(id)?.unavailable && lookup(id).state_text!=='未知');
-        const meta=[g.area,g.ids.length+' 项',missingAll?'未找到':down?'离线':''].filter(Boolean).join(' · ');
-        return `<div class="hp-block"><details class="hp-current" data-card="${esc(g.key)}"${expanded?' open':''}>
-          <summary>${icon(g)}<span class="hp-meta"><b>${esc(g.name)}</b><small>${esc(meta)}</small></span></summary>
-          ${g.ids.map(id=>parts.get(id)).join('')}</details>
-          <div class="hp-sort"><button type="button" class="btn sm" aria-label="上移${esc(g.name)}" data-move="-1" data-pos="${i}"${!i?' disabled':''}>↑</button>
-          <button type="button" class="btn sm" aria-label="下移${esc(g.name)}" data-move="1" data-pos="${i}"${i===list.length-1?' disabled':''}>↓</button></div></div>`;
+        const what=g.ids[0].startsWith('scene.')?'场景':g.ids.length>1||!g.area?g.ids.length+' 项功能':'';
+        const meta=[g.area,what,missingAll?'未找到':down?'离线':''].filter(Boolean).join(' · ');
+        return `<div class="hp-block">${window.tsHaSort.grip(esc(g.name))}<details class="hp-current" data-card="${esc(g.key)}"${expanded?' open':''}>
+          <summary>${icon({...g,kind:kinds.get(g.key)||g.kind})}<span class="hp-meta"><b>${esc(g.name)}</b><small>${esc(meta)}</small></span></summary>
+          ${g.ids.map(id=>parts.get(id)).join('')}</details></div>`;
       }).join('');
     }
     let lastRoomCommonIds = [];
@@ -248,11 +230,7 @@
       roomAll.dataset.ids = JSON.stringify(unpicked);
     }
     function update() {
-      const n = getState().entities.length;
-      const allCards = cards();
-      const scenes = allCards.filter(g=>g.ids[0].startsWith('scene.')).length;
-      const count = allCards.length - scenes;
-      $('#hpCount').textContent = `${count} 张卡${scenes?' · '+scenes+' 个场景':''} · ${n} / 128 项` + (getState().dirty ? ' · 待保存' : '');
+      $('#hpCount').textContent = summary(cards()) + (getState().dirty ? ' · 待保存' : '');
       for (const d of list.querySelectorAll('details.hp-group')) {
         const rows = groups[Number(d.dataset.hpGroup)].rows;
         const count = picked(rows);
@@ -276,10 +254,10 @@
       const wrap = $('#haPickWrap');
       wrap.hidden = groups.length === 0;
       const configured = getState().url && getState().tokenSet;
-      btn.textContent = groups.length ? '刷新设备' : configured ? '发现设备' : '测试连接并发现设备';
+      btn.dataset.name = groups.length ? '刷新设备' : configured ? '读取设备' : '测试连接并读取设备';
+      if (!btn.disabled) btn.textContent = btn.dataset.name;
       intro.textContent = note || (groups.length
-        ? '勾选设备带出常用功能，点名称可单选或添加高级功能。仅保存到本屏。'
-        : '读取设备清单后，可按房间或功能搜索。');
+        ? guide : '读取设备清单后，可按房间或功能搜索。');
       if (!groups.length) { list.replaceChildren(); return; }
       const current = reset ? new Set() : new Set([...list.querySelectorAll('.hp-group[open]')].map(d => d.dataset.hpGroup));
       const openMore = reset ? new Set() : new Set([...list.querySelectorAll('.hp-group .hp-more[open]')].map(m => m.closest('.hp-group')?.dataset.hpGroup));
@@ -324,7 +302,7 @@
         const offline = g.rows.every(x => x.unavailable && x.state_text !== '未知');
         const title = g.other && groups[g.i].rows.length === 1 ? g.rows[0].label || g.name : g.name;
         return `<details class="hp-group" data-hp-group="${g.i}"><summary>
-          ${pick}${icon(g)}<span class="hp-meta"><span class="hp-title"><b>${esc(title)}</b>
+          ${pick}${icon(g,title)}<span class="hp-meta"><span class="hp-title"><b>${esc(title)}</b>
           ${offline ? '<span class="hp-off">离线</span>' : ''}</span><small>${summarize(g)}</small></span>
           <span class="hp-mark"></span></summary><div class="hp-items"></div></details>`;
       }).join('');
@@ -369,8 +347,8 @@
       area.parentElement.hidden=area.hidden&&type.hidden;
       note = result.truncated ? result.message : !groups.length ? '没有找到可选功能，请检查 HA 访问权限。'
         : !registry ? '暂时读不到设备分组，已按类型列出。搜索仍覆盖所有可选功能。'
-        : '勾选设备带出常用功能，点名称可单选或添加高级功能。仅保存到本屏。';
-      if (result.blocked) note += ' 已隐藏 ' + result.blocked + ' 项安防、隐私或维护操作。';
+        : guide;
+      if (result.blocked) note += '已隐藏 ' + result.blocked + ' 项安防、隐私或维护操作。';
       render(true);
     }
     function clear() {
@@ -378,7 +356,13 @@
       groups = []; search.value = query = note = ''; scope = 'common';
       render(true);
     }
+    // The button while the list is being read.
+    function finding(on) {
+      btn.disabled = on;
+      btn.textContent = on ? '读取中…' : btn.dataset.name || btn.textContent;
+    }
     function error(message) { intro.textContent = (groups.length ? '保留上次清单。' : '') + message; }
+    function loading() { if (!groups.length) intro.textContent = '正在读取 Home Assistant 的设备清单…'; }
     list.addEventListener('click', event => {
       if (event.target.closest('.hp-device')) event.stopPropagation();
     });
@@ -403,7 +387,6 @@
       search.value = query = '';
       render(true);
     });
-    $('#hpSave').addEventListener('click', save);
     function patch(ent) {
       if (!ent?.entity_id) return;
       for (const g of groups) {
@@ -418,7 +401,7 @@
         }
       }
     }
-    return {clear, load, render, error, update, patch, cards, selected, changed() { if (scope === 'selected' && !query) render(); else update(); }};
+    return {clear, load, render, error, loading, finding, update, patch, cards, summary, selected, changed() { if (scope === 'selected' && !query) render(); else update(); }};
   }
 
   window.tsHaPicker = {style, markup, mount};

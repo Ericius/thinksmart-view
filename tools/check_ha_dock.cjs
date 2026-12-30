@@ -118,9 +118,8 @@ module.exports = async function checkHaDock(browser, openPage) {
   assert.equal(await dock.count(),0);
   slow = false;
   await a.locator('[data-ha-tab="pick"]').click();
-  await a.locator('#btnHaDiscover').click();
-  await a.locator('[data-ha-pick]').first().check();
-  await a.locator('#hpSave').click();
+  await a.locator('[data-ha-pick]').first().check();   // the list loads by itself
+  await a.locator('#btnHaSave').click();
   await sw.waitFor();
   await check(true);
   await p.evaluate(() => setVisible(false));

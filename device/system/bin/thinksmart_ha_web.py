@@ -82,7 +82,7 @@ def register_admin_routes(app: Any, admin, *, home_api: str, no_store: dict, jso
                          else cand.parents[1] / 'thinksmart-home/ha_model.js')
                 files = [model, cand.with_name('ha_picker.js'), cand.with_name('ha_controls.js'),
                          cand.with_name('ha_live.js'), cand.with_name('ha_console.js'),
-                         cand.with_name('ha_layout.js'), cand]
+                         cand.with_name('ha_layout.js'), cand.with_name('ha_sort.js'), cand]
                 if any(f.is_symlink() or not f.is_file() for f in files):
                     raise web.HTTPNotFound()
                 # Same authenticated, allowlisted endpoint for the LAN and remote admin.

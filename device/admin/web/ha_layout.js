@@ -3,7 +3,7 @@
   'use strict';
   const M=window.tsHaModel, C=window.tsHaConsole;
   const style=`
-#haLayoutStudio{margin:16px 0;--hl-fill:var(--surface-2)}
+#haLayoutStudio{margin-top:10px;--hl-fill:var(--surface-2)}
 #haLayoutStudio[hidden]{display:none}
 #haLayoutStudio .hl-tools,#haLayoutStudio .hl-set,#haLayoutStudio .hl-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 #haLayoutStudio .hl-tools,#haLayoutStudio .hl-bar{justify-content:space-between}
@@ -37,7 +37,7 @@
 #haLayoutStudio .hl-row strong{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px;line-height:1.35}
 #haLayoutStudio .hl-row small{display:block;color:var(--muted);font-size:12px;font-weight:400}
 #haLayoutStudio .hl-row span{flex:none;width:19px;text-align:center;color:var(--acc-ink);font-weight:700}
-#haLayoutStudio .hl-legend{font-size:13px;line-height:1.5;color:var(--muted);margin:6px 0;overflow-wrap:anywhere}
+#haLayoutStudio .hl-legend{font-size:13px;line-height:1.5;color:var(--muted);margin:8px 0 0;overflow-wrap:anywhere}
 @media(max-width:550px){
  #haLayoutStudio .hl-preview{padding:10px}
  #haLayoutStudio .hl-grid{gap:5px}
@@ -68,7 +68,7 @@
     function render(){
       if (s.tab!=='layout') return;
       const {cards,scenes,fav}=model();
-      box.hidden=!cards.length&&!scenes.length;
+      box.hidden=box.closest('.card').hidden=!cards.length&&!scenes.length;
       if (box.hidden){box.replaceChildren();return;}
       if (!cards.length) editing=showFav=false;
       const list=showFav?fav:cards;
@@ -99,7 +99,7 @@
         <div class="hl-set">${view('landscape','横屏',!por)}${view('portrait','竖屏',por)}</div>
       </div>
       <div class="hl-preview ${por?'portrait':''}">
-        <div class="hl-head"><strong>大屏排布预览</strong><span>${!s.enabled?'入口已关闭':s.dirty?'待保存':'仅预览'}</span></div>
+        <div class="hl-head"><strong>智能家居</strong><span>${!s.enabled?'入口已关闭':s.dirty?'待保存':'仅预览'}</span></div>
         ${scenes.length?`<div class="hl-scenes">${scenes.map(x=>`<button type="button" data-hl-edit="e:${esc(x.entity_id)}">${C.sceneIcon(M.sceneArt(x.name))}${esc(x.name)}</button>`).join('')}</div>`:''}
         <div class="hl-grid">${shown.map(card).join('')}</div>
       </div>
@@ -109,7 +109,7 @@
         ${editing?'<button type="button" data-hl="auto">跟随默认顺序</button>':''}
       </div>
       ${editing?`<p class="hl-legend">选 1 至 6 张卡片。↑ ↓ 调整顺序，− 移出，＋ 加入。修改后请保存。</p><div class="hl-pinlist">${order.map(pin).join('')}</div>`:''}
-      <p class="hl-legend">${showFav?hint:'点预览卡片可定位到下方编辑项，无法控制家电。'}</p>`;
+      <p class="hl-legend">${showFav?hint:'点预览里的卡片，可以直接去改它的名称。这里不会控制家电。'}</p>`;
       const scroll=box.querySelector('.hl-pinlist');
       if(scroll) scroll.scrollTop=pos;
     }

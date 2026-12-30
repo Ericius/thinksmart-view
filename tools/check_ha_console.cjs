@@ -35,13 +35,14 @@ function sample(){
 }
 module.exports=async function checkHaConsole(browser,openPage){
   const rows=sample(),writes=[],saves=[],other=[],reads=[];
-  let available=true,omit=false,fail=false,enabled=true,revision='100',favorites=null;
+  let available=true,omit=false,fail=false,enabled=true,revision='100',favorites=null,slow=null;
   const status=()=>({ok:true,configured:true,enabled,connected:available,stale:!available,
     entities:rows.filter(e=>!omit||e.entity_id!=='light.room')});
   const settings=()=>({ok:true,enabled,url:loc,token_set:true,entities:rows.map(e=>e.entity_id),aliases:{},favorites,revision,status:status()});
   const {page:p,errors}=await openPage(browser,'admin',390,async(url,req)=>{
     if(url==='/admin/api/ha/call'){
       writes.push(req.postDataJSON());
+      await slow;
       return reply({ok:true,status:status()});
     }
     if(url==='/admin/api/ha'){
@@ -63,8 +64,11 @@ module.exports=async function checkHaConsole(browser,openPage){
   const expectWrite=async(doAction,data)=>{
     const n=writes.length;
     await doAction();
-    await p.waitForFunction(()=>!document.querySelector('#haForm').disabled);
+    // Steps of a slider or a button go out as one command, a moment after the last one.
+    for(let i=0;i<60&&writes.length===n;i++) await p.waitForTimeout(50);
+    await p.waitForTimeout(120);
     assert.equal(writes.length,n+1,JSON.stringify(data));assert.deepEqual(writes[n],{...data,revision});
+    assert.equal(await $('#haForm').evaluate(f=>f.disabled),false);
   };
   const drag=(eid,k,v)=>p.locator('[data-hc-eid="'+eid+'"][data-hc-range="'+k+'"]').evaluate((el,v)=>{
     el.value=String(v);
@@ -120,6 +124,22 @@ module.exports=async function checkHaConsole(browser,openPage){
     await expectWrite(()=>select.selectOption({label:'选项9'}),{entity_id:'input_select.preset',action:'input_select_value',option:'选项9'});
     await expectWrite(()=>ctrl('switch.p6','turn_on').click(),{entity_id:'switch.p6',action:'turn_on'});
     await expectWrite(()=>ctrl('climate.ac','set_temperature').last().click(),{entity_id:'climate.ac',action:'set_temperature',temperature:24.5});
+    await expectWrite(async()=>{for(let i=0;i<3;i++) await ctrl('climate.ac','set_temperature').last().click();},
+      {entity_id:'climate.ac',action:'set_temperature',temperature:26});   // on top of the 24.5 from above
+    // A slow command locks nothing. The next one waits for its turn, both show their result at once.
+    let go;slow=new Promise(r=>{go=r;});
+    const first=writes.length,sockets=card('d:plugs').locator('[role=switch]');
+    await sockets.nth(0).click();
+    await sockets.nth(2).click();
+    assert.deepEqual(await sockets.evaluateAll(els=>els.slice(0,3).map(x=>x.getAttribute('aria-checked'))),['true','true','true']);
+    assert.equal(await $('#haForm').evaluate(f=>f.disabled),false);
+    assert.equal(await sockets.evaluateAll(els=>els.filter(x=>x.disabled).length),0);
+    await p.waitForTimeout(200);
+    assert.equal(writes.length,first+1);
+    slow=null;go();
+    for(let i=0;i<60&&writes.length<first+2;i++) await p.waitForTimeout(50);
+    assert.deepEqual(writes.slice(first).map(w=>[w.entity_id,w.action]),[['switch.p0','turn_on'],['switch.p2','turn_on']]);
+    await p.waitForTimeout(120);
     await expectWrite(()=>drag('light.room','set_brightness',73),{entity_id:'light.room',action:'set_brightness',brightness_pct:73});
     await expand('d:led');
     await expectWrite(()=>drag('light.room','light_kelvin',4200),{entity_id:'light.room',action:'light_kelvin',option:4200});
@@ -168,7 +188,7 @@ module.exports=async function checkHaConsole(browser,openPage){
     assert.equal(order[4],'d:tv');
     await tab('console');
     assert.equal(await $('#haConsolePanel :is([data-hc-act],[data-hc-range]):enabled').count(),0);
-    await $('#btnHaStickySave').click();
+    await $('#btnHaSave').click();
     await ready();
     assert.equal(saves.length,1);
     assert.equal(saves[0].favorites.length,6);
