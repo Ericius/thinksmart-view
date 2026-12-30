@@ -669,7 +669,9 @@ class Pages(unittest.TestCase):
         self.assertIn('syncSaverHold();', read('tutor'))
         q = read('qq')
         self.assertIn("{ ts: 'sub', cmd: 'saverHold', on }", q)
-        self.assertIn('holdSaverForQr();', q[q.index('async function startQr'):] if 'async function startQr' in q else q)
+        scan = q[q.index('async function accQrStart('):q.index('function accDone(')]          # r150: one code for both accounts
+        self.assertIn('srcHoldSaver(true);', scan)
+        self.assertIn('if (accQr.key) srcHoldSaver(false);', scan)
         self.assertIn("d?.ts === 'sub' && d.cmd === 'saverHold'", read('overlay'))
 
     def test_03_settings_names_and_snapshot(self):

@@ -4,7 +4,7 @@
 在 node 里跑真的 sources.js、full_player.js 和主页面里的播放函数，界面、网络、时钟都是假的：
 - 点封面打开列表、点封面上的播放键直接放；放着的那张再点一次是暂停；没放成时记号退回去；
 - 播放列表在别处换了（语音点歌），封面上的「正在播放」就去掉；连点两张只放后一张；
-- 没登录 QQ 音乐时 QQ音乐 打开的就是二维码那一页，登录好了是歌单；
+- 没登录 QQ 音乐时，歌单那面墙上写着去「账号」登录（登录本身在 test_r150）；
 - 全屏播放页：只有开着、露着、正在放的时候才画、才听声音；暂停后水面自己静下来就停；
 - 放着歌的全屏播放页不进屏保，但到点照样息屏（和电子相框一样），暂停、关掉、盖住就放开。
 
@@ -164,16 +164,13 @@ r.asked = asked; r.look = look(); r.after = $id('mineWall').kids.map(t => t.cls.
         self.assertEqual(got['asked'].count('/api/music/play_tracks'), 1)
         self.assertEqual((got['look'], got['after']), (',,on', [False] * 3))
 
-    def test_not_signed_in_means_the_code_right_there(self):
+    def test_not_signed_in_the_wall_says_where_to(self):
         got = self.js("""
-state.user_profile = null; myPlaylists = []; accountStatusReady = false; r.unknown = SRC.qq.tab();
-accountStatusReady = true; r.out = [SRC.qq.tab(), SRC.qq.own()[1]];
-currentTab = 'library'; SRC.local = { tab: () => 'library' }; goSource('qq'); r.went = currentTab;
-state.user_profile = { userId: 1 }; myPlaylists = [{ id: '7', name: 'x' }]; r.in = [SRC.qq.tab(), SRC.qq.own()];
-currentTab = 'mine'; r.label = SRC.qq.own()[1];""")
-        self.assertEqual(got['unknown'], 'mine', '还不知道有没有登录时不先摆二维码')
-        self.assertEqual((got['out'], got['went']), (['account', '登录'], 'account'))
-        self.assertEqual((got['in'], got['label']), (['mine', None], '账号'))
+const wall = () => { renderMineWall(); const h = $id('mineWall').html; return h.includes("openAccount('qq', 'mine')") ? 'sign in' : $id('mineWall').kids.length ? 'lists' : 'wait'; };
+state.user_profile = null; myPlaylists = []; accountStatusReady = false; r.unknown = wall();
+accountStatusReady = true; r.out = wall(); currentTab = 'library'; SRC.local = { tab: () => 'library' }; goSource('qq'); r.went = currentTab;
+state.user_profile = { userId: 1 }; r.reading = wall(); myPlaylists = [{ id: '7', name: 'x' }]; r.in = wall(); srcSync(); r.own = $id('srcMe').hidden;""")
+        self.assertEqual(got, {'unknown': 'wait', 'out': 'sign in', 'went': 'mine', 'reading': 'wait', 'in': 'lists', 'own': True}, '还不知道有没有登录时不先叫人登录')
 
     def test_the_place_a_song_comes_from(self):
         got = self.js("""r.all = [null, { mid: 'q1' }, { mid: 'ne:1' }, { mid: 'q', is_netease: true }, { radio_id: 'r1' }, { is_live: true, url: 'x' }, { mid: 'sub:1', is_subsonic: true }, { url: '/m/1.flac' }, { is_local: true, mid: 'x' }].map(srcOfTrack);

@@ -538,7 +538,7 @@ class FrontendMusicAuditR61Tests(unittest.TestCase):
         self.assertIn("window.addEventListener('pointermove', e => { if (seekDragging && e.pointerId === seekPointerId) updateScrub(e.clientX); });", html)
         self.assertIn('box._moreTok = (box._moreTok || 0) + 1;', html)
         self.assertIn("data-title=\"${esc(t.title || '')}\"", html)
-        self.assertIn('if (reqSeq !== qrReqSeq || !isPageActive()) return;', html)
+        self.assertIn('  if (!now()) return;\n  const pic = safeQrImg(', html)          # r150: a late answer never shows its code (test_r150)
 
     def test_kiosk_overlay_settings_and_admin_contracts(self):
         ovl = KIOSK_OVERLAY_JS.read_text(encoding='utf-8')

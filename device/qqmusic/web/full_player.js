@@ -17,12 +17,13 @@ window.fullPlayer = (() => {
     const cs = getComputedStyle(R), px = n => parseFloat(cs.getPropertyValue(n)) || 0;
     geo = { md: px('--md'), mx: px('--mx'), wl: px('--wl'), dip: px('--dip'), deep: px('--deep') };
   }
-  function coverOn(x, w) {      // 封面居中铺满一个 w 见方，长出来的由画布裁掉。电台和默认封面是矢量图，只画一块会画错，所以总是整张画
-    const img = $('coverImg'), iw = img.naturalWidth || 1, ih = img.naturalHeight || 1, k = w / Math.min(iw, ih);
-    if (!img.complete || !img.src) return;
-    try { x.drawImage(img, (w - iw * k) / 2, (w - ih * k) / 2, iw * k, ih * k); } catch (_) { /* 图坏了：用下面的底色 */ }
+  function faceOf(w) {      // 封面居中铺满一个 w 见方，长出来的由画布裁掉；天和倒影都从这一张来。电台和默认封面是矢量图，只画一块会画错，所以总是整张画
+    const c = canvas(w, w), x = c.getContext('2d'), img = $('coverImg'), iw = img.naturalWidth || 1, ih = img.naturalHeight || 1, k = w / Math.min(iw, ih);
+    x.imageSmoothingQuality = 'high';
+    if (img.complete && img.src) try { x.drawImage(img, (w - iw * k) / 2, (w - ih * k) / 2, iw * k, ih * k); } catch (_) { /* 图坏了：用下面的底色 */ }
+    return c;
   }
-  function paintSky() {
+  function paintSky(face) {
     const sky = $('fpSky'), W = Math.ceil(innerWidth / S), H = Math.ceil(innerHeight / S), wl = geo.wl / S, mx = geo.mx / S, md = geo.md / S, day = light();
     sky.width = W; sky.height = H;
     const x = sky.getContext('2d');
@@ -31,7 +32,7 @@ window.fullPlayer = (() => {
     const g = a.getContext('2d');
     g.fillStyle = day ? '#b9c9dc' : '#31507c'; g.fillRect(0, 0, 64, 64);
     g.imageSmoothingQuality = 'high'; g.globalAlpha = .92;
-    coverOn(g, 64);
+    g.drawImage(face, 0, 0, 64, 64);
     for (const n of [16, 3, 7, 18, 44]) {      // 缩到 3×3 再放大：只剩几团颜色
       const b = canvas(n, n), bx = b.getContext('2d');
       bx.imageSmoothingQuality = 'high'; bx.drawImage(a, 0, 0, n, n); a = b;
@@ -61,17 +62,19 @@ window.fullPlayer = (() => {
   }
 
   /* ---------- 倒影 ----------
-     先把封面翻过来压扁、越深越淡、糊一点，存成一张；每一帧只是把它一条一条错开贴上去。 */
+     先把封面翻过来压扁、越深越淡、糊一点，存成一张；每一帧切成几行一条、一条一条错开贴上去。
+     不去读像素自己算：QQ 和网易云的封面是别家网站的图，浏览器不给读。 */
+  const BAND = 4;      // 一条几行。每条是斜着贴的，上下边正好接着邻居，所以四行一条也看不出台阶；一行一条的话一帧要贴一百来次，大屏上得十几毫秒
   let moon = null, depth = 1;
-  function paintMoon() {
-    const D = Math.round(geo.md / K), show = D - geo.dip / K, sq = geo.deep / K / show, sea = $('fpSea');
+  function paintMoon(face) {
+    const D = face.width, show = D - geo.dip / K, sq = geo.deep / K / show, sea = $('fpSea');
     sea.width = Math.ceil(innerWidth / K); sea.height = Math.ceil(geo.deep / K) + 6;
     depth = Math.round(show * sq);
     const big = canvas(D, depth), x = big.getContext('2d');
     x.imageSmoothingQuality = 'high';
     x.save(); x.scale(1, -sq); x.translate(0, -show); x.beginPath(); x.arc(D / 2, D / 2, D / 2, 0, 7); x.clip();
     x.fillStyle = light() ? '#b9c9dc' : '#31507c'; x.fillRect(0, 0, D, D);
-    coverOn(x, D); x.restore();
+    x.drawImage(face, 0, 0); x.restore();
     const f = x.createLinearGradient(0, 0, 0, depth), top = light() ? .62 : .72;
     f.addColorStop(0, `rgba(0,0,0,${top})`); f.addColorStop(.45, `rgba(0,0,0,${top * .48})`); f.addColorStop(1, 'rgba(0,0,0,0)');
     x.globalCompositeOperation = 'destination-in'; x.fillStyle = f; x.fillRect(0, 0, D, depth);
@@ -86,11 +89,15 @@ window.fullPlayer = (() => {
   function paintSea(now) {
     const sea = $('fpSea'), x = sea.getContext('2d'), t = now / 1000, cx = geo.mx / K, D = moon.width, day = light(), [bass, mid, high] = level;
     const white = a => `rgba(255,255,255,${Math.max(0, a).toFixed(3)})`, amp = (.5 + 3.4 * bass + 1.4 * mid) * calm;
+    const sway = y => amp * (.25 + y / depth * 1.5) * Math.sin(t * 2.1 + y * .30 + 1.5 * Math.sin(t * .8 + y * .09));      // 越往下摆得越开
     x.clearRect(0, 0, sea.width, sea.height);
-    for (let y = 0; y < depth; y++) {      // 越往下摆得越开
-      const d = y / depth, dx = amp * (.25 + d * 1.5) * Math.sin(t * 2.1 + y * .30 + 1.5 * Math.sin(t * .8 + y * .09)), s = 1 + .012 * amp * Math.sin(t * 1.3 + y * .21);
-      x.drawImage(moon, 0, y, D, 1, cx - D * s / 2 + dx, y, D * s, 1);
+    for (let y = 0, from = sway(0); y < depth; y += BAND) {
+      const h = Math.min(BAND, depth - y), to = sway(y + h), lean = (to - from) / h, s = 1 + .012 * amp * Math.sin(t * 1.3 + y * .02);
+      x.setTransform(s, 0, lean, 1, cx - D * s / 2 + from - lean * y, 0);
+      x.drawImage(moon, 0, y, D, h, 0, y, D, h);
+      from = to;
     }
+    x.setTransform(1, 0, 0, 1, 0, 0);
     for (const g of glints) {
       const a = Math.sin(t * g.f * (.6 + high) + g.p);
       if (a < .05) continue;
@@ -141,7 +148,8 @@ window.fullPlayer = (() => {
       earWait = Math.min(60000, earWait * 2);
     };
   }
-  let timer = 0;
+  const BEAT = 66;      // 一秒十五张
+  let timer = 0, due = 0;
   function tick() {
     timer = 0;
     if (!on() || !isPageActive()) return;
@@ -151,7 +159,9 @@ window.fullPlayer = (() => {
     level = level.map((v, i) => v + (target[i] - v) * (target[i] > v ? .6 : .18));
     rings = rings.filter(r => now - r.t < 1700);
     paintSea(now);
-    if (run || calm > .02 || rings.length) timer = setTimeout(tick, 66);
+    if (!run && calm <= .02 && !rings.length) return;
+    due = Math.max(due + BEAT, now + 20);      // 照着钟点排下一张，画的时间算在里面。提前几毫秒叫：大屏上计时器按 33 毫秒对齐，晚一点点就得多等一格
+    timer = setTimeout(tick, due - performance.now() - 6);
   }
 
   /* ---------- 进出 ---------- */
@@ -167,7 +177,7 @@ window.fullPlayer = (() => {
     const seen = on() && isPageActive(), run = seen && !!state.playing;
     listen(run);
     if (run !== held) { held = run; srcHoldSaver(run && 'photo', 'full'); }      // 放着歌时不进屏保，到点照样息屏（和电子相框一样）
-    if (!seen) { clearTimeout(timer); timer = 0; return; }
+    if (!seen) { clearTimeout(timer); timer = 0; return warm(); }
     words();
     if (!timer && run) tick();
   }
@@ -176,10 +186,24 @@ window.fullPlayer = (() => {
     paintProgress(progBase.el, progBase.dur);
     centerActiveLyric(true);
   }
+  let ready = '', soon = 0;      // ready：天和倒影是照哪张封面、多大的屏、深还是浅画的
+  const look = () => [$('coverImg').src, innerWidth, innerHeight, light()].join();
+  function paint() {
+    const l = look();
+    if (l === ready) return;
+    measure();
+    const face = faceOf(Math.round(geo.md / K));
+    paintSky(face); paintMoon(face);
+    ready = $('coverImg').complete ? l : '';
+  }
   function repaint() {
-    if (!on()) return;
-    measure(); paintSky(); paintMoon();
+    if (!on()) return warm();
+    paint();
     if (!timer) tick();
+  }
+  const cold = () => !on() && isPageActive() && !!state.track && $('coverImg').complete && look() !== ready;      // 封面还在下载就先不画，下载好了会再来
+  function warm() {      // 还没点开：换了封面，过一会儿先画好放着，点开时少等一下
+    if (!soon && cold()) soon = setTimeout(() => { soon = 0; if (cold()) paint(); }, 1500);
   }
   function open() {
     if (on()) return;

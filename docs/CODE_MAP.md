@@ -64,10 +64,11 @@
 | `ha_cards.js` + `ha_cards.css` | 39 / 23 KB | 按 HA 设备组合已选实体，提供分路、温控、传感器、遥控器等卡片，以及历史趋势、设备类型与状态分类、需关注、区域筛选和滑动翻页。面板负责常用、确认和发送指令。 |
 | `ha_features.js` + `ha_features.css` + `system/bin/thinksmart_ha_features.py` | 21 / 7 / 18 KB | 按 HA 能力显示灯光、温控、媒体、风扇、扫地机、窗帘、通用数值与选择等控制。服务端检查当前状态、设备和参数范围，按需读取指定传感器曲线、摄像头画面和扫地机区域。趋势图支持触控和键盘逐点查看。 |
 | `system/bin/thinksmart_ha_catalog.py` + `admin/web/ha_picker.js` | 29 / 27 KB | [按设备选择 HA 功能](HA_PICKER.md)。从允许的状态列表构建清单，按注册表设备、类型和区域归类，整台勾选常用项，单选高级项。提供卡片调序和只读语音状态摘要，阻止格式化、重置等操作。管理端通过原有 `/admin/ha_admin.js` 按依赖顺序加载共享模型与后台脚本。 |
-| `qqmusic/web/sources.js` + `sources.css` | 17 / 16 KB | 音乐页四个来源（QQ音乐 / 网易云 / 电台 / 本地）的公共部分：左边选来源、上面一行选分组、封面墙、列表页的开合、「正在播放」的记号；QQ 的歌单墙和排行榜也在这里 |
-| `qqmusic/web/radio_ui.js` / `library_ui.js` / `netease_ui.js` | 19 / 26 / 13 KB | 电台（分类、节目单、续播）、本地（NAS / 飞牛 / SMB / 本机 / U盘）、网易云（扫码、推荐、歌单）各自的内容。都在主脚本前面载入，主脚本里的变量用到时才读 |
+| `qqmusic/web/sources.js` + `sources.css` | 17 / 18 KB | 音乐页四个来源（QQ音乐 / 网易云 / 电台 / 本地）的公共部分：左边选来源、上面一行选分组、封面墙、列表页的开合、「正在播放」的记号；QQ 的歌单墙和排行榜也在这里 |
+| `qqmusic/web/radio_ui.js` / `library_ui.js` / `netease_ui.js` | 19 / 26 / 8 KB | 电台（分类、节目单、续播）、本地（NAS / 飞牛 / SMB / 本机 / U盘）、网易云（推荐、歌单）各自的内容。都在主脚本前面载入，主脚本里的变量用到时才读 |
+| `qqmusic/web/account_ui.js` | 20 KB | 左边「账号」一页：QQ音乐和网易云的登录、换账号、退出、音质，登录快到期的提醒。同一时间只有一张二维码，看得见才去问，离开就停 |
 | `qqmusic/web/search_ui.js` + `system/bin/thinksmart_music_ui.py` | 20 / 9 KB | 一次搜完四个来源的搜索页；后台把上面这些小文件按名单发出去，并提供 `POST /api/music/find`（家里的歌在前，QQ 和网易云轮流排，同一首只出现一次，谁没回应就说谁） |
-| `qqmusic/web/full_player.js` + `full_player.css` | 12 / 15 KB | 全屏播放页：封面停在水面上，水面就是进度条，倒影跟着声音起波纹。歌名、歌词、按钮还是音乐页自己的，样式表只换位置；没开着、盖着或暂停时不画也不听 |
+| `qqmusic/web/full_player.js` + `full_player.css` | 14 / 16 KB | 全屏播放页：封面停在水面上，水面就是进度条，倒影跟着声音起波纹。歌名、歌词、按钮还是音乐页自己的，样式表只换位置；没开着、盖着或暂停时不画也不听。天和倒影趁没点开时先画好；不读封面的像素（别家网站的图读了会出错） |
 | `admin/web/netease_admin.js` | 7 KB | 网易云在管理后台的扫码登录卡片 |
 
 ### 2.3 语音客户端 & 服务端模块化目录
@@ -140,7 +141,7 @@
 
 ### 3.5 其他专项大服务速查
 - **`device/qqmusic/thinksmart-qqmusic.py`**（~13,429 行）：助眠白噪音(`L414`)、QQ/微信扫码登录(`L2000`)、音源解析(`L2479`)、本机自然声合成 `_AmbientMaker`(`L3372`)、我喜欢(`L3907`)、登录过期提醒(`L4034`)、网络电台/故事/相声(`L4608`–`L5732`)、频谱 `_OutputSpectrum`(`L5733`)、`QQMusicEngine`(`L5809`)、助眠会话与试听(`L7477`/`L7809`)、洗牌随机(`L9443`)、`make_app`(`L11540`)。
-- **`device/qqmusic/web/index.html`**（~4,420 行）：CSS(`L9–L1239`)、DOM(`L1469–L1750`)、主脚本：播放状态、歌词、进度、QQ 歌单与排行榜、扫码登录(`L1757`)、我喜欢(`L3738`)、本地收藏与睡眠定时(`L3855`)、竖屏适配(`L4215`)。来源、搜索、全屏播放页在旁边的小文件里（见 2.2）。测试读这一页用 `device/tests/test_music_page.py`，它把小文件拼回来。
+- **`device/qqmusic/web/index.html`**（~3,900 行）：CSS(`L9–L1184`)、DOM(`L1186–L1636`)、主脚本(`L1644`)：播放状态、歌词、进度、QQ 歌单与排行榜、长列表分段画(`L2006`)、我喜欢(`L3241`)、睡眠定时(`L3396`)、竖屏适配(`L3713`)。来源、账号、搜索、全屏播放页在旁边的小文件里（见 2.2）。大屏用 CPU 画网页：滚动的行和封面不要加 `content-visibility`，每秒刷新的地方字没变就别重写（`test_r150_music_smooth` 守着）。测试读这一页用 `device/tests/test_music_page.py`，它把小文件拼回来。
 - **`device/tutor/thinksmart-tutor.py`**（~19,392 行）：苏格拉底讲题防剧透(`L2131`)、`TutorVoiceRecorder`(`L4840`)、`UVCCameraManager`(`L4951`)、`PhoneStudioManager`(`L5835`)、`CoWriteMonitor`(`L7317`)、`DictationManager`(`L10299`)、`TutorEngine`(`L11195`)、`make_app`(`L16272`)。
 - **`device/tutor/web/index.html`**（~16,067 行）：CSS(`L27–L2437`)、触控数学键盘(`L3499`)、屏幕录音(`L3578`)、九年级静默伴写(`L4693`)、手机拍题(`L5936`)、讲题入口(`L6656`)、2D 动态黑板(`L10943`)、点图导读(`L12202`)、草稿画笔(`L12393`)、竖版手势/点读/划线(`L13525`)、高拍仪框选(`L14423`)、自助听写(`L14684`)、悬浮科学计算器(`L15338`)。
 - **`device/intercom/thinksmart-intercom.py`**（~7,203 行）：回声消除 `IntercomAec`(`L202`)、通话服务 `IntercomServer`(`L3627`)、学习页代理(`L5359`)、手机留言/闹钟/倒数日/拍题中继(`L5489–L6260`)、`/admin/` 反代(`L6261–L6883`)。

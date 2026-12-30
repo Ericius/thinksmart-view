@@ -357,7 +357,7 @@ async function loadMoreSearch() {
     if (reqSeq !== searchReqSeq) return;                 // a newer search replaced this one
     if (res && res.login) {      // 只搜网易云，可是还没登录
       searchHasMore = false;
-      return setListEmpty(document.getElementById('searchSongs'), srcMsg('还没有登录网易云', '登录以后才能搜那边的歌', '<button type="button" class="btn-green" onclick="goSource(\'ne\')">去登录</button>'));
+      return setListEmpty(document.getElementById('searchSongs'), srcMsg('还没有登录网易云', '登录以后才能搜那边的歌', '<button type="button" class="btn-green" onclick="openAccount(\'ne\', \'search\')">去登录</button>'));
     }
     if (!res || res.ok === false) throw new Error((res && res.error) || 'search failed');
     const seen = new Set(searchTracks.map(t => t.mid || t.url).filter(Boolean));

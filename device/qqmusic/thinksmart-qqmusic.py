@@ -3969,7 +3969,7 @@ def qq_fav_set(mid: str, on: bool) -> dict:
     global _DIR201_CACHE, _DIR201_GEN
     cfg = load_config()
     if not cfg.get('uin') or not cfg.get('qm_keyst'):
-        return {'ok': False, 'login': False, 'error': '还没有登录 QQ 音乐，请在音乐页「QQ音乐」里扫码登录'}
+        return {'ok': False, 'login': False, 'error': '还没有登录 QQ 音乐，请在音乐页左边的「账号」里扫码登录'}
     sid, stype = qq_song_id(mid)
     if not sid:
         return {'ok': False, 'error': '这首歌查不到编号，没法收藏'}
@@ -3985,7 +3985,7 @@ def qq_fav_set(mid: str, on: bool) -> dict:
         log.warning('我喜欢 write failed: %s', type(e).__name__)
         return {'ok': False, 'error': '连不上 QQ 音乐，请稍后再试'}
     if code in (1000, 2001):
-        return {'ok': False, 'login': False, 'error': 'QQ 音乐登录过期了，请在音乐页「QQ音乐」的「账号」里重新扫码'}
+        return {'ok': False, 'login': False, 'error': 'QQ 音乐登录过期了，请在音乐页左边的「账号」里重新扫码'}
     if code != 0:
         age = _musickey_age_hours()
         log.warning('我喜欢 write refused: code %s (musickey age %s h)', code, '?' if age is None else f'{age:.1f}')
@@ -4114,7 +4114,7 @@ def login_health(now: float = None) -> dict:
 def _login_remind_text(h: dict) -> str:
     login_type = ((load_config().get('user_profile') or {}).get('loginType') or '').strip().lower()
     app_lbl = '手机微信' if login_type == 'wx' else '手机 QQ'
-    tail = f'请用{app_lbl}在音乐页「QQ音乐」的「账号」里重新扫码'
+    tail = f'请用{app_lbl}在音乐页左边的「账号」里重新扫码'
     if h['state'] == 'expired':
         return f'QQ 音乐登录已经过期了，{tail}。'
     n = h.get('days_left')
@@ -9403,7 +9403,7 @@ class QQMusicEngine:
         if not pid:
             return None
         if not str(load_config().get('uin') or '').strip():
-            return {'ok': False, 'login': False, 'error': '还没有登录 QQ 音乐，先在大屏「音乐 → QQ音乐」里扫码登录'}
+            return {'ok': False, 'login': False, 'error': '还没有登录 QQ 音乐，先在大屏「音乐 → 账号」里扫码登录'}
         tracks, why = _qq_checked(qq_playlist_tracks, pid)
         if not tracks:
             return {'ok': False, 'error': why or f'「{name}」里还没有歌'}

@@ -534,21 +534,17 @@ class TestQqLoginReminder(unittest.TestCase):
 
     def test_page_and_routes(self):
         src = QQ.read_text('utf-8')
-        self.assertIn("app.router.add_get('/api/music/login_health', login_health_ep)", src)
+        self.assertIn("('GET', '/api/music/login_health', login_health_ep)", src)
         self.assertIn('bg_tasks.append(asyncio.create_task(login_watcher()))', src)
-        html = QQ_HTML.read_text('utf-8')
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        from test_music_page import music_page
+        html = music_page(QQ_HTML)
         self.assertIn('try { updateLoginWarn(st.login_health); } catch (e) {}', html)
-        # The device can retain a profile after authorization expires. A cold
-        # shortcut must not request a code before the first status response.
-        view = html[html.index('function updateAccountUi('):html.index('function updateLoginWarn(')]
-        self.assertLess(view.index('if (!accountStatusReady)'), view.index('startQr()'))
-        self.assertIn("state.login_health?.state === 'expired'", view)
-        self.assertIn('expired && dismissedExpiredAccount !== accSig', view)
-        self.assertIn('!logged || forceShowLogin || renew', view)
-        self.assertIn("expired ? '登录已过期'", view)
-        self.assertIn("currentTab === 'account' && isPageActive()", view)
-        cancel = html[html.index('function cancelSwitchAccount('):html.index('async function syncAccountPlaylists(')]
-        self.assertIn('dismissedExpiredAccount = accSigOf(state.user_profile)', cancel)
+        # The device can retain a profile after authorization expires; a cold shortcut must not
+        # request a code before the first status response. How it behaves is in test_r150.
+        self.assertIn("p === 'qq' ? accountStatusReady : !!neStatus", html)
+        self.assertIn("state.login_health.state === 'expired'", html)
+        self.assertIn('qqExpired() && accQuiet !== accSigOf(state.user_profile)', html)
         i = html.index('2026-12-01 Claude：QQ 登录快到期')
         block = html[i:html.index('</style>', i)]
         import re

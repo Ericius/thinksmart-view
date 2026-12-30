@@ -225,38 +225,6 @@
   .singer-btn:active .singer-ava { transform: scale(0.93); }
   .singer-btn span { max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* login */
-  .login-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; flex: 1; min-height: 0; align-content: start; }
-  .qr-panel {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 18px;
-    display: flex; flex-direction: column; align-items: center; text-align: center;
-  }
-  .seg { display: flex; width: 100%; padding: 4px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); gap: 4px; }
-  .seg .chip { flex: 1; height: 36px; padding: 0; font-size: 14px; border: none; background: transparent; }
-  .seg .chip.active { background: var(--green); color: var(--green-ink); }
-  .qr-img-box {
-    width: 196px; height: 196px; background: #fff; padding: 10px; border-radius: 16px; margin: 16px 0 12px;
-    display: flex; align-items: center; justify-content: center; color: #555; font-size: 13px;
-  }
-  .qr-img-box img { width: 100%; height: 100%; object-fit: contain; }
-  .qr-status { font-size: 14px; color: var(--gold); min-height: 20px; font-weight: 700; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 18px; }
-  .card-t { font-size: 16px; font-weight: 700; }
-  .card-s { font-size: 13px; color: var(--muted); margin-top: 4px; }
-  .uin-row { display: flex; gap: 8px; margin-top: 14px; }
-  .uin-input {
-    flex: 1; min-width: 0; width: 100%; height: 50px; border-radius: 14px; padding: 0 16px; outline: none; font-family: inherit;
-    background: var(--bg); border: 1px solid var(--line); color: var(--text); font-size: 22px; font-weight: 700; letter-spacing: 2px;
-    font-variant-numeric: tabular-nums;
-  }
-  .numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-  .num-key {
-    height: 52px; border-radius: 14px; border: none; cursor: pointer;
-    background: var(--panel-2); color: var(--text); font-size: 21px; font-weight: 700; font-family: inherit;
-  }
-  .num-key:active { background: var(--green); color: var(--green-ink); }
-  .num-key.fn { font-size: 15px; color: var(--muted); }
-
   /* ================= Player bar ================= */
   .bottom-bar {
     grid-column: 1 / 4; grid-row: 2 / 3; position: relative;
@@ -497,8 +465,8 @@ body { grid-template-columns: 94px 576px minmax(0, 1fr); grid-template-rows: min
 
 /* Right pane (.right-pane): narrower 610px, clean proportions */
 .right-pane { padding: 18px 18px 0 !important; contain: layout paint; }
-.chip-scroll, .acc-pane { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-.song-row { min-height: 66px; padding: 8px 12px 8px 6px; gap: 12px; contain: layout paint; content-visibility: auto; contain-intrinsic-size: auto 66px; }
+.chip-scroll { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.song-row { min-height: 66px; padding: 8px 12px 8px 6px; gap: 12px; }
 .row-thumb { width: 50px; height: 50px; border-radius: 11px; }
 .row-title { font-size: 17px; line-height: 1.35; }
 .row-sub { font-size: 14px; line-height: 1.35; margin-top: 3px; }
@@ -511,10 +479,6 @@ body { grid-template-columns: 94px 576px minmax(0, 1fr); grid-template-rows: min
 .singer-grid { grid-template-columns: repeat(6, 1fr); gap: 14px 8px; }
 .singer-ava { width: 58px; height: 58px; font-size: 21px; }
 
-/* Empty prompt in 我的 when logged out */
-
-/* Account tab (#viewAccount) */
-.acc-pane { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
 .btn-logout { color: #ff9a9a; border-color: rgba(255, 130, 130, 0.28); }
 .btn-logout.armed { background: rgba(255, 92, 92, 0.2); color: #ffd2d2; border-color: rgba(255, 110, 110, 0.6); }
 .qual-btn {
@@ -524,13 +488,6 @@ body { grid-template-columns: 94px 576px minmax(0, 1fr); grid-template-rows: min
 .qual-btn.active { background: rgba(30, 217, 139, 0.16); border-color: var(--green); color: #d6ffee; }
 .qual-btn:active { transform: scale(0.98); }
 
-/* Login / QR grid inside 586px account view */
-.login-grid { grid-template-columns: 228px minmax(0, 1fr); gap: 14px; }
-.qr-panel { padding: 14px 12px; }
-.qr-img-box { width: 180px; height: 180px; margin: 12px 0 8px; }
-.qr-status { font-size: 14px; line-height: 1.35; }
-.uin-input { height: 48px; font-size: 20px; padding: 0 12px; }
-.num-key { height: 48px; font-size: 20px; }
 
 /* Bottom player bar & centered sleep dialog polish */
 .bottom-bar { padding: 2px 24px 6px; }
@@ -616,7 +573,7 @@ body { grid-template-columns: 94px clamp(480px, 42vw, 720px) minmax(0, 1fr); gri
 
 /* Right-pane general readability boost ("搜索右边的字可以放大一些") */
 .chip { height: 44px; font-size: 16px; padding: 0 17px; }
-.song-row { min-height: 68px; padding: 8px 12px 8px 6px; content-visibility: auto; contain-intrinsic-size: auto 68px; }
+.song-row { min-height: 68px; padding: 8px 12px 8px 6px; }      /* 不要加 content-visibility：滚动时每一帧都整片重画，真屏上慢一半（2026-12-30 量过） */
 .row-idx { font-size: 16px; width: 36px; }
 .row-title { font-size: 18px; line-height: 1.34; }
 .row-sub { font-size: 15px; line-height: 1.35; margin-top: 3px; }
@@ -754,12 +711,8 @@ button:focus-visible { outline: 3px solid #5ab8ff; outline-offset: -3px; }
 .sug-badge { background: #14291f; border: none; color: #8ff0c4; }
 .sug-badge.singer { background: #2f2814; color: #f5d27a; }
 .singer-ava { box-shadow: none; }
-.card, .qr-panel { background: var(--panel); border: none; }
 .qual-btn { height: 52px; border: 2px solid var(--panel-2); border-radius: 16px; background: var(--panel-2); }
 .qual-btn.active { background: #14291f; border-color: var(--green); color: #8ff0c4; }
-.seg { background: var(--bg); border: none; }
-.uin-input { background: var(--bg); border: 1px solid var(--line); }
-.num-key { background: var(--panel-2); }
 .btn-logout { background: transparent; box-shadow: inset 0 0 0 2px #6a3036; color: #ffb3b3; }
 .btn-logout.armed { background: #3a1d20; color: #ffd2d2; }
 
@@ -812,7 +765,7 @@ html[data-theme="light"] {
 html[data-theme="light"] body { background: var(--bg); }
 html[data-theme="light"] .lyrics-box, html[data-theme="light"] .np { background: var(--bg); }
 html[data-theme="light"] .chip.active { color: #faf8f4; }
-html[data-theme="light"] .np-head, html[data-theme="light"] .home-btn, html[data-theme="light"] .card, html[data-theme="light"] .qr-panel,
+html[data-theme="light"] .np-head, html[data-theme="light"] .home-btn,
 html[data-theme="light"] .load-more { box-shadow: 0 0 0 1px var(--line); }
 html[data-theme="light"] .tab-btn.active, html[data-theme="light"] .np-state-tag.playing,
 html[data-theme="light"] .btn-voice { background: #c7dfda; color: #0b6864; }
@@ -880,8 +833,6 @@ body.live-radio #progTrack { cursor: default; }
 .np-state-tag.live-on { background: rgba(255, 92, 92, 0.18); color: #ff9c9c; border-color: rgba(255, 110, 110, 0.44); }
 .np-state-tag.live-on i { background: #ff5c5c; box-shadow: none; }
 /* Crisp integer-px Account & Audio Quality typography (400/700 native weights, no faux-bold 800, no half-px, no transform layer blur) */
-#accountInfoBox { gap: 12px !important; }
-.acc-pane { gap: 12px; padding-bottom: 12px; }
 .qual-btn {
   height: 48px; padding: 0 10px; border-radius: 14px;
   border: 2px solid var(--line); background: var(--panel-2);
@@ -892,7 +843,6 @@ body.live-radio #progTrack { cursor: default; }
 }
 .qual-btn:active { transform: none; background: #26334f; }
 .qual-btn.active { background: #142b20; border-color: var(--green); color: #ebfff6; }
-.qr-status { font-size: 15px; line-height: 22px; font-weight: 400; }
 .song-row.bookmarked { box-shadow: inset 4px 0 0 var(--green); }
 .rep-mark {
   display: inline-block; padding: 0 7px; height: 20px; line-height: 20px; border-radius: 6px;
@@ -934,7 +884,6 @@ html[data-theme="light"] .row-dur.live-tag { background: #f5d0d0; color: #a82424
   .bb-left .mode-btn { padding: 0 10px; font-size: 15px; font-weight: 400; gap: 5px; }
   .vol-row { grid-column: 2; grid-row: 3; min-width: 0; gap: 8px; }
   .vol-slider { width: 100%; min-width: 80px; flex: 1; }
-  .numpad { touch-action: manipulation; }
 }
 
 /* 搜索时把歌词收起来，给键盘和搜索结果多留地方 */
@@ -953,8 +902,7 @@ html.ts-rot, html.ts-rot * { touch-action: none !important; }
 
 /* ===== 2026-12-03 UI 一致性、字号与触控体验统一优化（整数 px，仅 400/700 字重，字号 >= 15px） ===== */
 .tab-btn, .home-btn, .q-badge, .np-state-tag, .btn-green, .btn-ghost, .chip,
-.sug-badge, .row-dur, .row-dur.live-tag, .rep-mark, .qr-img-box, .card-s, #toplistDesc { font-size: 15px; }
-.seg .chip { height: 42px; font-size: 15px; }
+.sug-badge, .row-dur, .row-dur.live-tag, .rep-mark, #toplistDesc { font-size: 15px; }
 .btn-voice { height: 48px; font-size: 15px; }
 @media (orientation: landscape) {
   .rail { padding: 12px 0 10px; gap: 4px; }
@@ -1047,8 +995,7 @@ body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
    分类标签和操作按钮 17px 粗体，歌手/专辑/说明这类第二行字 16px；曲库「最新专辑 / NAS设置」和电台「臻享增强」
    从 34px 加到 40–44px 高，好按。整数 px，字重只用 400/700，字号 ≥15px。 */
 .rail .tab-btn, .rail .home-btn { font-size: 16px; line-height: 20px; }
-.chip, .seg .chip { height: 46px; font-size: 19px; line-height: 24px; font-weight: 700; font-family: inherit; }
-.seg .chip { height: 42px; }
+.chip { height: 46px; font-size: 19px; line-height: 24px; font-weight: 700; font-family: inherit; }
 .btn-green, .btn-ghost, .btn-voice,
 .search-bar .btn-green, .search-bar .btn-ghost, .search-bar .btn-voice { font-size: 19px; line-height: 24px; font-weight: 700; font-family: inherit; }
 #toplistDesc, .row-sub { font-size: 16px; line-height: 22px; }
@@ -1200,11 +1147,9 @@ html[data-vista] body :is(.search-input, .uin-input) { background: var(--vs-ctl)
 html[data-vista] body :is(.search-input, .uin-input):focus { border-color: var(--vs-1); }
 html[data-vista] body .search-input::placeholder { color: var(--vs-3); }
 html[data-vista] body .search-clear { background: var(--vs-ctl2); color: var(--vs-1); }
-html[data-vista] body :is( .card, .qr-panel) { background: none; border: 0; box-shadow: none; border-radius: 0; padding-left: 6px; padding-right: 6px; }
 html[data-vista] body .qual-btn { border: 0; border-radius: 24px; background: none; color: var(--vs-2); }
 html[data-vista] body .qual-btn:active { background: var(--vs-ctl); }
 html[data-vista] body .qual-btn.active { background: var(--vs-on); color: var(--vs-onk); }
-html[data-vista] body .num-key { background: var(--vs-ctl); border-radius: 18px; }
 html[data-vista] body .lib-note, html[data-vista] body .lib-note.warn { background: var(--vs-ctl); color: var(--vs-1); }
 html[data-vista] body .lib-note.warn { color: var(--vs-warn); }
 
@@ -1479,7 +1424,7 @@ const tsBubble = (() => {
   <div class="src-rule"></div>
   <button class="tab-btn src-btn" id="tabBtnSearch" data-src="search" onclick="switchTab('search')"><svg class="i"><use href="#i-search"/></svg>搜索</button>
   <div class="rail-spacer"></div>
-  <button class="tab-btn" id="tabBtnSet" type="button" onclick="openMusicSettings()" aria-label="亮度与设置"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg>设置</button>
+  <button class="tab-btn src-btn" id="tabBtnAcc" data-src="account" onclick="openAccount()"><svg class="i"><use href="#i-user"/></svg>账号</button>
   <div class="rail-clock" id="railClock" aria-label="现在时间">--:--</div>
 </nav>
 
@@ -1541,7 +1486,7 @@ const tsBubble = (() => {
     <div class="song-list" id="toplistSongs"></div>
   </section>
 
-  <!-- 网易云：我的歌单 / 热门歌单 / 账号（netease_ui.js） -->
+  <!-- 网易云：我的歌单 / 热门歌单（netease_ui.js） -->
   <section class="tab-view src-view" id="viewNetease">
     <div class="src-wall" id="neWall"></div>
     <div class="src-hd">
@@ -1553,10 +1498,6 @@ const tsBubble = (() => {
       <button type="button" class="btn-green" onclick="playCurrentList(neTracks, 0)"><svg class="i"><use href="#i-play"/></svg>播放全部</button>
     </div>
     <div class="song-list" id="neSongs"></div>
-    <div class="src-own">
-      <div class="src-hd"><button type="button" class="src-back" onclick="srcBack()" aria-label="返回"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div class="t"><b>网易云账号</b></div></div>
-      <div id="neOwn"></div>
-    </div>
   </section>
 
   <!-- 电台（radio_ui.js） -->
@@ -1632,65 +1573,10 @@ const tsBubble = (() => {
     <div class="song-list" id="queueList"></div>
   </section>
 
-  <!-- QQ音乐：账号；没登录时二维码就在这里 -->
+  <!-- 账号：QQ音乐和网易云的登录、音质（account_ui.js） -->
   <section class="tab-view" id="viewAccount">
-    <div class="src-hd" id="accHead"><button type="button" class="src-back" onclick="srcBack()" aria-label="返回"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div class="t"><b id="accViewTitle">QQ音乐账号</b><span id="accStatePill"></span></div></div>
-    <div class="acc-pane">
-      <div id="accountInfoBox" style="display:none">
-        <div class="src-card">
-          <div class="src-who"><span class="ava"><img id="accAvatar" alt="" onerror="if(typeof DEFAULT_COVER!=='undefined'&&this.src!==DEFAULT_COVER)this.src=DEFAULT_COVER"></span><span class="t"><b id="accName">QQ音乐用户</b><span id="accSub"></span></span></div>
-          <div class="src-opts">
-            <button type="button" class="btn-ghost" id="btnSyncMine" onclick="syncAccountPlaylists()"><svg class="i"><use href="#i-refresh"/></svg><span id="syncBtnTxt">刷新歌单</span></button>
-            <button type="button" class="btn-ghost" id="btnSwitchOrLogin" onclick="showLoginPanel()"><svg class="i"><use href="#i-switch"/></svg>换个账号</button>
-            <button type="button" class="btn-ghost btn-logout" id="btnLogout" onclick="logoutAccount()">退出登录</button>
-          </div>
-        </div>
-        <div class="src-card">
-          <h4>播放音质</h4>
-          <div class="src-opts" id="qualSeg">
-            <button type="button" class="qual-btn active" data-q="lossless" onclick="setQualityLevel('lossless')">无损</button>
-            <button type="button" class="qual-btn" data-q="hq" onclick="setQualityLevel('hq')">高品 320k</button>
-            <button type="button" class="qual-btn" data-q="standard" onclick="setQualityLevel('standard')">标准</button>
-          </div>
-        </div>
-      </div>
-
-      <div id="loginPanelContainer" class="login-grid">
-        <div class="qr-panel">
-          <div class="seg">
-            <button class="chip active" id="modeBtnQq" onclick="switchQrMode('qq')">手机 QQ</button>
-            <button class="chip" id="modeBtnWx" onclick="switchQrMode('wx')">微信</button>
-          </div>
-          <div class="qr-img-box" id="qrBox">正在加载二维码…</div>
-          <div class="qr-status" id="qrStatus">请用手机 QQ 扫码登录</div>
-          <div style="display:flex; margin-top:12px; justify-content:center;">
-            <button class="btn-ghost" onclick="startQr()"><svg class="i"><use href="#i-refresh"/></svg>刷新二维码</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-t">或者输入 QQ 号</div>
-          <div class="card-s">免扫码，直接读取公开的「我喜欢」和歌单</div>
-          <div class="uin-row">
-            <input id="uinInput" class="uin-input" placeholder="QQ 号" readonly>
-            <button class="btn-green" style="height:48px; padding:0 16px;" onclick="bindUin()">同步</button>
-          </div>
-          <div class="numpad">
-            <button class="num-key" onclick="addDigit('1')">1</button>
-            <button class="num-key" onclick="addDigit('2')">2</button>
-            <button class="num-key" onclick="addDigit('3')">3</button>
-            <button class="num-key" onclick="addDigit('4')">4</button>
-            <button class="num-key" onclick="addDigit('5')">5</button>
-            <button class="num-key" onclick="addDigit('6')">6</button>
-            <button class="num-key" onclick="addDigit('7')">7</button>
-            <button class="num-key" onclick="addDigit('8')">8</button>
-            <button class="num-key" onclick="addDigit('9')">9</button>
-            <button class="num-key fn" onclick="document.getElementById('uinInput').value=''">清空</button>
-            <button class="num-key" onclick="addDigit('0')">0</button>
-            <button class="num-key fn" onclick="document.getElementById('uinInput').value=document.getElementById('uinInput').value.slice(0,-1)">⌫</button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <div class="acc-tabs" id="accTabs"></div>
+    <div class="acc-body" id="accBody"></div>
   </section>
 </main>
 
@@ -1753,6 +1639,7 @@ const tsBubble = (() => {
 <script src="/library_ui.js"></script>
 <script src="/search_ui.js"></script>
 <script src="/netease_ui.js"></script>
+<script src="/account_ui.js"></script>
 <script src="/full_player.js"></script>
 <script>
 const DEFAULT_COVER_DARK = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23243040'/><stop offset='1' stop-color='%2314181f'/></linearGradient></defs><rect width='100' height='100' fill='url(%23g)'/><path d='M40 66V36l26-5v29' fill='none' stroke='%231ed98b' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/><circle cx='34' cy='66' r='7' fill='%231ed98b'/><circle cx='60' cy='60' r='7' fill='%231ed98b'/></svg>";
@@ -1790,16 +1677,9 @@ let myUsbMounted = false;
 const isUsbTrack = t => !!(t && (String(t.url || '').startsWith('/mnt/usb/') || String(t.url || '').includes('/Music/usb/')));
 let myPlaylistSongs = [];
 let selectedPlId = '';
-let forceShowLogin = false;
 let accountStatusReady = false;
-let dismissedExpiredAccount = '';
-let qrTimer = null;
-let currentQrsig = '';
-let currentQrMode = 'qq';
 let mineLoadedForAcc = '';
-let qrCreating = false;
 let qrRetryAfter = 0;
-let qrReqSeq = 0;
 let lastVol = null;
 let volHudTimer = null;
 let toplistMeta = {};
@@ -2019,31 +1899,16 @@ let currentTab = 'mine';
 function switchTab(tab, inFull = false) {
   if (!SRC_VIEWS[tab]) return;
   if (tab !== 'queue' && !inFull) fullPlayer.close(true);      // 全屏播放页开着：先收起来，再去要去的地方
-  if (tab === 'mine' && srcNeedLogin()) tab = 'account';      // 没登录：二维码就在「我的歌单」这个位置
   const was = currentTab, wasSearch = was === 'search';
   currentTab = tab;
   if (tab !== 'search' && wasSearch && searchTyping()) closeTouchKbd();
   for (const k in SRC_VIEWS) document.getElementById(SRC_VIEWS[k]).classList.toggle('active', k === tab);
+  fullPlayer.tab();      // 播放页里打开列表：先摆好位置，下面才能滚到正在放的那一首
   if (tab !== 'search') {
     cancelSuggestWork();
     if (wasSearch) requestAnimationFrame(() => centerActiveLyric(true));
   }
-  if (tab !== 'account') {
-    dismissedExpiredAccount = '';
-    if (state.login_health) updateLoginWarn(state.login_health);
-    if (state.user_profile && state.user_profile.userId && forceShowLogin) forceShowLogin = false;
-    if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-    if (currentQrsig || qrCreating) {
-      qrReqSeq++; currentQrsig = ''; qrCreating = false;
-      const qb = document.getElementById('qrBox');
-      if (qb) qb.textContent = '正在加载二维码…';
-    }
-  } else {
-    qrRetryAfter = 0;
-    lastUiBoxMode = '';
-    updateAccountUi(state.user_profile);
-  }
-  if (was === 'netease') neQrStop();
+  if (tab === 'account') accEnter(); else if (was === 'account') accLeave();
   if (tab === 'toplist') renderTopWall();
   if (tab === 'mine') loadMine(!mineLoadedForAcc);
   if (tab === 'netease') neEnter();
@@ -2059,19 +1924,20 @@ function switchTab(tab, inFull = false) {
     }
   }
   if (tab === 'queue') {
-    if (typeof state.index === 'number' && state.index >= ROWS_STEP && Array.isArray(state.queue) && state.queue.length > ROWS_STEP && !document.querySelector('#queueList .song-row.playing')) {
+    const box = document.getElementById('queueList'), n = rowsUpTo(state.index);
+    if (typeof state.index === 'number' && Array.isArray(state.queue) && state.queue.length > ROWS_FIRST && (box.children.length > n + 1 || !box.querySelector('.song-row.playing'))) {
+      box._rSig = '';      // 上回往下补过的先收起来：只画到正在放的那一首下面，开得快
       renderSongRows(state.queue, 'queueList', null, true);
     }
     const cur = document.querySelector('#queueList .song-row.playing');
     if (cur) cur.scrollIntoView({ block: 'center' });
   }
+  document.querySelectorAll('.tab-view.active .song-list').forEach(b => { if (b._quiet) b._quiet(150); });      // 没露面时画的列表：现在接着补
   srcSync();
   srcMarks();
-  fullPlayer.tab();
 }
 
 let lastQueueSig = '';
-let lastAccSig = '';
 let lastBootId = null;
 let clientQSeq = 0;
 let clientLSeq = 0;
@@ -2100,7 +1966,10 @@ function songRowHtml(t, i, listVarName) {
     `;
 }
 
-const ROWS_STEP = 80;
+/* 长列表先画一屏，人看见了再补后面的：停着没动时一次补十行，往下备着几屏；手在滑就不补（在真屏上补十行停 0.07 秒，八十行停 0.3 秒）。
+   滑得比备着的还快，快到底了才由 watchListMore 一次补一大段。 */
+const ROWS_STEP = 80; const ROWS_FIRST = 14, ROWS_QUIET = 10, ROWS_AHEAD = 3400;
+const rowsUpTo = at => Math.max(ROWS_FIRST, at + 12);      // 要把第 at 行放到中间，一开始得画多少
 function setListEmpty(box, html) {
   if (!box) return;
   box._rSig = '';
@@ -2125,14 +1994,28 @@ function listMore(btn) {
     if (next && next !== btn && box._moreObs) box._moreObs.observe(next);
   });
 }
-function watchListMore(box, more) {      // more(btn) puts the next part before btn; it runs when btn comes near or is tapped
+function watchListMore(box, more, px = 600) {      // more(btn) puts the next part before btn; it runs when btn comes near or is tapped
   box._moreTok = (box._moreTok || 0) + 1;
   box._more = more;
   if (box._moreObs) box._moreObs.disconnect();
   const btn = box.querySelector(':scope > .list-more');
   if (!btn || !window.IntersectionObserver) return;
-  box._moreObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) listMore(e.target); }), { root: box, rootMargin: '0px 0px 600px 0px' });
+  box._moreObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) listMore(e.target); }), { root: box, rootMargin: `0px 0px ${px}px 0px` });
   box._moreObs.observe(btn);
+}
+function moreRows(box, add) {      // add(btn, n)：在 btn 前面再画 n 行
+  watchListMore(box, btn => add(btn, ROWS_STEP), 300);
+  const tok = box._moreTok, next = () => box._moreTok === tok ? box.querySelector(':scope > .list-more') : null;
+  box._quiet = ms => { clearTimeout(box._quietT); box._quietT = setTimeout(quiet, ms); };
+  function quiet() {
+    const btn = next();
+    if (!btn || btn.disabled || !box.offsetParent || box.scrollHeight - box.scrollTop - box.clientHeight > ROWS_AHEAD) return;
+    if (box._moreObs) box._moreObs.unobserve(btn);
+    add(btn, ROWS_QUIET);
+    if (next()) { if (box._moreObs) box._moreObs.observe(next()); box._quiet(60); }
+  }
+  box.onscroll = () => box._quiet(300);
+  box._quiet(150);
 }
 function renderSongRows(tracks, containerId, listVarName, highlightActive = false, emptyText = '这里还没有歌') {
   const box = document.getElementById(containerId);
@@ -2141,13 +2024,10 @@ function renderSongRows(tracks, containerId, listVarName, highlightActive = fals
     return;
   }
   const rSig = (listVarName || '') + '\x1e' + tracks.map(t => `${t.mid||''}\t${t.url||''}\t${t.title||''}\t${t.artist||''}\t${t.duration||0}\t${t.vip?1:0}`).join('\x1f');
-  const activeSlice = (highlightActive && typeof state.index === 'number' && state.index >= ROWS_STEP && state.index < tracks.length)
-    ? Math.min(tracks.length, Math.ceil((state.index + 16) / ROWS_STEP) * ROWS_STEP)
-    : ROWS_STEP;
-  const first = Math.min(tracks.length, activeSlice);
+  const first = Math.min(tracks.length, rowsUpTo(highlightActive && state.index < tracks.length ? state.index : -1));
   if (box._rSig !== rSig || box.children.length < first || (first === tracks.length && box.children.length !== first)) {
     box._rSig = rSig;
-    const put = (n, count = ROWS_STEP) => {      // 2026-12-10 Claude r32：共享文件夹里一个目录可能有几千首，一次只画 80 行，滚到底再接着画
+    const put = (n, count) => {      // 2026-12-10 Claude r32：共享文件夹里一个目录可能有几千首，一次只画一段，快滚到底再接着画
       const end = Math.min(tracks.length, n + count);
       const html = tracks.slice(n, end).map((t, i) => songRowHtml(t, n + i, listVarName)).join('');
       const left = tracks.length - end;
@@ -2155,7 +2035,7 @@ function renderSongRows(tracks, containerId, listVarName, highlightActive = fals
     };
     box.innerHTML = put(0, first);
     let shown = first;
-    watchListMore(box, btn => { btn.insertAdjacentHTML('beforebegin', put(shown, ROWS_STEP)); shown = Math.min(tracks.length, shown + ROWS_STEP); btn.remove(); syncEqState(); });
+    moreRows(box, (btn, n) => { btn.insertAdjacentHTML('beforebegin', put(shown, n)); shown = Math.min(tracks.length, shown + n); btn.remove(); syncEqState(); });
   }
   syncEqState();
   kbLearn(tracks);
@@ -2208,7 +2088,6 @@ let progTrackW = 0;
 let lastProgTf = '';
 let lastThumbTf = '';
 let lastHasTrack = null;
-let lastUiBoxMode = '';
 let lastUsbSig = null;
 let lastLocalSig = null, localSigTimer = 0;   // 2026-11-20 Claude: 本机歌曲文件夹变了（管理后台传歌、导入、删歌）就重新读歌单
 let pollBusy = false;
@@ -2612,6 +2491,7 @@ async function pollStatus(force = false, allowHidden = false) {
       } else {
         ackedOpenCmdTab = '';
         if (st.open_ui_tab === 'fav') openFavPlaylist();
+        else if (st.open_ui_tab === 'account') openAccount('qq');
         else if (SRC_VIEWS[st.open_ui_tab] && currentTab !== st.open_ui_tab) switchTab(st.open_ui_tab);
       }
     }
@@ -2653,208 +2533,6 @@ function retryWhileIdle() {
 // in loadMine, which never matched and reloaded the playlists every poll)
 function accSigOf(profile) {
   return profile && profile.userId ? `${profile.userId}:${profile.nickname}:${!!profile.isVip}:${profile.avatarUrl || ''}:${profile.loginType || ''}` : 'none';
-}
-
-let lastQualSig = '';
-let logoutArmed = 0, logoutTimer = null;
-
-function updateAccountUi(profile) {
-  const accSig = accSigOf(profile);
-  const logged = !!(profile && profile.userId);
-  const qLvl = state.quality_level || 'lossless';
-  if (qLvl !== lastQualSig) {
-    lastQualSig = qLvl;
-    document.querySelectorAll('#qualSeg .qual-btn').forEach(b => b.classList.toggle('active', b.dataset.q === qLvl));
-  }
-  const accInfoBox = document.getElementById('accountInfoBox');
-  const loginBox = document.getElementById('loginPanelContainer');
-  const accStatePill = document.getElementById('accStatePill');
-
-  // A direct account shortcut can arrive before the first status response.
-  if (!accountStatusReady) {
-    accStatePill.textContent = '正在读取…';
-    accInfoBox.style.display = loginBox.style.display = 'none';
-    return;
-  }
-  const signedInNow = logged && lastAccSig === 'none';      // 在别处（管理后台、另一台手机）登录好的
-  if (accSig !== lastAccSig) {
-    lastAccSig = accSig;
-    favMid = '';
-    favLiked = null;
-    if (isPageActive()) syncFav();
-    if (logged) {
-      document.getElementById('accAvatar').src = safeImg(profile.avatarUrl || '') || DEFAULT_COVER;
-      document.getElementById('accName').textContent = profile.nickname || 'QQ音乐用户';
-    }
-    srcSync();
-  }
-  // 没登录时「我的歌单」这个位置就是二维码；登录好了回到歌单
-  if (currentTab === 'mine' && srcNeedLogin()) return switchTab('account', true);
-  if (currentTab === 'account' && signedInNow) return switchTab('mine', true);
-  if (logged) {
-    const how = profile.loginType === 'wx' ? '微信扫码登录' : profile.isVip === false ? '只填了 QQ 号，扫码以后才能听会员歌曲' : '手机 QQ 扫码登录';
-    const sub = `${how} · ${myPlaylists.length ? `已同步 ${myPlaylists.length} 个歌单` : loadingMine ? '正在同步歌单…' : '还没有读到歌单'}`;
-    const subEl = document.getElementById('accSub');
-    if (subEl.textContent !== sub) subEl.textContent = sub;
-  }
-
-  // A saved profile can outlive its authorization. Keep the account view accessible after Back.
-  const expired = logged && state.login_health?.state === 'expired';
-  if (!expired) dismissedExpiredAccount = '';
-  const renew = expired && dismissedExpiredAccount !== accSig;
-  const showLogin = !logged || forceShowLogin || renew;
-  const uiMode = `${expired ? 'expired' : logged ? 'in' : 'out'}:${showLogin ? 'qr' : 'info'}:${currentTab === 'account' ? 'vis' : 'hid'}`;
-  if (uiMode !== lastUiBoxMode) {
-    lastUiBoxMode = uiMode;
-    accInfoBox.style.display = showLogin ? 'none' : '';
-    loginBox.style.display = showLogin ? 'grid' : 'none';
-    document.getElementById('accHead').hidden = !logged;
-    document.getElementById('accViewTitle').textContent = !showLogin ? 'QQ音乐账号' : expired ? '重新扫码登录' : '换个 QQ音乐账号';
-    accStatePill.textContent = expired ? '登录已过期' : '';
-  }
-
-  if (showLogin && currentTab === 'account' && isPageActive()) {
-    if (expired) document.getElementById('loginWarn')?.classList.remove('show');
-    if (!currentQrsig && !qrTimer && !qrCreating && monoNow() >= qrRetryAfter) {
-      startQr();
-    }
-  } else {
-    if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-    if (currentQrsig || qrCreating) { qrReqSeq++; currentQrsig = ''; qrCreating = false; }
-  }
-
-  if (mineLoadedForAcc !== accSig && !loadingMine && monoNow() >= mineRetryAfter && isPageActive()) {
-    mineLoadedForAcc = accSig;
-    loadMine(true);
-  }
-}
-
-// 2026-12-01 Claude：QQ 登录快到期 / 已过期时顶上提醒，点一下去扫码；点 × 这次先不提示。
-let loginWarnHidden = '';
-function updateLoginWarn(lh) {
-  let el = document.getElementById('loginWarn');
-  const stt = lh && typeof lh === 'object' ? lh.state : '';
-  const show = stt === 'soon' || (stt === 'expired' && currentTab !== 'account');
-  const n = lh && Number.isInteger(lh.days_left) ? lh.days_left : null;
-  const sig = show ? `${stt}:${n}` : '';
-  if (!show || loginWarnHidden === sig) { if (el) el.classList.remove('show'); return; }
-  const dt = lh && typeof lh.deadline_text === 'string' ? lh.deadline_text : '';
-  const txt = stt === 'expired' ? 'QQ 音乐登录已过期，点这里重新扫码'
-    : (n === 0 ? 'QQ 音乐登录今天到期，点这里重新扫码'
-      : n === 1 ? 'QQ 音乐登录明天到期，点这里重新扫码'
-        : `QQ 音乐登录还有 ${n} 天到期${dt ? `（${dt}）` : ''}，点这里重新扫码`);
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'loginWarn';
-    el.className = 'login-warn';
-    el.setAttribute('role', 'status');
-    el.innerHTML = '<button type="button" class="lw-go"></button><button type="button" class="lw-x" aria-label="这次先不提示">×</button>';
-    el.querySelector('.lw-go').addEventListener('click', () => { el.classList.remove('show'); loginWarnHidden = el.dataset.sig || ''; showLoginPanel(); });
-    el.querySelector('.lw-x').addEventListener('click', (e) => { e.stopPropagation(); loginWarnHidden = el.dataset.sig || ''; el.classList.remove('show'); });
-    document.body.appendChild(el);
-  }
-  el.dataset.sig = sig;
-  el.classList.toggle('expired', stt === 'expired');
-  const go = el.querySelector('.lw-go');
-  if (go.textContent !== txt) go.textContent = txt;
-  el.classList.add('show');
-}
-
-function showLoginPanel() {
-  forceShowLogin = true;
-  currentQrsig = '';
-  qrRetryAfter = 0;
-  if (currentTab !== 'account') {
-    switchTab('account');
-    return;
-  }
-  updateAccountUi(state.user_profile);
-  if (!qrCreating && !currentQrsig) startQr();
-}
-
-function cancelSwitchAccount() {
-  if (state.login_health?.state === 'expired') dismissedExpiredAccount = accSigOf(state.user_profile);
-  forceShowLogin = false;
-  qrReqSeq++;
-  currentQrsig = '';
-  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-  updateAccountUi(state.user_profile);
-}
-
-async function syncAccountPlaylists() {
-  const txt = document.getElementById('syncBtnTxt');
-  if (txt) txt.textContent = '正在同步…';
-  const ok = await loadMine(true, true);
-  if (txt) {
-    txt.textContent = ok ? '已经是最新的' : '没有成功，再试一次';
-    setTimeout(() => { if (txt) txt.textContent = '刷新歌单'; }, 1800);
-  }
-}
-
-function resetLogoutBtn() {
-  const b = document.getElementById('btnLogout');
-  if (!b) return;
-  const armed = logoutArmed > 0 && monoNow() - logoutArmed < 5000;
-  b.textContent = armed ? '确认退出' : '退出登录';
-  b.classList.toggle('armed', armed);
-}
-
-async function logoutAccount() {
-  if (!logoutArmed || monoNow() - logoutArmed > 5000) {
-    logoutArmed = monoNow();
-    resetLogoutBtn();
-    clearTimeout(logoutTimer);
-    logoutTimer = setTimeout(resetLogoutBtn, 5100);
-    return;
-  }
-  logoutArmed = 0;
-  clearTimeout(logoutTimer);
-  resetLogoutBtn();
-  mutInFlight++;
-  let mutDone = false;
-  const finishMut = () => { if (!mutDone) { mutDone = true; mutInFlight = Math.max(0, mutInFlight - 1); } };
-  try {
-    stateMutSeq++;
-    await api('/api/music/logout', {});
-    mineReqSeq++;
-    loadingMine = false;
-    forceShowLogin = false;
-    plTracksCache.clear();
-    myPlaylists = [];
-    myPlaylistSongs = [];
-    selectedPlId = '';
-    mineLoadedForAcc = '';
-    lastAccSig = '';
-    lastUiBoxMode = '';
-    favMid = '';
-    favLiked = null;
-    renderFav();
-    finishMut();
-    await pollStatus(true);
-    await loadMine(true);
-  } catch (e) {} finally {
-    finishMut();
-  }
-}
-
-async function setQualityLevel(q) {
-  lastQualSig = q;
-  document.querySelectorAll('#qualSeg .qual-btn').forEach(b => b.classList.toggle('active', b.dataset.q === q));
-  mutInFlight++;
-  let mutDone = false;
-  const finishMut = () => { if (!mutDone) { mutDone = true; mutInFlight = Math.max(0, mutInFlight - 1); } };
-  try {
-    stateMutSeq++;
-    await api('/api/music/quality', { quality_level: q });
-    finishMut();
-    await pollStatus(true);
-  } catch (e) {
-    lastQualSig = '';
-    finishMut();
-    await pollStatus(true);
-  } finally {
-    finishMut();
-  }
 }
 
 let lrcScrollRaf = 0;
@@ -3560,181 +3238,6 @@ function onVolSlide(val) {
   }, 120);
 }
 
-function addDigit(d) {
-  const el = document.getElementById('uinInput');
-  if (el.value.length < 12) el.value += d;
-}
-
-(() => {
-  const bs = document.querySelector('#viewAccount .numpad .num-key.fn:last-child');
-  if (!bs) return;
-  let t1 = 0, t2 = 0, held = false;
-  const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = 0; t2 = 0; };
-  bs.addEventListener('pointerdown', (e) => {
-    if (e.button && e.button !== 0) return;
-    stop(); held = false;
-    t1 = setTimeout(() => {
-      held = true;
-      const step = () => {
-        const el = document.getElementById('uinInput');
-        if (el && el.value) el.value = el.value.slice(0, -1);
-      };
-      step();
-      t2 = setInterval(step, 70);
-    }, 400);
-  });
-  bs.addEventListener('pointerup', stop);
-  bs.addEventListener('pointercancel', stop);
-  bs.addEventListener('pointerleave', stop);
-  bs.addEventListener('click', (e) => {
-    if (held) { e.preventDefault(); e.stopImmediatePropagation(); held = false; }
-  }, true);
-})();
-
-let bindBusy = false;
-async function bindUin() {
-  const val = document.getElementById('uinInput').value.trim();
-  if (!val || bindBusy) return;
-  if (/^\d+$/.test(val) && !/^[1-9]\d{4,11}$/.test(val.replace(/^0+/, ''))) {
-    document.getElementById('qrStatus').textContent = '请输入 5～12 位有效 QQ 号';
-    return;
-  }
-  bindBusy = true;
-  stateMutSeq++;
-  try {
-    const res = await api('/api/music/bind', { input: val });
-    if (res && res.ok) {
-      forceShowLogin = false;
-      lastAccSig = '';
-      lastUiBoxMode = '';
-      qrReqSeq++;
-      currentQrsig = '';
-      qrCreating = false;
-      if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-      mineReqSeq++;
-      loadingMine = false;
-      mineLoadedForAcc = '';
-      mineRetryAfter = 0;
-      myPlaylists = [];
-      await pollStatus(true);
-      if (!loadingMine && !mineLoadedForAcc) await loadMine(true);
-      if (currentTab === 'account') switchTab('mine');
-    } else if (res && res.error) {
-      document.getElementById('qrStatus').textContent = res.error;
-    }
-  } catch (e) {
-    document.getElementById('qrStatus').textContent = '绑定失败，请稍后重试';
-  } finally {
-    bindBusy = false;
-  }
-}
-
-function switchQrMode(m) {
-  if (m === currentQrMode && ((currentQrsig && qrTimer) || qrCreating)) return;
-  qrRetryAfter = 0;
-  currentQrMode = m;
-  document.getElementById('modeBtnQq').classList.toggle('active', m === 'qq');
-  document.getElementById('modeBtnWx').classList.toggle('active', m === 'wx');
-  startQr();
-}
-
-// 2026-12-10 Claude：二维码等着人扫的时候不会有人碰屏幕；屏保一盖上这张码就作废了，所以码还有效时先别进屏保（码自己最多等 5 分钟）
-function holdSaverForQr() {
-  const mine = qrTimer;
-  srcHoldSaver(true);
-  const t = setInterval(() => {
-    if (qrTimer === mine && currentQrsig) return;
-    clearInterval(t);
-    if (!qrTimer) srcHoldSaver(false);
-  }, 1000);
-}
-
-async function startQr() {
-  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-  const reqSeq = ++qrReqSeq;
-  qrCreating = true;
-  currentQrsig = '';
-  const box = document.getElementById('qrBox');
-  const stEl = document.getElementById('qrStatus');
-  box.innerHTML = '正在生成二维码…';
-  let res;
-  try {
-    res = await api('/api/music/qr/create', { mode: currentQrMode });
-  } catch (e) {
-    if (reqSeq === qrReqSeq) {
-      qrRetryAfter = monoNow() + 10000;
-      box.innerHTML = '生成失败，请点击刷新';
-      stEl.textContent = '二维码生成失败，请检查网络后刷新';
-    }
-    return;
-  } finally {
-    if (reqSeq === qrReqSeq) qrCreating = false;
-  }
-  if (reqSeq !== qrReqSeq || !isPageActive()) return;
-  if (!res || !res.ok) {
-    qrRetryAfter = monoNow() + 10000;
-    const msg = (res && res.error) || '生成失败';
-    box.innerHTML = esc(msg);
-    stEl.textContent = `${msg}，请点击刷新`;
-    return;
-  }
-  qrRetryAfter = 0;
-  currentQrsig = res.qrsig;
-  const qrSrc = safeQrImg(res.qr_img || '');
-  box.innerHTML = qrSrc ? `<img src="${esc(qrSrc)}" alt="扫码">` : '二维码格式异常，请点击刷新';
-  stEl.textContent = currentQrMode === 'wx' ? '打开手机微信扫一扫' : '打开手机 QQ 扫一扫';
-
-  let qrBusy = false;
-  const qrStartedAt = monoNow();
-  qrTimer = setInterval(async () => {
-    if (!isPageActive() || qrBusy || !currentQrsig) return;
-    if (monoNow() - qrStartedAt > 300000) {
-      stEl.textContent = '二维码过期了，点「刷新二维码」';
-      clearInterval(qrTimer); qrTimer = null;
-      return;
-    }
-    qrBusy = true;
-    const myQrsig = currentQrsig, myMode = currentQrMode;
-    try {
-    const chk = await api('/api/music/qr/check', { qrsig: myQrsig, mode: myMode });
-    if (reqSeq !== qrReqSeq || currentQrsig !== myQrsig) return;
-    if (!chk || !chk.ok) {
-      stEl.textContent = (chk && chk.error) || '登录校验失败，点「刷新二维码」重试';
-      clearInterval(qrTimer); qrTimer = null;
-      return;
-    }
-    if (chk.code === 65) {
-      stEl.textContent = '二维码过期了，点「刷新二维码」';
-      clearInterval(qrTimer); qrTimer = null;
-    } else if (chk.code === 66) {
-      stEl.textContent = currentQrMode === 'wx' ? '等待微信扫码…' : '等待手机 QQ 扫码…';
-    } else if (chk.code === 67) {
-      stEl.textContent = '已扫码，请在手机上点确认';
-    } else if (chk.code === 0) {
-      stEl.textContent = '登录成功，正在同步歌单…';
-      clearInterval(qrTimer); qrTimer = null;
-      currentQrsig = '';
-      forceShowLogin = false;
-      lastAccSig = '';
-      lastUiBoxMode = '';
-      mineReqSeq++;
-      loadingMine = false;
-      mineLoadedForAcc = '';
-      mineRetryAfter = 0;
-      myPlaylists = [];
-      await pollStatus(true);
-      if (!loadingMine && !mineLoadedForAcc) await loadMine(true);
-      if (currentTab === 'account') switchTab('mine');
-    } else {
-      stEl.textContent = (chk.code > 0 && chk.message) ? chk.message : '二维码已失效，点「刷新二维码」重试';
-      clearInterval(qrTimer); qrTimer = null;
-    }
-    } catch (e) {} finally { qrBusy = false; }
-  }, 2000);
-  holdSaverForQr();
-}
-
-
 // ===== 2026-11-12: 我喜欢 = the playing song's heart (tap: add / remove; long press: open the 我喜欢 list) =====
 let favMid = '', favLiked = null, favBusy = false, favPressT = 0, favLong = false;
 function favHud(txt, on = true, ms = 1800, heart = true) {
@@ -3742,6 +3245,7 @@ function favHud(txt, on = true, ms = 1800, heart = true) {
   tsBubble(txt, love ? { kind: on ? 'love' : 'unlove', id: 'fav' } : { kind: on ? '' : 'error', ms: ms > 1800 ? ms : 0 });
 }
 
+const favSay = s => { const e = document.getElementById('favLbl'); if (e.textContent !== s) e.textContent = s; };      // 每秒都会来一次：字没变就不写，写一次底栏就重排重画一遍
 function renderFav() {
   const b = document.getElementById('btnLikeList'), t = (state && !state.ambient) ? state.track : null;
   const isRadio = !!(t && t.radio_id);
@@ -3751,7 +3255,7 @@ function renderFav() {
     b.classList.remove('na');
     b.classList.toggle('busy', favBusy);
     document.getElementById('favIco').classList.toggle('f', rLiked);
-    document.getElementById('favLbl').textContent = rLiked ? '已收藏' : '收藏';
+    favSay(rLiked ? '已收藏' : '收藏');
     return;
   }
   const smbTrack = isSmbTrack(t);
@@ -3760,7 +3264,7 @@ function renderFav() {
   b.classList.toggle('na', !qq);
   b.classList.toggle('busy', favBusy);
   document.getElementById('favIco').classList.toggle('f', qq && favLiked === true);
-  document.getElementById('favLbl').textContent = qq && favLiked === true ? '已喜欢' : '喜欢';
+  favSay(qq && favLiked === true ? '已喜欢' : '喜欢');
 }
 let favReqSeq = 0, favRetryAfter = 0, favRetryMid = '';
 async function syncFav() {   // after each status poll: the playing song's state, once per song
@@ -3876,7 +3380,7 @@ function openFavPlaylist() {
     return;
   }
   if (currentTab !== 'mine') switchTab('mine');
-  if (currentTab === 'mine') openMineList('dir_201');
+  if (currentTab === 'mine' && !srcNeedLogin()) openMineList('dir_201');
   document.getElementById('myPlaylistSongsBox').scrollTop = 0;
 }
 let lastSleepSig = null;
@@ -3977,7 +3481,6 @@ document.addEventListener('keydown', e => {
 });
 
 document.getElementById('coverImg').src = DEFAULT_COVER;
-document.getElementById('accAvatar').src = DEFAULT_COVER;
 initSingers();
 renderSearchSourceChips();
 initSearchKbd();
@@ -4106,6 +3609,7 @@ function syncMusicVisibility() {
   clearTimeout(wakePollT); wakePollT = 0;
   syncMusicTimers();
   neVisible();
+  accVisible();
   fullPlayer.sync();
   if (act) {
     srcBoot();
@@ -4131,12 +3635,6 @@ function syncMusicVisibility() {
     cancelActiveScrub();
     if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll();
     closeSleepMenu();
-    if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-    if (currentQrsig || qrCreating) {
-      qrReqSeq++; currentQrsig = ''; qrCreating = false;
-      const qb = document.getElementById('qrBox');
-      if (qb) qb.textContent = '正在加载二维码…';
-    }
   }
 }
 window.addEventListener('message', e => {
@@ -4168,7 +3666,7 @@ window.addEventListener('message', e => {
     } else if (e.data.cmd === 'openAccount') {
       ackedOpenCmdTab = 'account';
       if (state && state.open_ui_seq) window.__lastOpenUiTabSeq = state.open_ui_seq;
-      if (currentTab !== 'account') switchTab('account');
+      openAccount('qq');
     } else if (/^openLib(?:-|$)/.test(e.data.cmd || '')) {      // 设置 → 音乐 的「去听歌」「打开曲库」
       ackedOpenCmdTab = 'library';
       if (state && state.open_ui_seq) window.__lastOpenUiTabSeq = state.open_ui_seq;

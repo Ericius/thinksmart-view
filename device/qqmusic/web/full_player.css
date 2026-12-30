@@ -2,19 +2,23 @@
    不另做一套按钮：还是音乐页自己的歌名、歌词、进度、喜欢、定时和音量，这里只重新摆位置（进出和画水在 full_player.js）。
    五套主题共用一个样子，深浅跟着系统。--md 封面直径，--mx 封面中线，--wl 水面，--dip 没进水里多少，--deep 倒影多深，--cx/--cw 右边一栏。 */
 #fpSky, #fpSea, #fpTop { display: none; }
-html[data-full] {
-  --md: 452px; --mx: 314px; --wl: 544px; --dip: 14px; --deep: 205px; --cx: 648px; --cw: 576px;
+html { --md: 452px; --mx: 314px; --wl: 544px; --dip: 14px; --deep: 205px; --cx: 648px; --cw: 576px; }
+/* 颜色只写在用得着的几块上。写在 html 或 body 上，进出一次就要把整页每个元素的样式都重算一遍，大屏上得多等小半拍 */
+html[data-full]:root body :is(.np, .bottom-bar, #fpTop, #sleepMenu), html[data-full="list"]:root body > .right-pane {
   --t1: #fff; --t2: rgba(255, 255, 255, .78); --t3: rgba(255, 255, 255, .56); --hair: rgba(255, 255, 255, .26);
-  --solid: #fff; --on: #121622; --ctl: rgba(255, 255, 255, .13); --love: #ff8b9c; --base: #0d121d;
+  --solid: #fff; --on: #121622; --ctl: rgba(255, 255, 255, .13); --love: #ff8b9c;
 }
-html[data-full][data-theme="light"] {
+html[data-full][data-theme="light"]:root body :is(.np, .bottom-bar, #fpTop, #sleepMenu), html[data-full="list"][data-theme="light"]:root body > .right-pane {
   --t1: #14181f; --t2: rgba(20, 24, 31, .80); --t3: rgba(20, 24, 31, .62); --hair: rgba(20, 24, 31, .24);
-  --solid: #171b23; --on: #fff; --ctl: rgba(20, 24, 31, .09); --love: #c22f4a; --base: #e9e6e0;
+  --solid: #171b23; --on: #fff; --ctl: rgba(20, 24, 31, .09); --love: #c22f4a;
 }
-@media (orientation: portrait) { html[data-full] { --md: 474px; --mx: 400px; --wl: 562px; --dip: 14px; --deep: 142px; --cx: 60px; --cw: 680px; } }
+html[data-full]:root body :is(.np, .bottom-bar), html[data-full="list"]:root body > .right-pane, html[data-full] #fpTop { color: var(--t1); --text: var(--t1); --muted: var(--t2); --dim: var(--t3); --green: var(--t1); --green-ink: var(--on); --panel: var(--ctl); --panel-2: var(--ctl); --line: var(--hair); }
+@media (orientation: portrait) { html { --md: 474px; --mx: 400px; --wl: 562px; --dip: 14px; --deep: 142px; --cx: 60px; --cw: 680px; } }
 
-html[data-full]:root body { display: block; background: var(--base); color: var(--t1); --text: var(--t1); --muted: var(--t2); --dim: var(--t3); --green: var(--t1); --green-ink: var(--on); --panel: var(--ctl); --panel-2: var(--ctl); --line: var(--hair); }
-html[data-full]:root body > .rail, html[data-full]:root body > .right-pane, html[data-full]:root body #loginWarn { display: none; }
+html[data-full]:root body { background: #0d121d; }
+html[data-full][data-theme="light"]:root body { background: #e9e6e0; }
+html[data-full]:root body > :is(.rail, .right-pane) { transform: translateX(-200vw); }      /* 挪到屏外，位置都留着：收起来时不用重排 */
+html[data-full]:root body #loginWarn { display: none; }
 html[data-full] :is(#fpSky, #fpSea) { display: block; position: fixed; left: 0; width: 100vw; pointer-events: none; }
 html[data-full] #fpSky { top: 0; height: 100vh; }
 html[data-full] #fpSea { top: var(--wl); height: calc(var(--deep) + 12px); will-change: transform; }      /* 只有这一条在动，单独一层，别的都不用重画 */
@@ -104,11 +108,12 @@ html[data-full]:root body .vol-num { color: var(--t2); font-size: 18px; font-wei
 }
 
 /* 播放列表：占歌名和歌词的地方，再点一次回到歌词 */
-html[data-full="list"]:root body > .right-pane { display: flex; flex-direction: column; position: fixed; left: calc(var(--cx) - 10px); width: calc(var(--cw) + 20px); top: 94px; height: calc(var(--wl) - 108px); margin: 0; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 0; overflow: hidden; }
+html[data-full="list"]:root body > .right-pane { transform: none; display: flex; flex-direction: column; position: fixed; left: calc(var(--cx) - 10px); width: calc(var(--cw) + 20px); top: 94px; height: calc(var(--wl) - 108px); margin: 0; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 0; overflow: hidden; }
 html[data-full="list"]:root body .right-pane > :not(#viewQueue) { display: none; }
 html[data-full="list"]:root body :is(.np-meta, .lyrics-stage) { display: none; }
 html[data-full="list"]:root body #btnQueue { background: var(--ctl); color: var(--t1); font-weight: 700; }
 html[data-full]:root body :is(.song-list, .song-row) { background: none; }
+html[data-full]:root body .song-list { gap: 2px; }      /* 窗景平时没有行距，这里正好露出下一行封面的一条边 */
 html[data-full]:root body .song-row:active { background: var(--ctl); }
 html[data-full]:root body :is(.song-row .row-title, .src-hd > .t b) { color: var(--t1); }
 html[data-full]:root body .song-row.playing { background: var(--ctl); }

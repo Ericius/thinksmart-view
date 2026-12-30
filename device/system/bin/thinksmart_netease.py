@@ -915,7 +915,7 @@ class NetEaseClient:
                     if want_personal_fav:
                         return {'ok': False, 'error': str(exc)}
             elif want_personal_fav:
-                return {'ok': False, 'error': '网易云音乐尚未登录，请在管理后台「设置 → 音乐」或大屏「网易云」页扫码登录'}
+                return {'ok': False, 'error': '网易云音乐尚未登录，请在管理后台「设置 → 音乐」或大屏「音乐 → 账号」里扫码登录'}
             try:
                 tracks = self.get_playlist_tracks(_TOPLIST_IDS['热歌榜'], limit=50).get('tracks') or []
                 if tracks:

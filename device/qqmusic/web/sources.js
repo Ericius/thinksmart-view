@@ -1,11 +1,11 @@
 /* 音乐页四个来源的公共部分（2026-12-29 Claude r145）
    左边选来源（QQ音乐 / 网易云 / 电台 / 本地），上面一行选分组，下面一面封面墙；点封面看里面的歌，点封面上的播放键直接放。
    这里只放大家共用的：来源表、上面一行、封面、列表页的开合、正在放的那一张怎么标。
-   电台、本地、网易云各自的内容在 radio_ui.js / library_ui.js / netease_ui.js，QQ 的数据函数还在 index.html。
+   电台、本地、网易云各自的内容在 radio_ui.js / library_ui.js / netease_ui.js，两家的登录在 account_ui.js，QQ 的数据函数还在 index.html。
    本文件在主脚本前面载入：顶层只放函数和常量，主脚本里的变量都是用到时才读。 */
-const SRC_OF = { mine: 'qq', toplist: 'qq', account: 'qq', netease: 'ne', radio: 'radio', library: 'local' };
+const SRC_OF = { mine: 'qq', toplist: 'qq', netease: 'ne', radio: 'radio', library: 'local' };
 const SRC_VIEWS = { mine: 'viewMine', toplist: 'viewToplist', account: 'viewAccount', netease: 'viewNetease', radio: 'viewRadio', library: 'viewLibrary', search: 'viewSearch', queue: 'viewQueue' };
-const SRC = {};          // 来源 → { tab, groups, at, pick, own, openOwn, back, keyOf }
+const SRC = {};          // 来源 → { tab, groups, at, pick, back, keyOf }，电台和本地还有自己的设置页 own, openOwn
 const SRC_ACT = {};      // 封面的种类 → { open(值, 封面), play(值, 封面) }；没有 open 的（直播电台）点哪里都是播放
 
 /* ---------- 封面 ---------- */
@@ -23,11 +23,13 @@ const SRC_ART = {
 const srcWide = w => Array.from(String(w || '')).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .6), 0);      // 按汉字算有几个字宽
 const srcHue = s => { let n = 0; for (const c of String(s || '')) n = (n * 31 + c.codePointAt(0)) % 360; return n; };
 const srcWord = name => { const s = String(name || '').replace(/[\s·・（）()《》「」【】\-—_]+/g, ''); return /^[\x00-\x7f]{2,}/.test(s) ? s.match(/^[\x00-\x7f]{2,4}/)[0].toUpperCase() : Array.from(s).slice(0, 2).join('') || '歌单'; };
-/* 封面里面的东西：画好的图案，或者图片；图片打不开时露出下面用名字头两个字画的一张 */
+const srcNameArt = name => SRC_ART.word(srcWord(name), srcHue(name));
+const srcSmall = u => u.replace(/^(https?:\/\/music-file\.y\.qq\.com\/[^?]+)(\?.*)?$/i, '$1?imageView2/2/w/300');      // QQ 自建歌单的封面原图 1280 见方、一兆左右，墙上只要小的
+/* 封面里面的东西：画好的图案，或者图片；没有图片、图片打不开时，用名字头两个字画一张 */
 function srcCover(o) {
   if (o.art) return o.art;
-  const pic = safeImg(o.cover || '');
-  return SRC_ART.word(srcWord(o.name), srcHue(o.name)) + (pic ? `<img src="${esc(pic)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '');
+  const pic = srcSmall(safeImg(o.cover || ''));
+  return pic ? `<img src="${esc(pic)}" alt="" data-name="${esc(o.name)}" loading="lazy" decoding="async" onerror="this.outerHTML = srcNameArt(this.dataset.name)">` : srcNameArt(o.name);
 }
 function srcTile(o) {      // {k: 种类, v: 值, key: 正在播放的标记, name, sub: 排成一行时的小字, art | cover, prog: 听到百分之几}
   const n = esc(o.name), bar = o.prog ? `<span class="src-prog"><i style="width:${Math.max(4, Math.min(100, Math.round(o.prog)))}%"></i></span>` : '';
@@ -52,7 +54,7 @@ const srcNeedLogin = () => accountStatusReady && !qqSignedIn() && !myPlaylists.l
 let srcLastTab = {};      // 每个来源上次停在哪个分组
 function goSource(src) {
   if (SRC_OF[currentTab] !== src) return switchTab(SRC[src].tab());
-  if (srcPage() || currentTab === 'account' && qqSignedIn()) return srcBack();      // 已经在这个来源里：先从里面退回封面墙，再点一次回到最上面
+  if (srcPage()) return srcBack();      // 已经在这个来源里：先从里面退回封面墙，再点一次回到最上面
   const w = srcView().querySelector('.src-wall');
   if (w) w.scrollTop = 0;
 }
@@ -74,8 +76,8 @@ function srcPick(k) { const s = srcCur(); if (s) { s.pick(k); srcSync(); } }
 function srcOwn() { const s = srcCur(); if (s) s.openOwn(); }
 let srcTopSig = '';
 function srcSync() {
-  const src = SRC_OF[currentTab] || '', s = SRC[src], inner = !!srcPage() || currentTab === 'account' && qqSignedIn();
-  if (src && currentTab !== 'account' && srcLastTab[src] !== currentTab) {
+  const src = SRC_OF[currentTab] || '', s = SRC[src], inner = !!srcPage();
+  if (src && srcLastTab[src] !== currentTab) {
     srcLastTab[src] = currentTab;
     try { localStorage.setItem('ts_src_tab', currentTab); } catch (_) { /* 记不住就从 QQ音乐 开始 */ }
   }
@@ -86,7 +88,7 @@ function srcSync() {
   if (!top) return;
   top.hidden = !s || inner;
   if (top.hidden) return;
-  const at = s.at(), groups = s.groups(), own = s.own(), sig = JSON.stringify([src, at, groups, own]);
+  const at = s.at(), groups = s.groups(), own = s.own ? s.own() : null, sig = JSON.stringify([src, at, groups, own]);
   if (sig === srcTopSig) return;
   srcTopSig = sig;
   const tabs = document.getElementById('srcTabs'), me = document.getElementById('srcMe');
@@ -197,7 +199,7 @@ function srcBoot() {      // 第一次露面：回到上次用的那个来源
   srcBooted = true;
   let tab = '';
   try { tab = localStorage.getItem('ts_src_tab') || ''; } catch (_) { tab = ''; }
-  if (currentTab === 'mine' && tab !== 'mine' && SRC_OF[tab] && tab !== 'account') switchTab(tab);
+  if (currentTab === 'mine' && tab !== 'mine' && SRC_OF[tab]) switchTab(tab);
   else srcSync();
 }
 
@@ -206,23 +208,18 @@ const QQ_CHARTS = [[26, '热歌榜', '热歌', 352], [62, '飙升榜', '飙升',
 const qqChart = id => QQ_CHARTS.find(c => c[0] === Number(id)) || QQ_CHARTS[0];
 const qqListOf = id => myPlaylists.find(p => String(p.id) === String(id)) || null;
 SRC.qq = {
-  tab: () => srcNeedLogin() ? 'account' : srcLastTab.qq || 'mine',
+  tab: () => srcLastTab.qq || 'mine',
   groups: () => [['mine', '我的歌单'], ['toplist', '排行榜']],
   at: () => currentTab === 'toplist' ? 'toplist' : 'mine',
   pick: k => { if (k !== currentTab) switchTab(k); },
-  own: () => currentTab === 'account' ? null : ['i-user', accountStatusReady && !qqSignedIn() ? '登录' : '账号'],
-  openOwn: () => switchTab('account'),
   back: () => {
-    if (currentTab === 'account') {
-      if (qqSignedIn() && document.getElementById('loginPanelContainer').style.display !== 'none') return cancelSwitchAccount();      // 二维码先收起来，还在账号页
-      return switchTab(srcLastTab.qq || 'mine');
-    }
     if (currentTab === 'mine') selectedPlId = '';
     srcOpen(currentTab, null);
   },
   keyOf: l => l === myPlaylistSongs && selectedPlId ? 'pl:' + selectedPlId : l === toplistTracks && toplistTracks.length ? 'top:' + selectedTopId : ''
 };
 function renderMineWall(msg = '') {      // msg：一个歌单也没有时说什么
+  if (srcNeedLogin()) msg = srcMsg('还没有登录 QQ音乐', '登录以后，自己的歌单和会员歌曲都在这里', '<button type="button" class="btn-green" onclick="openAccount(\'qq\', \'mine\')">去登录</button><button type="button" class="btn-ghost" onclick="srcPick(\'toplist\')">先听排行榜</button>');
   const lists = [...myPlaylists].sort((a, b) => (b.id === 'dir_201') - (a.id === 'dir_201'));      // 「我喜欢」总在第一张
   srcPut('mineWall', lists.map(p => srcTile({ k: 'pl', v: p.id, key: 'pl:' + p.id, name: cleanName(p.name) || '歌单', art: p.id === 'dir_201' ? SRC_ART.heart() : '', cover: p.cover })).join('') || msg || srcMsg('', '正在读取歌单…'));
 }

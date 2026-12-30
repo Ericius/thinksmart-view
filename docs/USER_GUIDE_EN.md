@@ -25,7 +25,8 @@ Most features work right after the installation. This page covers the accounts y
 - **Muse integration**: your own Muse account, a phone with the Muse app, and an SDK token from the Muse website
 - **Wireless mic**: a Xiaomi Bluetooth Remote 2 Pro; the standard Remote 2 and the Chromecast Voice Remote have experimental support
 - **Your own music library**: address and account for OpenSubsonic / Navidrome, fnOS Music or an SMB shared folder
-- **QQ Music**: scan the QR code on the music page with QQ or WeChat; a VIP account plays lossless music
+- **QQ Music**: tap 账号 (Account) on the left of the music page and scan the QR code with QQ or WeChat; a VIP account plays lossless music
+- **NetEase Cloud Music**: also under 账号; scan the QR code with the NetEase app
 - **Server dashboard**: a Nezha dashboard (V1 or later), an Uptime Kuma status page or metrics endpoint, or both services
 - **Web search**: a DeepSeek or Claude API key is enough for live information; add a Metaso (秘塔) key for better Chinese results and an Amap (高德) Web Service key for routes and places nearby
 - **Study companion**: a model that understands images, or an Apple silicon Mac

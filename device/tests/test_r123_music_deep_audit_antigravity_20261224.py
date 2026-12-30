@@ -342,7 +342,7 @@ class TestBatch4TouchscreenUiAndOverlay(unittest.TestCase):
 
         self.assertIn('sub: [a.artist, a.year, ', self.html)          # srcTile escapes what it is given (test_r145)
         self.assertIn('function safeQrImg(', self.html)
-        self.assertIn("const qrSrc = safeQrImg(res.qr_img || '');", self.html)
+        self.assertIn("const pic = safeQrImg((r && r.pic) || '');", self.html)          # r150: one code for both accounts (account_ui.js)
 
         self.assertIn("let lastProgKey = '';", self.html)
         self.assertIn('if (seq !== volReqSeq) return;', self.html)

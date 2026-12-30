@@ -248,10 +248,7 @@ function renderPickerEpisodes(autoScroll = false) {
   const targetPos = playPos >= 0 ? playPos : resPos;
   const epSig = `${pickerRadioId}:${pickerDesc ? 1 : 0}:${indices.length}`;
   const prevShown = (!autoScroll && box._epSig === epSig && box._epShown) ? box._epShown : 0;
-  const targetMin = targetPos >= 0 ? Math.min(indices.length, Math.ceil((targetPos + 16) / ROWS_STEP) * ROWS_STEP) : 0;
-  const initialCount = autoScroll
-    ? (targetPos >= 0 ? Math.max(ROWS_STEP, targetMin) : Math.min(indices.length, ROWS_STEP))
-    : Math.max(Math.min(indices.length, ROWS_STEP), prevShown, targetMin);
+  const initialCount = Math.max(Math.min(indices.length, rowsUpTo(targetPos)), prevShown);
   const rowHtmlAt = pos => {
     const origIdx = indices[pos], t = eps[origIdx];
     const isCur = !!(curRid === pickerRadioId && ((curMid && t.mid === curMid) || (!curMid && state.index === origIdx)));
@@ -280,9 +277,9 @@ function renderPickerEpisodes(autoScroll = false) {
   box._epSig = epSig;
   box._epShown = shown;
   if (shown < indices.length) {
-    watchListMore(box, btn => {
-      btn.insertAdjacentHTML('beforebegin', put(shown, ROWS_STEP));
-      shown = Math.min(indices.length, shown + ROWS_STEP);
+    moreRows(box, (btn, n) => {
+      btn.insertAdjacentHTML('beforebegin', put(shown, n));
+      shown = Math.min(indices.length, shown + n);
       box._epShown = shown;
       btn.remove();
       syncEqState();
