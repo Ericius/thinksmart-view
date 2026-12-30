@@ -21,7 +21,7 @@ import unittest
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from music_page import music_page  # noqa: E402
+from test_music_page import music_page  # noqa: E402
 from test_r101_photo_frame_claude_20261222 import fn, run_js  # noqa: E402
 
 DEV = HERE.parent

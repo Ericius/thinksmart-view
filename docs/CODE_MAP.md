@@ -140,7 +140,7 @@
 
 ### 3.5 其他专项大服务速查
 - **`device/qqmusic/thinksmart-qqmusic.py`**（~13,429 行）：助眠白噪音(`L414`)、QQ/微信扫码登录(`L2000`)、音源解析(`L2479`)、本机自然声合成 `_AmbientMaker`(`L3372`)、我喜欢(`L3907`)、登录过期提醒(`L4034`)、网络电台/故事/相声(`L4608`–`L5732`)、频谱 `_OutputSpectrum`(`L5733`)、`QQMusicEngine`(`L5809`)、助眠会话与试听(`L7477`/`L7809`)、洗牌随机(`L9443`)、`make_app`(`L11540`)。
-- **`device/qqmusic/web/index.html`**（~4,420 行）：CSS(`L9–L1239`)、DOM(`L1469–L1750`)、主脚本：播放状态、歌词、进度、QQ 歌单与排行榜、扫码登录(`L1757`)、我喜欢(`L3738`)、本地收藏与睡眠定时(`L3855`)、竖屏适配(`L4215`)。来源、搜索、全屏播放页在旁边的小文件里（见 2.2）。测试读这一页用 `device/tests/music_page.py`，它把小文件拼回来。
+- **`device/qqmusic/web/index.html`**（~4,420 行）：CSS(`L9–L1239`)、DOM(`L1469–L1750`)、主脚本：播放状态、歌词、进度、QQ 歌单与排行榜、扫码登录(`L1757`)、我喜欢(`L3738`)、本地收藏与睡眠定时(`L3855`)、竖屏适配(`L4215`)。来源、搜索、全屏播放页在旁边的小文件里（见 2.2）。测试读这一页用 `device/tests/test_music_page.py`，它把小文件拼回来。
 - **`device/tutor/thinksmart-tutor.py`**（~19,392 行）：苏格拉底讲题防剧透(`L2131`)、`TutorVoiceRecorder`(`L4840`)、`UVCCameraManager`(`L4951`)、`PhoneStudioManager`(`L5835`)、`CoWriteMonitor`(`L7317`)、`DictationManager`(`L10299`)、`TutorEngine`(`L11195`)、`make_app`(`L16272`)。
 - **`device/tutor/web/index.html`**（~16,067 行）：CSS(`L27–L2437`)、触控数学键盘(`L3499`)、屏幕录音(`L3578`)、九年级静默伴写(`L4693`)、手机拍题(`L5936`)、讲题入口(`L6656`)、2D 动态黑板(`L10943`)、点图导读(`L12202`)、草稿画笔(`L12393`)、竖版手势/点读/划线(`L13525`)、高拍仪框选(`L14423`)、自助听写(`L14684`)、悬浮科学计算器(`L15338`)。
 - **`device/intercom/thinksmart-intercom.py`**（~7,203 行）：回声消除 `IntercomAec`(`L202`)、通话服务 `IntercomServer`(`L3627`)、学习页代理(`L5359`)、手机留言/闹钟/倒数日/拍题中继(`L5489–L6260`)、`/admin/` 反代(`L6261–L6883`)。

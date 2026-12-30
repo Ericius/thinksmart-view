@@ -14,9 +14,9 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -36,9 +36,9 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 sys.dont_write_bytecode = True

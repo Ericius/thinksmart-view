@@ -16,9 +16,9 @@ sys.path.insert(0, '/usr/local/bin')
 from aiohttp.test_utils import AioHTTPTestCase
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 

@@ -25,9 +25,9 @@ if os.path.isdir('/opt/thinksmart-addons/vendor'):
 from aiohttp.test_utils import TestClient, TestServer
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 E = os.environ.get

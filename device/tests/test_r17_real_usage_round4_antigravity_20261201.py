@@ -24,9 +24,9 @@ import types
 import unittest
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 THIS_FILE = pathlib.Path(__file__).resolve()

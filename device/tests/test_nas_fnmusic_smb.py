@@ -24,9 +24,9 @@ import thinksmart_fnmusic as fnm
 import thinksmart_smb_music as smbm
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 

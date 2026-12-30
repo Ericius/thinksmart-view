@@ -17,9 +17,9 @@ import unittest
 from unittest import mock
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 DEV = pathlib.Path(__file__).resolve().parent.parent

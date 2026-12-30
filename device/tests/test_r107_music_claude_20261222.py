@@ -66,9 +66,9 @@ for _p in (str(HERE), str(DEV / 'system' / 'bin') if IN_REPO else '/usr/local/bi
 from test_r101_photo_frame_claude_20261222 import fn, run_js  # noqa: E402
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 try:

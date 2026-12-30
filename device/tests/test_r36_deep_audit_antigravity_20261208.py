@@ -62,9 +62,9 @@ import thinksmart_plugins as plugins_mod  # noqa: E402
 import thinksmart_subsonic as subsonic  # noqa: E402
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 

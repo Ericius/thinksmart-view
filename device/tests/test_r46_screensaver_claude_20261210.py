@@ -31,10 +31,10 @@ import unittest
 from unittest import mock
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file, or loaded by the path from another test
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-    from music_page import music_page
+    from test_music_page import music_page
 
 sys.dont_write_bytecode = True
 

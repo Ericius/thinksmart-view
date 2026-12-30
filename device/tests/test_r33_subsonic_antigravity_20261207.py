@@ -43,9 +43,9 @@ for p in (str(SYS_BIN), str(CLIENT_PARENT)):
 import thinksmart_subsonic as subsonic
 
 try:
-    from .music_page import music_page
+    from .test_music_page import music_page
 except ImportError:      # run as a single file
-    from music_page import music_page
+    from test_music_page import music_page
 
 
 
