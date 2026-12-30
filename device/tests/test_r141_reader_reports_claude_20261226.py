@@ -702,6 +702,8 @@ class MacMirror(unittest.TestCase):
     """PR 38: a Mac makes itself a square display out of 1280x1280, so every edge is black on a 1280x800 panel."""
 
     def setUp(self):
+        if str(KIOSK) not in sys.path:
+            sys.path.insert(0, str(KIOSK))          # thinksmart_display: beside the kiosk in the repository
         self.ap = script(SYS_BIN / 'thinksmart-airplay.py', 'ts_r141_airplay')
         td = tempfile.TemporaryDirectory(prefix='ts-r141-')
         self.addCleanup(td.cleanup)
