@@ -1,6 +1,7 @@
 """HA media relay regression tests use synthetic fragments, never live credentials."""
 from __future__ import annotations
 
+import asyncio
 import sys
 import unittest
 from pathlib import Path
@@ -61,3 +62,85 @@ class Video(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status,502)
                 self.assertIn('no-store',response.headers['Cache-Control'])
                 self.assertNotIn(cfg['token'],response.text)
+
+    async def test_active_request_cancelled_during_stalled_upstream(self):
+        opened, stop, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        async def stalled(*args):
+            try:
+                opened.set()
+                await asyncio.Event().wait()
+                yield 'video/mp4', b''
+            finally:
+                closed.set()
+
+        request = Mock()
+        request.transport.is_closing.return_value = False
+        with patch.object(video, '_hls', stalled):
+            task = asyncio.create_task(video.relay(request, {'url':'http://ha.invalid'},
+                'camera.test', 'video', lambda _: ('ha.invalid', 80, '127.0.0.1'), lambda: True, stop))
+            await asyncio.wait_for(opened.wait(), 2)
+            stop.set()
+            await asyncio.wait_for(task, 1)
+            self.assertTrue(closed.is_set())
+
+    async def test_new_stream_supersedes_old_late_stop_ignored(self):
+        import thinksmart_ha_features as features
+        cfg = {'entities':['camera.a','camera.b']}
+        client = Mock()
+        client.get_cached_status.return_value = dict(connected=True,entities=[
+            dict(entity_id=e,domain='camera',state='idle') for e in cfg['entities']])
+        app = Mock()
+        async def body(request, limit):
+            return request.payload
+        features.register(app,client,lambda:cfg,lambda:True,lambda:'1',None,None,body)
+        handler = app.router.add_post.call_args.args[1]
+
+        def request(sid, kind='video'):
+            return Mock(host='localhost:8095',headers={'Origin':'http://localhost:8095','X-TS-HA-View':'1'},
+                        payload=dict(kind=kind,entity_id='camera.'+sid,preview=sid*32))
+
+        running, opened = set(), asyncio.Queue()
+        async def stream(request, cfg, eid, mode, resolve, current, stop):
+            self.assertFalse(running)
+            running.add(eid)
+            await opened.put(eid)
+            try:
+                await asyncio.wait_for(stop.wait(), 2)
+            finally:
+                running.remove(eid)
+        with patch.object(video,'relay',stream):
+            a = asyncio.create_task(handler(request('a')))
+            self.assertEqual(await asyncio.wait_for(opened.get(),1),'camera.a')
+            self.assertEqual((await handler(request('x'))).status,403)
+            b = asyncio.create_task(handler(request('b','mjpeg')))
+            self.assertEqual(await asyncio.wait_for(opened.get(),1),'camera.b')
+            await a
+            await handler(request('a','stop_video'))
+            self.assertEqual(running,{'camera.b'})
+            await handler(request('b','stop_video'))
+            await b
+            self.assertFalse(running)
+
+    async def test_retry_transient_once_and_no_retry_on_validation_error(self):
+        lost = video.aiohttp.ClientPayloadError()
+        for errors in ([lost, b'ok'], [lost, lost], [ValueError()]):
+            with patch.object(video, '_read', side_effect=errors) as read:
+                if errors[-1] == b'ok':
+                    self.assertEqual(await video._get(None, 'local'), b'ok')
+                else:
+                    with self.assertRaises(type(errors[-1])):
+                        await video._get(None, 'local')
+                self.assertEqual(read.call_count, len(errors))
+
+    async def test_blanked_screen_stops_stream_even_if_browser_is_suspended(self):
+        with patch.object(video, '_PHASE') as phase:
+            phase.read_bytes.return_value = b'{"phase":"awake"}'
+            self.assertTrue(video.screen_visible())
+            for state in [b'{"phase":"saver"}',b'{"phase":"blank"}',b'bad']:
+                phase.read_bytes.return_value = state
+                self.assertFalse(video.screen_visible())
+            request = Mock()
+            request.transport.is_closing.return_value = False
+            resolve = Mock()
+            await video.relay(request, {'url':'mock'}, 'camera.test','video',resolve,lambda:True)
+            resolve.assert_not_called()

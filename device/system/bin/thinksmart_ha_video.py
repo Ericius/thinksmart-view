@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import re
 import time
+from pathlib import Path
 
 import aiohttp
 from aiohttp import web
@@ -15,6 +18,20 @@ _MAX_SEGMENT = 12 * 1024 * 1024
 _PLAYLIST = re.compile(r'/api/hls/[0-9a-f]{16,128}/master_playlist\.m3u8')
 _SEGMENT = re.compile(r'(?:\./)?segment/([0-9]{1,12})(?:\.([0-9]{1,5}))?\.m4s')
 _HEADERS = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
+
+
+_PHASE = Path('/run/user') / str(os.getuid()) / 'thinksmart-screen-phase.json'
+
+
+def screen_visible():
+    # The blanker may suspend WebKit before it can deliver visibilitychange.
+    try:
+        state = json.loads(_PHASE.read_bytes())
+        return isinstance(state, dict) and state.get('phase') == 'awake'
+    except FileNotFoundError:
+        return True  # Standalone installations without the kiosk blanker.
+    except (OSError, ValueError):
+        return False
 
 
 def allowed(client, cfg, eid):
@@ -46,7 +63,18 @@ async def _playlist(session, cfg, eid):
 
 
 async def _get(session, url, limit=65536):
+    # A transient error on one idempotent fragment should not end the video session.
+    try:
+        return await _read(session, url, limit)
+    except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, asyncio.TimeoutError):
+        await asyncio.sleep(.15)
+        return await _read(session, url, limit)
+
+
+async def _read(session, url, limit):
     async with session.get(url, allow_redirects=False) as r:
+        if r.status in (502, 503, 504):
+            raise aiohttp.ClientConnectionError('upstream unavailable')
         if r.status != 200 or (r.content_length or 0) > limit:
             raise ValueError
         buf = bytearray()
@@ -102,10 +130,11 @@ async def _hls(session, cfg, eid):
     while time.monotonic() - last < 12:
         entries = _segments((await _get(session, base + 'playlist.m3u8')).decode())
         if not entries:
-            raise ValueError
+            await asyncio.sleep(.35)
+            continue
         if seq is None:
             # Start at a keyframe near the live edge, including the current open GOP.
-            seq = max(k for k, (done, parts) in entries.items() if done or parts)
+            seq = max(entries)
         if seq < min(entries):
             raise ValueError
         while seq in entries:
@@ -125,7 +154,7 @@ async def _hls(session, cfg, eid):
                     break
             seq += 1
             part = 0
-        await asyncio.sleep(0.45 if part else 0.8)
+        await asyncio.sleep(.35 if part else .5)
 
 
 async def _mjpeg(session, cfg, eid):
@@ -153,10 +182,12 @@ async def _mjpeg(session, cfg, eid):
                 yield 'application/x-ts-jpeg', len(buf).to_bytes(4, 'big') + buf
 
 
-async def relay(request, cfg, eid, mode, resolve, current):
+async def relay(request, cfg, eid, mode, resolve, current, stop=None):
     response = None
+    flush = False
+
     async def pump():
-        nonlocal response
+        nonlocal response, flush
         target = await asyncio.wait_for(asyncio.to_thread(resolve, cfg['url']), 5)
         if not target or not current():
             return
@@ -167,29 +198,46 @@ async def relay(request, cfg, eid, mode, resolve, current):
                                          cookie_jar=aiohttp.DummyCookieJar(),
                                          timeout=aiohttp.ClientTimeout(total=13, sock_connect=4)) as session:
             stream = (_hls if mode == 'video' else _mjpeg)(session, cfg, eid)
+            framed = mode == 'video' and request.headers.get('X-TS-Fragments') == '1'
             try:
                 async for mime, buf in stream:
                     if not current():
                         break
                     if response is None:
-                        response = web.StreamResponse(headers={**_HEADERS, 'Content-Type': mime})
+                        media = ({'Content-Type': 'application/octet-stream', 'X-TS-Media': mime}
+                                 if framed else {'Content-Type': mime})
+                        response = web.StreamResponse(headers={**_HEADERS, **media})
                         await response.prepare(request)
+                    flush = False
+                    if framed:
+                        await response.write(len(buf).to_bytes(4, 'big'))
                     await response.write(buf)
+                    flush = framed
             finally:
                 await stream.aclose()
 
     worker = asyncio.create_task(pump())
+    closing = asyncio.create_task((stop or asyncio.Event()).wait())
     until = time.monotonic() + 61
     try:
-        while not worker.done() and time.monotonic() < until:
+        while not worker.done() and not closing.done() and time.monotonic() < until:
             transport = request.transport
-            if transport is None or transport.is_closing() or not current():
+            if transport is None or transport.is_closing() or not current() or not screen_visible():
                 break
-            await asyncio.wait({worker}, timeout=.5)
+            done, _ = await asyncio.wait({worker, closing}, timeout=.25, return_when=asyncio.FIRST_COMPLETED)
+            if not done and flush:
+                # Keep WebKit from holding the tail of a fragment until the next GOP.
+                # A zero-length marker is local only and never enters MediaSource.
+                try:
+                    async with asyncio.timeout(1):
+                        await response.write(bytes(4))
+                except (ConnectionError, asyncio.TimeoutError, RuntimeError):
+                    break
     finally:
+        closing.cancel()
         worker.cancel()
         # Upstream errors can contain private stream URLs. Do not log or forward them.
-        await asyncio.gather(worker, return_exceptions=True)
+        await asyncio.gather(worker, closing, return_exceptions=True)
     if response is not None:
         return response
     return web.json_response({'error': '此摄像头未提供可用视频'}, status=502, headers=_HEADERS)

@@ -332,10 +332,12 @@ def register(app, client, load, enabled, revision, resolve, io_runner, body_of):
     from aiohttp import web
     import asyncio
     slots = asyncio.Semaphore(2)
-    video_slot = asyncio.Semaphore(1)
+    video_slot = asyncio.Lock()
+    preview = None
     headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
 
     async def inspect_view(request):
+        nonlocal preview
         # These local detail requests have no admin, intercom or voice forwarding route.
         if (request.headers.get('X-TS-HA-View') != '1'
                 or request.headers.get('Origin') != 'http://' + request.host
@@ -343,6 +345,15 @@ def register(app, client, load, enabled, revision, resolve, io_runner, body_of):
                 or not enabled()):
             raise web.HTTPForbidden()
         data = await body_of(request, 2048)
+        sid = data.get('preview')
+        if data.get('kind') == 'stop_video':
+            if preview and sid == preview[0] and sid:
+                preview[1].set()
+            return web.Response(status=204, headers=headers)
+        if data.get('kind') in ('video', 'mjpeg', 'camera'):
+            from thinksmart_ha_video import screen_visible
+            if not screen_visible():
+                return web.json_response({'error': '预览已暂停'}, headers=headers, status=403)
         base_rev = revision()
         cfg = load()
 
@@ -353,11 +364,22 @@ def register(app, client, load, enabled, revision, resolve, io_runner, body_of):
             eid = data.get('entity_id')
             if not current() or not allowed(client, cfg, eid):
                 return web.json_response({'error': '请检查摄像头状态和选择'}, headers=headers, status=403)
-            if video_slot.locked():
-                return web.json_response({'error': '正在结束上次预览'}, headers=headers, status=429)
-            async with video_slot:
-                return await relay(request, cfg, eid, data['kind'], resolve,
-                                   lambda: enabled() and base_rev == revision())
+            if sid is not None and (not isinstance(sid, str) or not re.fullmatch('[0-9a-f]{32}', sid)):
+                raise web.HTTPBadRequest()
+            # WebKit can keep reading a streaming POST even after JS aborts it.
+            # The newest local selection owns the player. Late stops match only their own attempt.
+            if preview:
+                preview[1].set()
+            mine = preview = (sid, asyncio.Event())
+            try:
+                async with video_slot:
+                    if mine[1].is_set() or not current():
+                        return web.Response(status=204, headers=headers)
+                    return await relay(request, cfg, eid, data['kind'], resolve,
+                                       lambda: enabled() and base_rev == revision(), mine[1])
+            finally:
+                if preview is mine:
+                    preview = None
         if slots.locked():
             return web.json_response({'error': '正在读取其他设备，请稍后重试'}, headers=headers, status=429)
         try:

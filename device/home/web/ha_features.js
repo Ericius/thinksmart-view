@@ -234,7 +234,7 @@
     // A detail request is tied to the selection and the visible sheet, including camera refreshes.
     let viewing=null;
     const inspected=(e,kind)=>kind==='history'&&!e.missing&&e.domain==='sensor'||kind==='areas'&&has(e,'vacuum_area')||
-      kind==='camera'&&e.domain==='camera'&&e.state!=='unavailable'&&e.state!=='off';
+      kind==='camera'&&!e.missing&&e.domain==='camera'&&e.state!=='unavailable'&&e.state!=='off';
     function stop() {
       if (!viewing) return;
       const v=viewing;
@@ -336,14 +336,24 @@
     const active=v=>viewing===v&&!v.paused&&!document.hidden;
     function releaseVideo(v) {
       clearTimeout(v.watch);
+      clearTimeout(v.loadTimer);clearTimeout(v.prebuffer);
       v.request?.abort();
+      v.request=null;
+      if (v.preview) {
+        fetch('/api/home/ha/inspect',{method:'POST',cache:'no-store',keepalive:true,
+          headers:{'Content-Type':'application/json','X-TS-HA-View':'1'},
+          body:JSON.stringify({kind:'stop_video',preview:v.preview})}).catch(()=>{});
+        v.preview=null;
+      }
       if (v.video) {
+        v.video.onplaying=v.video.ontimeupdate=v.video.onerror=null;
         v.video.pause();
         v.video.removeAttribute('src');
         v.video.load();
         v.video.remove();
         v.video=null;
       }
+      if (v.image) {v.image.removeAttribute('src');v.image=null;}
       if (v.url) {URL.revokeObjectURL(v.url);v.url='';}
     }
     function once(target,event,signal) {
@@ -361,25 +371,27 @@
     async function playMP4(v,response,ctrl,mime) {
       if (!MediaSource.isTypeSupported(mime)) throw Error('编码不支持');
       const video=v.video=document.createElement('video');
-      video.muted=true;video.playsInline=true;video.autoplay=true;
+      video.muted=true;video.playsInline=true;video.autoplay=false;
       video.disablePictureInPicture=true;
       const ms=new MediaSource();
       const ready=once(ms,'sourceopen',ctrl.signal);
       video.onerror=()=>ctrl.abort();
       video.onplaying=()=>{if (active(v)&&v.video===video) v.hint.textContent='实时视频 · 静音';};
+      let lastTime=-1;
       video.ontimeupdate=()=>{
-        if (active(v)&&!ctrl.signal.aborted&&!video.paused&&video.currentTime>0) v.arm(9000);
+        if (active(v)&&!ctrl.signal.aborted&&!video.paused&&video.currentTime>lastTime) {
+          lastTime=video.currentTime;
+          v.arm(10000);
+        }
       };
       video.src=v.url=URL.createObjectURL(ms);
       v.dest.replaceChildren(video);
       await ready;
       const sb=ms.addSourceBuffer(mime);
       sb.onerror=()=>ctrl.abort();
-      const reader=response.body.getReader();
       let started=false;
-      while (active(v)&&!ctrl.signal.aborted) {
-        const {value,done}=await reader.read();
-        if (done||!active(v)||ctrl.signal.aborted) break;
+      for await (const value of mediaBlocks(v,response,ctrl,12*1024*1024)) {
+        if (!active(v)||ctrl.signal.aborted) break;
         if (sb.buffered.length && video.currentTime-sb.buffered.start(0)>14) {
           sb.remove(0,video.currentTime-6);
           await once(sb,'updateend',ctrl.signal);
@@ -388,21 +400,31 @@
         await once(sb,'updateend',ctrl.signal);
         if (!sb.buffered.length) continue;
         const end=sb.buffered.end(sb.buffered.length-1);
-        if (!started || end-video.currentTime>7) {
-          video.currentTime=Math.max(sb.buffered.start(sb.buffered.length-1),end-1.4);
-          if (!started) video.play().catch(()=>ctrl.abort());
+        const start=sb.buffered.start(sb.buffered.length-1);
+        // Ordinary HLS can deliver a complete 4–6 second GOP at a time.
+        // Preserve its runway. Seeking near its end starves the decoder on every start.
+        if (!started) {
+          if (start>0) video.currentTime=start;
           started=true;
+          v.prebuffer=setTimeout(()=>{
+            if (active(v)&&!ctrl.signal.aborted) video.play().catch(()=>ctrl.abort());
+          },end-start>2?850:350);
+        } else if (end-video.currentTime>12 || (video.readyState<3 && video.currentTime<start-.15)) {
+          video.currentTime=Math.max(start,end-5);
         }
       }
     }
-    async function playJPEG(v,response,ctrl) {
-      // Bounded length-prefixed frames; fetch chunks can split anywhere, even inside the length.
-      const reader=response.body.getReader(), img=new Image();
-      img.alt='摄像头兼容预览';
+    // WebKit may split a single fMP4 fragment across dozens of reads. Submit the
+    // whole fragment to the decoder once, never a partial sample or half a header.
+    async function* mediaBlocks(v,response,ctrl,limit) {
+      const reader=response.body.getReader();
+      const cancel=()=>{reader.cancel().catch(()=>{});};
+      if (ctrl.signal.aborted) {cancel();return;}
+      ctrl.signal.addEventListener('abort',cancel,{once:true});
       let bytes=new Uint8Array(4),used=0,header=true;
       while (active(v)&&!ctrl.signal.aborted) {
         const {done,value}=await reader.read();
-        if (done) break;
+        if (done||ctrl.signal.aborted) break;
         for (let pos=0;pos<value.length;) {
           const n=Math.min(bytes.length-used,value.length-pos);
           bytes.set(value.subarray(pos,pos+n),used);used+=n;pos+=n;
@@ -410,19 +432,45 @@
           used=0;
           if (header) {
             const size=new DataView(bytes.buffer).getUint32(0);
-            if (size<12||size>3145728) throw Error('图片异常');
+            if (size===0) continue;
+            if (size<12||size>limit) throw Error('画面数据异常');
             bytes=new Uint8Array(size);header=false;continue;
           }
-          const old=v.url;
-          img.src=v.url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
-          if (old) URL.revokeObjectURL(old);
-          await img.decode();
+          yield bytes;
           if (!active(v)||ctrl.signal.aborted) return;
-          v.arm(9000);
-          if (!img.isConnected) v.dest.replaceChildren(img);
-          v.hint.textContent='兼容预览 · 静音';
           bytes=new Uint8Array(4);header=true;
         }
+      }
+    }
+    async function showFrame(v,ctrl,blob,alt) {
+      // Keep the previous image visible until its replacement has decoded.
+      const img=new Image(), url=URL.createObjectURL(blob);
+      const discard=()=>{img.removeAttribute('src');URL.revokeObjectURL(url);};
+      img.alt=alt;
+      ctrl.signal.addEventListener('abort',discard,{once:true});
+      try {
+        img.src=url;
+        await img.decode();
+        if (!active(v)||ctrl.signal.aborted) return false;
+        v.dest.replaceChildren(img);
+        if (v.url) URL.revokeObjectURL(v.url);
+        v.image=img;
+        v.url=url;
+        return true;
+      } catch (_) {
+        throw Error('画面解析失败，请重试');
+      } finally {
+        ctrl.signal.removeEventListener('abort',discard);
+        if (v.url!==url&&!ctrl.signal.aborted) discard();
+      }
+    }
+    async function playJPEG(v,response,ctrl) {
+      for await (const bytes of mediaBlocks(v,response,ctrl,3*1024*1024)) {
+        if (!active(v)||ctrl.signal.aborted) break;
+        if (!await showFrame(v,ctrl,new Blob([bytes],{type:'image/jpeg'}),'摄像头兼容预览')) break;
+        if (!active(v)||ctrl.signal.aborted) break;
+        v.arm(9000);
+        if (v.hint.textContent!=='兼容预览 · 静音') v.hint.textContent='兼容预览 · 静音';
       }
     }
     async function playCamera(v,e) {
@@ -434,21 +482,19 @@
         v.arm(kind==='video'?18000:10000);
         v.hint.textContent=kind==='video'?'正在连接视频…':'正在尝试兼容预览…';
         try {
+          v.preview=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
           const response=await fetch('/api/home/ha/inspect',{method:'POST',cache:'no-store',signal:ctrl.signal,
-            headers:{'Content-Type':'application/json','X-TS-HA-View':'1'},
-            body:JSON.stringify({kind,entity_id:v.id})});
+            headers:{'Content-Type':'application/json','X-TS-HA-View':'1','X-TS-Fragments':'1'},
+            body:JSON.stringify({kind,entity_id:v.id,preview:v.preview})});
           if (!active(v)) return;
+          if (!response.ok) v.preview=null;
           if (response.status===403) break;
-          const mime=response.headers.get('Content-Type')||'';
+          const mime=response.headers.get(kind==='video'?'X-TS-Media':'Content-Type')||'';
           if (response.ok&&kind==='video'&&mime.startsWith('video/mp4')) await playMP4(v,response,ctrl,mime);
           if (response.ok&&kind==='mjpeg'&&mime==='application/x-ts-jpeg') await playJPEG(v,response,ctrl);
         } catch (_) { /* Try the next screen-supported representation. */ }
         finally { releaseVideo(v); }
-        if (active(v)) {
-          v.dest.textContent='正在连接…';
-          // Allow the relay to notice a closed browser connection before the next attempt.
-          await new Promise(resolve=>setTimeout(resolve,550));
-        }
+        if (active(v)) v.dest.textContent='正在连接…';
       }
       if (!active(v)) return;
       v.hint.textContent='视频不可用 · 定时快照';
@@ -458,7 +504,7 @@
       if (v!==viewing || v.paused || document.hidden) return;
       const kind=v.kind,dest=body.querySelector('.hf-result');
       const ctrl=v.request=new AbortController();
-      const timer=setTimeout(()=>ctrl.abort(),14000);
+      const timer=v.loadTimer=setTimeout(()=>ctrl.abort(),14000);
       try {
         const response=await fetch('/api/home/ha/inspect',{method:'POST',cache:'no-store',signal:ctrl.signal,
           headers:{'Content-Type':'application/json','X-TS-HA-View':'1'},
@@ -473,22 +519,8 @@
             (sig[0]===0x89&&sig[1]===0x50&&sig[2]===0x4e&&sig[3]===0x47)||
             (sig[0]===0x52&&sig[1]===0x49&&sig[2]===0x46&&sig[3]===0x46&&sig[8]===0x57&&sig[9]===0x45&&sig[10]===0x42&&sig[11]===0x50);
           if (!okImg) throw Error('画面解析失败，请重试');
-          const url=URL.createObjectURL(blob);
-          const pre=new Image();
-          pre.alt='摄像头快照';
-          const loaded=await new Promise(resolve=>{
-            pre.onload=()=>resolve(true);
-            pre.onerror=()=>resolve(false);
-            pre.src=url;
-          });
-          if (!loaded) {URL.revokeObjectURL(url);throw Error('快照解码失败');}
-          if (v!==viewing || v.paused) { URL.revokeObjectURL(url); return; }
-          const old=v.url;
-          v.url=url;
-          const existing=dest.querySelector('img');
-          if (existing) { existing.src=url; dest.querySelector('.hf-cam-bar')?.remove(); }
-          else dest.replaceChildren(pre);
-          if(old) URL.revokeObjectURL(old);
+          if (ctrl.signal.aborted) throw Error('读取超时，请重试');
+          if (!await showFrame(v,ctrl,blob,'摄像头快照')||!active(v)) return;
           v.next=setTimeout(()=>load(v,e),2500);
           return;
         }
@@ -563,7 +595,13 @@
         body.scrollTop=0;
         return true;
       }
-      if (b.hasAttribute('data-cam-retry')) {view('camera',e);return true;}
+      if (b.hasAttribute('data-cam-retry')) {
+        const full=body.closest('#hcSheet')?.classList.contains('hf-full');
+        view('camera',e);
+        const expand=body.querySelector('[data-cam-full]');
+        if (full && expand && !body.closest('#hcSheet').classList.contains('hf-full')) local(expand,e);
+        return true;
+      }
       if (b.dataset.hours) {view('history',e,+b.dataset.hours);return true;}
       if (b.dataset.view) {view(b.dataset.view,e);return true;}
       if (b.dataset.incr) {

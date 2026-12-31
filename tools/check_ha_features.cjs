@@ -217,6 +217,48 @@ module.exports=async function checkHaFeatures(browser,openPage) {
     assert.equal(await el('.hf-full').count(),0);
     await close();
     assert.equal(await el('.hf-result img').count(),0);
+    // Split both the length and payload. Leave the stream pending, then verify close and reopen.
+    await p.evaluate(()=>{
+      const original=window.fetch, canvas=document.createElement('canvas');
+      canvas.width=16;canvas.height=9;
+      const b=Uint8Array.from(atob(canvas.toDataURL('image/jpeg').split(',')[1]),c=>c.charCodeAt(0));
+      const length=new Uint8Array(4);
+      new DataView(length.buffer).setUint32(0,b.length);
+      const probe=window.cameraProbe={cancelled:0,starts:[],stops:[],restore(){window.fetch=original;}};
+      window.fetch=async (path,opts)=>{
+        if (path!=='/api/home/ha/inspect') return original(path,opts);
+        const data=JSON.parse(opts.body);
+        if (data.kind==='video') return new Response(null,{status:502});
+        if (data.kind==='stop_video') {
+          probe.stops.push(data.preview);
+          return new Response(null,{status:204});
+        }
+        if (data.kind!=='mjpeg') return original(path,opts);
+        probe.starts.push(data.preview);
+        const stream=new ReadableStream({
+          start(c){for(const part of [length.slice(0,2),length.slice(2),b.slice(0,7),b.slice(7)]) c.enqueue(part);},
+          cancel(){probe.cancelled++;}
+        });
+        return new Response(stream,{headers:{'Content-Type':'application/x-ts-jpeg'}});
+      };
+    });
+    for (let i=1;i<=2;i++) {
+      await detail('camera.cam');
+      await tap('[data-view=camera]');
+      await el('.hf-result img').waitFor();
+      assert.equal(await el('.hf-result img').evaluate(x=>x.naturalWidth),16);
+      assert.match(await el('.hf-mode').textContent(),/兼容预览/);
+      await close();
+      await p.waitForFunction(n=>window.cameraProbe.cancelled===n,i);
+    }
+    const probe=await p.evaluate(()=>{
+      const x=window.cameraProbe;
+      x.restore();
+      delete window.cameraProbe;
+      return {starts:x.starts,stops:x.stops};
+    });
+    assert.equal(new Set(probe.starts).size,2);
+    assert.deepEqual(probe.stops,probe.starts);
     await next();
     await detail('light.strip');
     await shot('多路灯光');
