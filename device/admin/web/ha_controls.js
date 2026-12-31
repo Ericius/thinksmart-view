@@ -248,7 +248,7 @@
     function contents(c,s,open){
       const e=c.primary,d=e.domain;
       const hints=!open?'':(c.down?note('设备离线，恢复连接后可操作。'):'')+(c.statusUnknown?note('尚未收到门锁状态，无法判断是否上锁。'):'')+
-        (d==='camera'?note('画面只在大屏上按需读取。'):'');
+        (d==='camera'?note('在联想屏点击“播放视频”。视频不可用时尝试快照。'):'');
       if (!operable(c)) return {remarks:[],face:readings(c,open),drawer:hints};
       const sensors=readouts(c);
       const actuators=c.members.filter(acts);

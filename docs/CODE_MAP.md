@@ -59,6 +59,7 @@
 | `ha_panel.js` + `ha_panel.css`（及 `admin/web/ha_admin.js`） | 33 / 17 / 48 KB | Home Assistant 底栏入口和五主题独立面板。每屏独立保存最多六张常用卡，房间按 HA 区域、别名或名称前缀分组，场景批量操作先确认。后台「设置 → 内容与服务 → 智能家居」位于服务器监控下方（`#cfg-ha`），独立控制开关、连接和设备。底栏随主页状态 `ha_rev` 刷新，关闭、缺少地址或令牌、未选有效设备时隐藏。入口检测只读本地配置，分组开关不控制智能家居。 |
 | `ha_recipes.js` | 27 KB | [内置的社区组件](HA_PICKER.md#内置的社区组件)。由 `tools/vendor_ha_recipes.py` 校验归档并生成，包含筛选、类型排序、模式图标、读数与能力推荐逻辑及上游许可证。先于其他 HA 面板脚本加载。 |
 | `ha_model.js` | 32 KB | 屏幕与后台共用的设备分组、场景、告警、常用顺序、确认规则、前台变动通知，以及「先显示、后确认」和连点合并（`wishes()`），先于卡片引入。 |
+| `system/bin/thinksmart_ha_video.py` | 8 KB | 联想屏 HA 摄像头卡片的 HLS 分片和 MJPEG 转发，仅限当前屏幕选中的摄像头。 |
 | `system/bin/thinksmart_ha_sync.py` | 18 KB | HA 已选实体的前台订阅和按需更新、并发读合并、操作过期保护和状态缓存。后台与设备共享主页服务的订阅。 |
 | `admin/web/ha_console.js` + `ha_controls.js` + `ha_live.js` + `ha_layout.js` + `ha_sort.js` | 37 / 22 / 10 / 10 / 4 KB | 网页控制台、分类型控件、前台刷新和排队发送、横竖屏排布预览与常用编排、拖动排序。排布不发送家电指令。 |
 | `ha_faces.js` + `ha_faces.css` | 27 / 15 KB | 每种设备卡片的正面：名称、一个主要数字或状态、一排操作，以及 1 到 6 张卡片在横屏和竖屏上的位置。 |

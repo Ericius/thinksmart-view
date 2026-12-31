@@ -332,6 +332,7 @@ def register(app, client, load, enabled, revision, resolve, io_runner, body_of):
     from aiohttp import web
     import asyncio
     slots = asyncio.Semaphore(2)
+    video_slot = asyncio.Semaphore(1)
     headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
 
     async def inspect_view(request):
@@ -347,6 +348,16 @@ def register(app, client, load, enabled, revision, resolve, io_runner, body_of):
 
         def current():
             return bool(enabled() and base_rev and base_rev == revision() and cfg == load())
+        if data.get('kind') in ('video', 'mjpeg'):
+            from thinksmart_ha_video import allowed, relay
+            eid = data.get('entity_id')
+            if not current() or not allowed(client, cfg, eid):
+                return web.json_response({'error': '请检查摄像头状态和选择'}, headers=headers, status=403)
+            if video_slot.locked():
+                return web.json_response({'error': '正在结束上次预览'}, headers=headers, status=429)
+            async with video_slot:
+                return await relay(request, cfg, eid, data['kind'], resolve,
+                                   lambda: enabled() and base_rev == revision())
         if slots.locked():
             return web.json_response({'error': '正在读取其他设备，请稍后重试'}, headers=headers, status=429)
         try:

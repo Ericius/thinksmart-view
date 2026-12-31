@@ -333,7 +333,7 @@ def catalog(rows: list, index: dict, cfg: dict, format_entity, allowed, valid_id
         if key.startswith('d') and domain == 'sensor' and re.search('目标温度|当前室内温度', label):
             common = not secondary
         if domain in ('camera', 'lock', 'valve', 'alarm_control_panel'):
-            short = {'camera':'摄像头预览 · 点击后取图', 'lock':'门锁状态 · 只读',
+            short = {'camera':'摄像头 · 点击播放视频', 'lock':'门锁状态 · 只读',
                      'valve':'阀门状态 · 只读', 'alarm_control_panel':'安防状态 · 只读'}[domain]
             if not key.startswith('d'):
                 short = (friendly or eid) + ' · ' + short

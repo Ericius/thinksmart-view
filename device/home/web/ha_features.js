@@ -153,7 +153,7 @@
       if (isValue(d)) bar(d+'_value',label(e),a.min,a.max,a.step??1,e.state,a.unit_of_measurement||'');
       for (const key of Object.keys(names)) if (has(e,key)) out+=choice(e,key,a);
       if (has(e,'vacuum_area')) out+=inspect('areas','指定清扫房间',e.unavailable);
-      if (d==='camera') out+=inspect('camera','查看实时画面',e.state==='unavailable'||e.state==='off');
+      if (d==='camera') out+=inspect('camera','播放视频',e.state==='unavailable'||e.state==='off');
       return out?`<div class="hf-controls" ${unit(e)}>${out}</div>`:'';
     }
     function inspect(kind,name,off) {
@@ -240,8 +240,8 @@
       const v=viewing;
       viewing=null;
       clearTimeout(v.next);clearTimeout(v.deadline);
-      v.request?.abort();
-      if (v.url) URL.revokeObjectURL(v.url);
+      releaseVideo(v);
+      body.closest('#hcSheet')?.classList.remove('hf-full');
       body.replaceChildren();
       body._html=null;
     }
@@ -332,6 +332,128 @@
       };
       select(last);
     }
+    // Keep the access token and HA playlist private. The local response contains media only.
+    const active=v=>viewing===v&&!v.paused&&!document.hidden;
+    function releaseVideo(v) {
+      clearTimeout(v.watch);
+      v.request?.abort();
+      if (v.video) {
+        v.video.pause();
+        v.video.removeAttribute('src');
+        v.video.load();
+        v.video.remove();
+        v.video=null;
+      }
+      if (v.url) {URL.revokeObjectURL(v.url);v.url='';}
+    }
+    function once(target,event,signal) {
+      return new Promise((resolve,reject)=>{
+        function end(e) {
+          target.removeEventListener(event,end);
+          signal.removeEventListener('abort',end);
+          if (e.type===event) resolve(); else reject(Error('结束播放'));
+        }
+        if (signal.aborted) return reject(Error('结束播放'));
+        signal.addEventListener('abort',end);
+        target.addEventListener(event,end);
+      });
+    }
+    async function playMP4(v,response,ctrl,mime) {
+      if (!MediaSource.isTypeSupported(mime)) throw Error('编码不支持');
+      const video=v.video=document.createElement('video');
+      video.muted=true;video.playsInline=true;video.autoplay=true;
+      video.disablePictureInPicture=true;
+      const ms=new MediaSource();
+      const ready=once(ms,'sourceopen',ctrl.signal);
+      video.onerror=()=>ctrl.abort();
+      video.onplaying=()=>{if (active(v)&&v.video===video) v.hint.textContent='实时视频 · 静音';};
+      video.ontimeupdate=()=>{
+        if (active(v)&&!ctrl.signal.aborted&&!video.paused&&video.currentTime>0) v.arm(9000);
+      };
+      video.src=v.url=URL.createObjectURL(ms);
+      v.dest.replaceChildren(video);
+      await ready;
+      const sb=ms.addSourceBuffer(mime);
+      sb.onerror=()=>ctrl.abort();
+      const reader=response.body.getReader();
+      let started=false;
+      while (active(v)&&!ctrl.signal.aborted) {
+        const {value,done}=await reader.read();
+        if (done||!active(v)||ctrl.signal.aborted) break;
+        if (sb.buffered.length && video.currentTime-sb.buffered.start(0)>14) {
+          sb.remove(0,video.currentTime-6);
+          await once(sb,'updateend',ctrl.signal);
+        }
+        sb.appendBuffer(value);
+        await once(sb,'updateend',ctrl.signal);
+        if (!sb.buffered.length) continue;
+        const end=sb.buffered.end(sb.buffered.length-1);
+        if (!started || end-video.currentTime>7) {
+          video.currentTime=Math.max(sb.buffered.start(sb.buffered.length-1),end-1.4);
+          if (!started) video.play().catch(()=>ctrl.abort());
+          started=true;
+        }
+      }
+    }
+    async function playJPEG(v,response,ctrl) {
+      // Bounded length-prefixed frames; fetch chunks can split anywhere, even inside the length.
+      const reader=response.body.getReader(), img=new Image();
+      img.alt='摄像头兼容预览';
+      let bytes=new Uint8Array(4),used=0,header=true;
+      while (active(v)&&!ctrl.signal.aborted) {
+        const {done,value}=await reader.read();
+        if (done) break;
+        for (let pos=0;pos<value.length;) {
+          const n=Math.min(bytes.length-used,value.length-pos);
+          bytes.set(value.subarray(pos,pos+n),used);used+=n;pos+=n;
+          if (used!==bytes.length) continue;
+          used=0;
+          if (header) {
+            const size=new DataView(bytes.buffer).getUint32(0);
+            if (size<12||size>3145728) throw Error('图片异常');
+            bytes=new Uint8Array(size);header=false;continue;
+          }
+          const old=v.url;
+          img.src=v.url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
+          if (old) URL.revokeObjectURL(old);
+          await img.decode();
+          if (!active(v)||ctrl.signal.aborted) return;
+          v.arm(9000);
+          if (!img.isConnected) v.dest.replaceChildren(img);
+          v.hint.textContent='兼容预览 · 静音';
+          bytes=new Uint8Array(4);header=true;
+        }
+      }
+    }
+    async function playCamera(v,e) {
+      for (const kind of ['video','mjpeg']) {
+        if (!active(v)) return;
+        if (kind==='video'&&!window.MediaSource) continue;
+        const ctrl=v.request=new AbortController();
+        v.arm=ms=>{clearTimeout(v.watch);v.watch=setTimeout(()=>ctrl.abort(),ms);};
+        v.arm(kind==='video'?18000:10000);
+        v.hint.textContent=kind==='video'?'正在连接视频…':'正在尝试兼容预览…';
+        try {
+          const response=await fetch('/api/home/ha/inspect',{method:'POST',cache:'no-store',signal:ctrl.signal,
+            headers:{'Content-Type':'application/json','X-TS-HA-View':'1'},
+            body:JSON.stringify({kind,entity_id:v.id})});
+          if (!active(v)) return;
+          if (response.status===403) break;
+          const mime=response.headers.get('Content-Type')||'';
+          if (response.ok&&kind==='video'&&mime.startsWith('video/mp4')) await playMP4(v,response,ctrl,mime);
+          if (response.ok&&kind==='mjpeg'&&mime==='application/x-ts-jpeg') await playJPEG(v,response,ctrl);
+        } catch (_) { /* Try the next screen-supported representation. */ }
+        finally { releaseVideo(v); }
+        if (active(v)) {
+          v.dest.textContent='正在连接…';
+          // Allow the relay to notice a closed browser connection before the next attempt.
+          await new Promise(resolve=>setTimeout(resolve,550));
+        }
+      }
+      if (!active(v)) return;
+      v.hint.textContent='视频不可用 · 定时快照';
+      load(v,e);
+    }
     async function load(v,e) {
       if (v!==viewing || v.paused || document.hidden) return;
       const kind=v.kind,dest=body.querySelector('.hf-result');
@@ -353,9 +475,13 @@
           if (!okImg) throw Error('画面解析失败，请重试');
           const url=URL.createObjectURL(blob);
           const pre=new Image();
-          pre.alt='实时预览';
-          pre.src=url;
-          if (pre.decode) { try { await pre.decode(); } catch(_){} }
+          pre.alt='摄像头快照';
+          const loaded=await new Promise(resolve=>{
+            pre.onload=()=>resolve(true);
+            pre.onerror=()=>resolve(false);
+            pre.src=url;
+          });
+          if (!loaded) {URL.revokeObjectURL(url);throw Error('快照解码失败');}
           if (v!==viewing || v.paused) { URL.revokeObjectURL(url); return; }
           const old=v.url;
           v.url=url;
@@ -379,14 +505,13 @@
         if (v===viewing && !v.paused) {
           const msg=err.name==='AbortError'?'读取超时，请稍后重试':err.message;
           if (kind==='camera') {
+            v.hint.textContent='连接中断';
             clearTimeout(v.deadline);
             const bar=document.createElement('div');
             bar.className='hf-cam-bar';
             bar.innerHTML=`<span>${esc(msg)}</span><button data-cam-retry>重试</button>`;
-            const existing=dest.querySelector('img');
-            dest.querySelector('.hf-cam-bar')?.remove();
-            if (existing) dest.append(bar);
-            else dest.replaceChildren(bar);
+            releaseVideo(v);
+            dest.replaceChildren(bar);
           } else {
             dest.textContent=msg;
             if (v.url) {URL.revokeObjectURL(v.url);v.url='';}
@@ -403,22 +528,23 @@
         <b>${esc(label(e))}</b></div>
         ${kind==='history'?'<div class="hf-period">'+[[6,'6 小时'],[24,'24 小时'],[168,'7 天']].map(([n,t])=>
           '<button data-hours="'+n+'" aria-pressed="'+(hours===n)+'">'+t+'</button>').join('')+'</div>':''}
-        ${kind==='camera'?'<p class="hf-hint">实时预览 · 定时刷新 · 60 秒后自动暂停</p>':''}
+        ${kind==='camera'?'<div class="hf-cam-bar"><span class="hf-mode"></span><button data-cam-full>全屏</button></div>':''}
         <div class="hf-result" role="status">读取中…</div></div>`;
       body.scrollTop=0;
-      if (kind==='camera') v.deadline=setTimeout(()=>{
-        if (v!==viewing) return;
-        v.paused=true;
-        clearTimeout(v.next); v.request?.abort();
-        const dest=body.querySelector('.hf-result');
-        if (dest) {
-          dest.querySelector('.hf-cam-bar')?.remove();
-          const bar=document.createElement('div');
-          bar.className='hf-cam-bar';
-          bar.innerHTML='<span>已预览 60 秒，为节省流量已暂停</span><button data-cam-retry>继续预览</button>';
-          dest.append(bar);
-        }
-      },60000);
+      if (kind==='camera') {
+        v.dest=body.querySelector('.hf-result');
+        v.hint=body.querySelector('.hf-mode');
+        v.deadline=setTimeout(()=>{
+          if (v!==viewing) return;
+          v.paused=true;
+          clearTimeout(v.next);
+          releaseVideo(v);
+          v.hint.textContent='已暂停';
+          v.dest.innerHTML='<div class="hf-cam-bar"><span>已预览 60 秒</span><button data-cam-retry>继续预览</button></div>';
+        },60000);
+        playCamera(v,e);
+        return;
+      }
       load(v,e);
     }
     function clearEdited(entityId,fxKey) {
@@ -431,6 +557,12 @@
     }
     function local(b,e) {
       if (b.hasAttribute('data-viewback')) {stop();refresh();return true;}
+      if (b.hasAttribute('data-cam-full')) {
+        const full=body.closest('#hcSheet').classList.toggle('hf-full');
+        b.textContent=full?'退出全屏':'全屏';
+        body.scrollTop=0;
+        return true;
+      }
       if (b.hasAttribute('data-cam-retry')) {view('camera',e);return true;}
       if (b.dataset.hours) {view('history',e,+b.dataset.hours);return true;}
       if (b.dataset.view) {view(b.dataset.view,e);return true;}

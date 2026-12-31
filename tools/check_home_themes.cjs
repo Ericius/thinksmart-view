@@ -44,6 +44,8 @@ async function openPage(browser, app, width, handle, framed = false, clock = day
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
+    // WebKit routes local image/video blobs through the interception hook too.
+    if (url.protocol==='blob:' && url.origin==='http://127.0.0.1:8095') return route.continue();
     if (url.hostname !== '127.0.0.1') return route.abort();
     if (framed && url.port === '8090') {
       const bridge = fs.readFileSync(path.join(device, 'kiosk/web/spectrum_layer.js'), 'utf8');

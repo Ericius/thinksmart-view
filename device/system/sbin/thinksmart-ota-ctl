@@ -1078,6 +1078,7 @@ _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_market.py': {'home'},
     '/usr/local/bin/thinksmart_ha.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_ha_catalog.py': {'home', 'admin'},
+    '/usr/local/bin/thinksmart_ha_video.py': {'home'},
     '/usr/local/bin/thinksmart_ha_features.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_ha_sync.py': {'home', 'admin'},
     '/usr/local/bin/thinksmart_ha_web.py': {'home', 'admin'},

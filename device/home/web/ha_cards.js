@@ -141,7 +141,9 @@
         const extra=fx.controls(x);
         return setting(x)&&extra?extra:row(x)+(x.domain==='button'?'':block({...c,primary:x,members:[x],separate:false},x))+extra;
       };
-      const hint=c.down?'设备离线，暂时无法控制':'';
+      const noFeed=c.groupKind==='camera' && !c.members.some(x=>x.domain==='camera'&&!x.missing);
+      const hint=c.down?'设备离线，暂时无法控制':noFeed?
+        '当前仅有控制或状态。请在后台选择 HA 摄像头实体（camera.*）以查看画面。':'';
       const closed=['lock','alarm_control_panel','valve'].includes(e.domain)||c.groupKind==='lock' && !c.controllable;
       const main=single && e.controllable && !c.down?(remote && e.domain!=='media_player'?'':block(c,e))+fx.controls(e):'';
       const keys=remote && (c.down || e.domain!=='media_player')?media(c,{...e,domain:'button'}):'';

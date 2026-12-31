@@ -283,7 +283,7 @@
       if (d==='fan') return fan(c,e);
       if (d==='water_heater'||d==='humidifier') return tank(e);
       if (d==='vacuum') return vacuum(e);
-      if (d==='camera') return {ctl:`<button class="hc-tile" data-hc="camera"${extras(!online()||e.state==='off')}><i>${glyph('camera')}</i><span>看实时画面</span></button>`};
+      if (d==='camera') return {ctl:`<button class="hc-tile" data-hc="camera"${extras(!online()||e.state==='off')}><i>${glyph('camera')}</i><span>播放视频</span></button>`};
       if (setting(e)) return {face:figure(split(readout(e)),'',!figures.test(readout(e))),said:readout(e),
         ctl:`<div class="hc-modes">${launch('details','调整','调整'+c.name)}</div>`};
       if (!e.controllable) return status(c,e);
