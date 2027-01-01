@@ -33,11 +33,9 @@ from thinksmart_http import accepts_gzip, etag_matches
 
 log = logging.getLogger(__name__)
 WEB = ROOT / 'web'
-# Fingerprint of __version__ + web/v2 static asset metadata (no process start timestamp).
-# Backend restarts with unchanged frontend files keep the same build ID so SSE reconnects
-# refresh state in-place instead of triggering a kiosk location.reload() white-screen loop.
+# Fingerprint static files only. A backend restart must not trigger a kiosk reload loop.
 _BUILD_MEMO = {'at': 0.0, 'val': ''}
-_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'settings.js', 'settings_base.js', 'settings.html')
+_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'settings.js', 'settings_base.js', 'settings_voice.js', 'settings.html')
 _BUILD_EXTRA_ASSETS = (
     '/usr/local/share/thinksmart-monitor/home_overlay.js',
     '/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
@@ -338,7 +336,7 @@ def make_app(client: Client, display_ctl=None):
         '.png': ('image/png', None),
     }
     _static_ram: dict[Path, tuple[tuple[int, int, int], float, bytes, bytes | None, str, str]] = {}
-    _lazy_settings = {WEB / 'v2' / name for name in ('settings.html', 'settings.js', 'settings_base.js')}
+    _lazy_settings = {WEB / 'v2' / n for n in _BUILD_ASSETS if n.startswith('settings')}
     _COMPRESS_EXTS = frozenset({'.html', '.css', '.js', '.json', '.svg'})
 
     def _prime_ram_file(path: Path):

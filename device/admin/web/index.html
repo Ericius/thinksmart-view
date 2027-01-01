@@ -4205,6 +4205,7 @@ const tsBubble = (() => {
 <div class="shade" id="shade" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
 <audio id="pvAudio" preload="none"></audio>
 
+<script src="./voice_settings.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -7355,7 +7356,7 @@ function selectTtsMode(mode) {
   if (cfgUi.pvPlaying || cfgUi.pvPendingPlay || cfgUi.pvLoading) stopPreview();
   cfgUi.tts = mode;
   $('ttsModeGrid').querySelectorAll('[data-tts]').forEach(b => b.classList.toggle('on', b.dataset.tts === mode));
-  for (const m of ['IndexStreamTTS', 'EdgeTTS', 'OpenAITTS']) {
+  for (const m of ['IndexStreamTTS', 'EdgeTTS', 'OpenAITTS', 'DoubaoV3TTS']) {
     const box = $('ttsBox-' + m);
     if (box) box.hidden = m !== mode;
   }
@@ -7842,14 +7843,8 @@ function renderSettings(j, keep) {
   const oaVoi = oa.voice || 'alloy';
   $('ttsOaModel').value = oaMod;
   $('ttsOaVoice').value = oaVoi;
-  const oaMods = oa.models || ['Qwen3-TTS-12Hz-1.7B-Base-bf16', 'tts-1', 'tts-1-hd', 'gpt-4o-mini-tts'];
-  $('ttsOaModelChips').innerHTML = oaMods.map(m =>
-    `<button type="button" class="chip${m === oaMod ? ' on' : ''}" data-oamchip="${esc(m)}">${esc(m)}</button>`
-  ).join('');
-  const oaVois = oa.voices || ['xiaohe', 'alloy', 'nova', 'shimmer', 'echo', 'onyx'];
-  $('ttsOaVoiceChips').innerHTML = oaVois.map(v =>
-    `<button type="button" class="chip${v === oaVoi ? ' on' : ''}" data-oavchip="${esc(v)}">${esc(v)}</button>`
-  ).join('');
+  voiceForms.openai(oa, oaMod, oaVoi);
+  voiceForms.fill(tts.doubao_v3 || {});
   setSel('ttsOaFormat', oa.format || 'mp3');
   $('ttsOaSpeed').value = oa.speed != null ? oa.speed : 1;
   setSecretHint('ttsOaKey', oa.key_set, oa.key_hint, '官方接口要填，自己搭的可以留空');
@@ -7858,6 +7853,7 @@ function renderSettings(j, keep) {
     EdgeTTS: true,
     HuoshanDoubleStreamTTSV2: !!(hs.appid && hs.token_set),
     CosyVoiceSiliconflow: !!sf.token_set,
+    DoubaoV3TTS: !!tts.doubao_v3?.key_set,
     OpenAITTS: !!(oa.key_set || (oa.api_url && !oa.api_url.includes('api.openai.com'))),
   };
   $('ttsModeGrid').querySelectorAll('[data-tts]').forEach(b => {
@@ -7865,7 +7861,7 @@ function renderSettings(j, keep) {
     if (dot) dot.className = ttsReady[b.dataset.tts] ? 'ok' : '';
   });
   $('ttsCurPill').innerHTML = `<i></i>${esc(j.summary && j.summary.tts_label || tts.selected)}`;
-  const uiTts = ['IndexStreamTTS', 'EdgeTTS', 'OpenAITTS', 'HuoshanDoubleStreamTTSV2', 'CosyVoiceSiliconflow'].includes(tts.selected) ? tts.selected : 'EdgeTTS';
+  const uiTts = ['IndexStreamTTS', 'EdgeTTS', 'OpenAITTS', 'DoubaoV3TTS', 'HuoshanDoubleStreamTTSV2', 'CosyVoiceSiliconflow'].includes(tts.selected) ? tts.selected : 'EdgeTTS';
   selectTtsMode(uiTts);
 
   const dRes = asr.doubao_resources || [];
@@ -8557,6 +8553,7 @@ function buildVoicePayload() {
   return {
     tts: {
       selected: cfgUi.tts,
+      doubao_v3: voiceForms.draft(cfgUi.tts === 'DoubaoV3TTS'),
       index_stream: { api_url: $('ttsIdxUrl').value.trim(), voice: $('ttsIdxVoice').value.trim() },
       edge: {
         voice: $('ttsEdgeVoice').value,
@@ -9874,7 +9871,8 @@ $('btnPreviewTts').addEventListener('click', async e => {
     payload.volume = numOr('ttsEdgeVolume', 50);
     payload.rate = numOr('ttsEdgeRate', 0);
     payload.pitch = numOr('ttsEdgePitch', 0);
-  } else if (cfgUi.tts === 'OpenAITTS') {
+  } else if (cfgUi.tts === 'DoubaoV3TTS') Object.assign(payload, voiceForms.draft(true));
+  else if (cfgUi.tts === 'OpenAITTS') {
     payload.api_url = $('ttsOaUrl').value.trim();
     payload.model = $('ttsOaModel').value.trim();
     payload.voice = $('ttsOaVoice').value.trim();

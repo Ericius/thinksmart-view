@@ -1,7 +1,7 @@
 // 设置页里属于整机的部分（2026-11-27）：小智的唤醒 / 音色 / 记忆、天气（城市搜索）、音乐、学习、系统。
 // 一栏打开时才去读（GET /api/settings?part=…），改一项存一项（POST /api/settings），界面先变、没存上再变回来。
 // 亮度、主题、音量、熄屏、Wi-Fi、蓝牙、AirPlay、清除、关机、对话在 app.js 里。
-document.currentScript.mountSettings = function (listen, clean) {
+document.currentScript.mountSettings = function (listen, clean, voiceTools) {
   const PART = { voice: 'assistant', weather: 'home', music: 'music', study: 'study', plugins: 'plugins', sys: 'system' };
   const D = {};            // last known values per part: assistant, voice, music, home, study, system
   const loadedAt = {};
@@ -402,6 +402,7 @@ document.currentScript.mountSettings = function (listen, clean) {
     }
   }
 
+  const voices = voiceTools({listen, clean, api, val, row, step});
   function paintVoice() {
     const r0 = $('thrRange');
     if (r0 && r0.__drag) return;
@@ -521,7 +522,7 @@ document.currentScript.mountSettings = function (listen, clean) {
     if (v) {
       const t = v.tts, eng = val('assistant', 'tts_engine', t.selected);
       h += grp('音色', '改完下一次对话生效');
-      let tb = t.engines.length > 1 ? `<div class="rw col"><div class="lb"><b>用哪个声音</b></div><div class="opts${t.engines.length === 3 ? ' three' : ''}">${t.engines.map(e => `<button type="button" class="${e.id === eng ? 'on' : ''}" data-c="seg" data-p="assistant" data-k="tts_engine" data-v="${esc(e.id)}">${esc(e.label)}<small>${esc(e.id === 'IndexStreamTTS' ? '最自然' : e.id === 'EdgeTTS' ? '音色多' : '自定义')}</small></button>`).join('')}</div></div>` : '';
+      let tb = voices.engines(t, eng);
       if (eng === 'EdgeTTS' && t.edge) {
         const edgeList = Array.isArray(t.edge_voices) ? t.edge_voices : [];
         const ev = val('assistant', 'edge_voice', t.edge.voice);
@@ -533,7 +534,7 @@ document.currentScript.mountSettings = function (listen, clean) {
           + row('音调', '', step('assistant', 'edge_pitch', t.edge.pitch, -50, 50, 5, x => (x > 0 ? '+' : '') + x))
           + row('说话音量', '', step('assistant', 'edge_volume', t.edge.volume, -50, 100, 10, x => (x > 0 ? '+' : '') + x + '%'));
       } else if (eng === 'OpenAITTS' && t.openai) tb += row('语速', '', step('assistant', 'openai_speed', t.openai.speed, .5, 2, .1, x => Number(x).toFixed(1) + ' 倍'));
-      h += box(tb || row('音色', '', `<span class="val"><b>${esc(t.voice || '默认')}</b></span>`));
+      h += box((tb + voices.seed(t, eng)) || row('音色', '', `<span class="val"><b>${esc(t.voice || '默认')}</b></span>`));
       const histOn = !!val('assistant', 'history', v.history.enabled);
       h += grp('记忆');
       h += box(row('记住聊过的', '断开、重启后还接得上', sw('assistant', 'history', v.history.enabled, '记住聊过的'))
@@ -1559,11 +1560,9 @@ document.currentScript.mountSettings = function (listen, clean) {
       }, 10000);
       paint();
     } else {
-      stopWakeTest(true);
-      stopStepHold();
+      voices.stop(); stopWakeTest(true); stopStepHold();
       stopOtaPoll();
-      otaRbArmed = 0;
-      otaApplyArmed = 0;
+      otaRbArmed = otaApplyArmed = 0;
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');
       clearCitySearch('extra');

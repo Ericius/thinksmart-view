@@ -64,6 +64,7 @@ for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'sy
     if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
         sys.path.insert(0, _plg_dir)
 import thinksmart_muse_rooms as _rooms
+import thinksmart_voice_settings as _voices
 try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
@@ -3484,7 +3485,7 @@ class Admin:
 
     async def asset(self, request):
         name = request.match_info['name']
-        types = {'monitor_settings.js': 'application/javascript', 'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png', 'remote-mi-2.webp': 'image/webp'}
+        types = {'voice_settings.js': 'application/javascript', 'monitor_settings.js': 'application/javascript', 'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png', 'remote-mi-2.webp': 'image/webp'}
         # Claude 12-16：主题商店的预览图（设备上真实拍的桌面截图，演示数据），只认这一种文件名
         ctype = types.get(name) or ('image/webp' if THEME_SHOT_RE.fullmatch(name) else '')
         if not ctype:
@@ -5756,14 +5757,6 @@ class Admin:
             oa_t = ttss.get('OpenAITTS') if isinstance(ttss.get('OpenAITTS'), dict) else {}
             hs_set, hs_hint = mask_secret(hs_t.get('access_token'))
             cs_set, cs_hint = mask_secret(cs_t.get('access_token'))
-            oa_set, oa_hint = mask_secret(oa_t.get('api_key'))
-            try:
-                oa_spd = round(max(0.5, min(2.0, float(oa_t.get('speed') if oa_t.get('speed') is not None else 1.0))), 2)
-            except (TypeError, ValueError):
-                oa_spd = 1.0
-            oa_fmt = clean_text_val(oa_t.get('format')).lower()
-            if oa_fmt not in ('pcm', 'wav', 'mp3'):
-                oa_fmt = 'mp3'
             try:
                 prebuf = max(0, min(60, int(merged.get('tts_audio_prebuffer_count') if merged.get('tts_audio_prebuffer_count') is not None else 30)))
             except (TypeError, ValueError):
@@ -5917,17 +5910,8 @@ class Admin:
                         'token_set': cs_set,
                         'token_hint': cs_hint,
                     },
-                    'openai_tts': {
-                        'api_url': clean_text_val(oa_t.get('api_url')) or 'https://api.openai.com/v1/audio/speech',
-                        'model': clean_text_val(oa_t.get('model')) or 'tts-1',
-                        'voice': clean_text_val(oa_t.get('voice')) or 'alloy',
-                        'format': oa_fmt,
-                        'speed': oa_spd,
-                        'key_set': oa_set,
-                        'key_hint': oa_hint,
-                        'models': ['Qwen3-TTS-12Hz-1.7B-Base-bf16', 'tts-1', 'tts-1-hd', 'gpt-4o-mini-tts'],
-                        'voices': ['xiaohe', 'alloy', 'nova', 'shimmer', 'echo', 'onyx'],
-                    },
+                    'openai_tts': _voices.openai_view(oa_t, clean_text_val, mask_secret),
+                    'doubao_v3': _voices.seed_view(ttss, db_a),
                 },
                 'asr': {
                     'selected': sel_asr,
@@ -6246,7 +6230,7 @@ class Admin:
                 'EdgeTTS': f'内置声音 · {edge_n}',
                 'HuoshanDoubleStreamTTSV2': '火山引擎',
                 'CosyVoiceSiliconflow': '硅基流动',
-                'OpenAITTS': 'OpenAI 兼容接口',
+                'OpenAITTS': 'OpenAI 兼容接口', 'DoubaoV3TTS': '豆包语音合成 3.0',
             }
             asr_map = {
                 'MacASR': f"自己的电脑 · {voice_out['asr']['mac']['model_name']}",
@@ -7525,7 +7509,7 @@ class Admin:
         vad_in = d.get('vad') if isinstance(d.get('vad'), dict) else None
         wk_in = d.get('wakeup') if isinstance(d.get('wakeup'), dict) else None
         tts_sel = str(tts_in.get('selected') or 'EdgeTTS').strip()
-        if tts_sel not in ('IndexStreamTTS', 'EdgeTTS', 'HuoshanDoubleStreamTTSV2', 'CosyVoiceSiliconflow', 'OpenAITTS'):
+        if tts_sel not in ('IndexStreamTTS', 'EdgeTTS', 'HuoshanDoubleStreamTTSV2', 'CosyVoiceSiliconflow', 'OpenAITTS', 'DoubaoV3TTS'):
             raise ApiError('不支持这个语音合成方案')
         asr_sel = str(asr_in.get('selected') or 'SherpaXASR').strip()
         if asr_sel not in ('MacASR', 'SherpaXASR', 'DoubaoStreamASRV2'):
@@ -7908,6 +7892,7 @@ class Admin:
                 ttss = merged.get('TTS') if isinstance(merged.get('TTS'), dict) else {}
                 asrs = merged.get('ASR') if isinstance(merged.get('ASR'), dict) else {}
                 prev_tts_sel = str((merged.get('selected_module') or {}).get('TTS') or '')
+                _voices.append_seed_ops(ops, ttss, asrs, tts_in, tts_sel, ApiError)
                 prev_tts_ent = json.dumps(ttss.get(prev_tts_sel) or {}, sort_keys=True, ensure_ascii=False)
                 if tts_kept:
                     if prev_tts_sel != tts_sel:
@@ -10638,6 +10623,8 @@ class Admin:
             if not txt:
                 txt = '你好，我是家里的小智语音助手，现在声音正常。'
             sel = str(d.get('selected') or 'EdgeTTS').strip()
+            if sel == 'DoubaoV3TTS':
+                return jok(**await _voices.preview(merged, d, txt, t0, ApiError))
             if sel == 'IndexStreamTTS':
                 idx_c = ((merged.get('TTS') or {}).get('IndexStreamTTS')) or {}
                 a_url = check_safe_url(d.get('api_url') or clean_text_val(idx_c.get('api_url')), '克隆 TTS 地址')
@@ -13376,7 +13363,7 @@ def make_app(admin: Admin) -> web.Application:
     r = app.router
     r.add_get('/admin', admin.redirect_slash)
     r.add_get('/admin/', admin.page)
-    r.add_get(r'/admin/{name:monitor_settings\.js|favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)
+    r.add_get(r'/admin/{name:voice_settings\.js|monitor_settings\.js|favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)
     r.add_get('/admin/api/session', admin.session)
     r.add_post('/admin/api/login', admin.login)
     r.add_post('/admin/api/logout', admin.logout)

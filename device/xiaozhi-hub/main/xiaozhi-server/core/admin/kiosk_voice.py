@@ -1,10 +1,5 @@
-"""大屏「设置 · 小麦」里由网关管的语音参数：听写引擎、音色、说完停顿、收音门槛、多久算聊完、对话记忆、呼名切换。
-
-只读写下面白名单里的字段，带范围校验；密钥、接口地址、人设提示词都不在这里（在统一管理后台里改）。
-读的是磁盘上合并后的配置，写 data/.config.yaml（config_store 往返保留注释、格式和 0600 权限）。
-只放对这台设备真的起作用的：它在本机唤醒、自己响「在」，网关的唤醒应答和结束语用不到，所以不在这里。
-接口只给本机的语音客户端用（admin_handler 里的 /kiosk/internal/voice，守卫同 /kiosk/internal/reload）。
-2026-11-25
+"""大屏语音设置。只读写白名单内的非敏感参数，凭据和接口地址留在网页后台。
+保存前在锁内重新读取合并配置，写入 data/.config.yaml。
 """
 
 import re
@@ -12,14 +7,14 @@ import time
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from core.admin import catalog, config_store, pages
+from core.utils.seed_voice import seed, patch as seed_patch, preview as seed_preview
 
-# 装在本机、能直接选的语音合成；其余上游适配器已经删掉
 ENGINES = (
     ("IndexStreamTTS", "家庭音色", "家里 Mac 实时合成，最自然"),
     ("EdgeTTS", "微软在线", "在线合成，音色多，可调语速音调"),
     ("OpenAITTS", "OpenAI 接口", "按管理后台里填的接口合成"),
+    (seed.ENGINE, "豆包 3.0", "火山引擎在线合成，按用量计费"),
 )
-# 听写：家里 Mac 上的服务，或装在本机的模型；别的识别服务在管理后台里选
 ASR_ENGINES = (
     ("MacASR", "家里 Mac", "更准，Mac 关机时用不了"),
     ("SherpaXASR", "本机", "断网也能用，多占些内存"),
@@ -58,10 +53,10 @@ def _vad_name(merged: dict) -> str:
 
 def engine_ready(merged: dict, name: str) -> bool:
     e = _entry(merged, "TTS", name)
-    if not e:
-        return False
+    if name == seed.ENGINE:
+        return e.get("type") == "doubao_v3" and seed.key_ready(e.get("api_key"))
     if name == "EdgeTTS":
-        return True
+        return bool(e)
     url = str(e.get("api_url") or "").strip()
     if config_store.is_placeholder(url) or not url.startswith(("http://", "https://")):
         return False
@@ -108,6 +103,7 @@ def describe(merged: dict) -> dict:
                 "volume": max(-50, min(100, _int(edge.get("volume"), 50))),
             },
             "edge_voices": catalog.EDGE_VOICES,
+            "doubao_v3": seed.describe(_entry(merged, "TTS", seed.ENGINE)),
             "openai": {"speed": round(max(0.5, min(2.0, _float(_entry(merged, "TTS", "OpenAITTS").get("speed"), 1.0))), 1)},
         },
         "weather_city": str(_entry(merged, "plugins", "get_weather").get("location") or merged.get("weather_city") or ""),
@@ -164,6 +160,8 @@ def plan(values: dict, merged: dict) -> list:
             if v not in [i for i, _, _ in ENGINES] or not engine_ready(merged, v):
                 raise ValueError("这个音色来源还没配置好，请先在管理后台填写")
             out.append((("selected_module", "TTS"), v, "TTS"))
+        elif key in ("doubao_v3_voice", "doubao_v3_speed", "doubao_v3_volume"):
+            out.append(seed_patch(merged, key, v))
         elif key == "edge_voice":
             if v not in catalog.EDGE_VOICE_VALUES:
                 raise ValueError("不支持这个音色")

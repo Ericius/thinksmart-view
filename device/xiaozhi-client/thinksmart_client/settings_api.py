@@ -24,6 +24,7 @@ from aiohttp import web
 
 from . import __version__, assistant, net_ctl, plugins as _plugins
 from .app import local_ip
+from .voice_preview import preview_voice
 
 for _tz_dir in ('/usr/local/bin', str(pathlib.Path(__file__).resolve().parents[2] / 'system' / 'bin')):
     if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
@@ -458,21 +459,18 @@ def register(app, client, origin_ok):
             return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
         if request.content_length and request.content_length > MAX_BODY:
             return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
-        chunks, total = [], 0
         try:
-            while True:
-                chunk = await request.content.read(8192)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_BODY:
+            raw = bytearray()
+            while chunk := await request.content.read(8192):
+                raw.extend(chunk)
+                if len(raw) > MAX_BODY:
                     return web.json_response({'ok': False, 'error': '内容太长'}, status=413)
-                chunks.append(chunk)
-            raw = b''.join(chunks).decode('utf-8')
-            body = json.loads(raw, parse_constant=_reject_json_const)
+            body = json.loads(raw.decode('utf-8'), parse_constant=_reject_json_const)
             part, values = body['part'], body['values']
         except Exception:
             return web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
+        if part == 'voice_preview':
+            return await preview_voice(request, client, values, hub)
         if not isinstance(part, str) or part not in writers or not isinstance(values, dict) or not values:
             return web.json_response({'ok': False, 'error': '没有这一栏'}, status=404)
         try:

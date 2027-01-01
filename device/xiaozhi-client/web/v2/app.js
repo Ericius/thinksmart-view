@@ -369,17 +369,16 @@ function openSettingsSheet(section = true) {
       $(id).textContent = '';
     }
   }
-  const ticket = settingsLoad = { dispose };
+  const ticket = settingsLoad = {dispose};
   function script(name) {
     return new Promise((resolve, reject) => {
       const tag = document.createElement('script');
       function finish(ok) {
         const mount = tag.mountSettings;
-        delete tag.mountSettings;
         tag.onload = tag.onerror = null;
         tag.remove();
-        if (ok && typeof mount === 'function') resolve(mount);
-        else reject(new Error('无法加载 ' + name));
+        if (ok && typeof mount === 'function') return resolve(mount);
+        reject(Error('无法加载 ' + name));
       }
       tag.src = '/static/v2/' + name;
       tag.onload = () => finish(true);
@@ -389,19 +388,19 @@ function openSettingsSheet(section = true) {
     });
   }
   const deadline = setTimeout(() => abort.abort(), 12000);
-  const markup = fetch('/static/v2/settings.html', { signal: abort.signal }).then(r => {
-    if (!r.ok) throw new Error('设置页面读取失败');
+  const markup = fetch('/static/v2/settings.html', {signal: abort.signal}).then(r => {
+    if (!r.ok) throw Error('设置页面读取失败');
     return r.text();
   });
   const timeout = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(new Error('设置加载超时')), { once: true }));
-  Promise.race([Promise.all([markup, script('settings_base.js'), script('settings.js')]), timeout]).then(([html, base, advanced]) => {
+  Promise.race([Promise.all([markup, script('settings_base.js'), script('settings.js'), script('settings_voice.js')]), timeout]).then(([html, base, advanced, voice]) => {
     if (settingsLoad !== ticket) return;
     const tpl = document.createElement('template');
     tpl.innerHTML = html;
     for (const id of ['settings', 'wifi']) $(id).append(...tpl.content.querySelector('#' + id).childNodes);
     $('chatSlot').replaceWith($('chatSection'));
     const view = base(listen, clean);
-    const saving = advanced(listen, clean);
+    const saving = advanced(listen, clean, voice);
     settingsView = { ...view, dispose, busy: () => view.busy() || saving() };
     applySettingsPluginVisibility(window.__tsPlugins);
     settingsView.open(settingsSection);
@@ -409,8 +408,7 @@ function openSettingsSheet(section = true) {
   }).catch(err => {
     if (settingsLoad !== ticket) return;
     settingsLoad = settingsView = null;
-    dispose();
-    console.error(err);
+    dispose(); console.error(err);
     toast('设置加载失败，请重试', 'error');
   }).finally(() => clearTimeout(deadline));
 }

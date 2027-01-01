@@ -1060,37 +1060,32 @@ class AdminHandler:
         return results
 
     async def handle_kiosk_internal_voice(self, request: web.Request):
-        if (
-            not self._from_this_machine(request)
-            or request.headers.get("X-TS-Internal-Reload") != "1"
-            or "Origin" in request.headers
-        ):
+        if (not self._from_this_machine(request) or "Origin" in request.headers
+                or request.headers.get("X-TS-Internal-Reload") != "1"):
             return self._error("仅限本机内部服务调用", 403)
         merged = await self._blocking(self._merged_ro)
-        now_m = time.monotonic()
+        now = time.monotonic()
         memo = getattr(self, "_kiosk_voice_memo", None)
-        if memo is not None and memo[0] is merged and (now_m - memo[1]) < 5.0:
-            raw_b, etag = memo[2], memo[3]
+        if memo and memo[0] is merged and now - memo[1] < 5:
+            raw, etag = memo[2], memo[3]
         else:
-            payload = {"ok": True, **kiosk_voice.describe(merged)}
-            raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
-            self._kiosk_voice_memo = (merged, now_m, raw_b, etag)
+            raw = json.dumps(dict(ok=True, **kiosk_voice.describe(merged)), ensure_ascii=False, separators=(",", ":")).encode()
+            etag = f'"{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
+            self._kiosk_voice_memo = (merged, now, raw, etag)
         hdrs = {**SECURITY_HEADERS, "ETag": etag}
         if _etag_match(request.headers.get("If-None-Match"), etag):
             return web.Response(status=304, headers=hdrs)
-        return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
+        return web.Response(body=raw, content_type="application/json", charset="utf-8", headers=hdrs)
 
     async def handle_kiosk_internal_voice_save(self, request: web.Request):
-        if (
-            not self._from_this_machine(request)
-            or request.headers.get("X-TS-Internal-Reload") != "1"
-            or "Origin" in request.headers
-        ):
+        if (not self._from_this_machine(request) or "Origin" in request.headers
+                or request.headers.get("X-TS-Internal-Reload") != "1"):
             return self._error("仅限本机内部服务调用", 403)
         body = await self._read_json(request)
         try:
             merged = await self._blocking(self._merged_ro)
+            if "preview" in body:
+                return await kiosk_voice.seed_preview(self, merged, body["preview"])
             result = await self._blocking(kiosk_voice.save, body.get("values"), merged, self.config_path)
         except ValueError as e:
             return self._error(str(e), 400)

@@ -207,25 +207,21 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
 
     # 11. system
     add_file("system", DEV_DIR / "prebuilt/arm64/libview_profile_7504d4d4398c83e3.so", "/usr/local/lib/libview_profile_7504d4d4398c83e3.so", "root", 0o755)
+    shared = {
+        ("admin", "hub", "study", "tutor"): ("chat",),
+        ("admin", "hub"): ("doubao_v3",),
+        ("admin",): ("voice_settings",),
+        ("home",): ("market", "ha_video"),
+        ("home", "admin"): ("ha", "ha_catalog", "ha_features", "ha_sync", "ha_web"),
+        ("qqmusic", "admin"): ("netease",),
+        ("qqmusic",): ("music_ui", "fn_library", "fn_queue", "fnmusic"),
+        ("admin", "monitor"): ("kuma", "cfsm", "monitor_sources"),
+        ("home", "client", "hub", "admin"): ("muse_rooms",),
+    }
+    deps = {f"thinksmart_{n}.py": mods for mods, names in shared.items() for n in names}
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
         mode = 0o644 if p.name in _lib_files_644 else 0o755
-        # A partial update must also work on devices predating the shared chat helper.
-        consumers = ("admin", "hub", "study", "tutor") if p.name == "thinksmart_chat.py" else ()
-        if p.name == "thinksmart_market.py":
-            consumers = ("home",)
-        if p.name in ("thinksmart_ha.py", "thinksmart_ha_catalog.py", "thinksmart_ha_features.py", "thinksmart_ha_sync.py", "thinksmart_ha_web.py"):
-            consumers = ("home", "admin")
-        if p.name == "thinksmart_ha_video.py":
-            consumers = ("home",)
-        if p.name == "thinksmart_netease.py":
-            consumers = ("qqmusic", "admin")
-        if p.name in ("thinksmart_music_ui.py", "thinksmart_fn_library.py", "thinksmart_fn_queue.py", "thinksmart_fnmusic.py"):
-            consumers = ("qqmusic",)
-        if p.name in ("thinksmart_kuma.py", "thinksmart_cfsm.py", "thinksmart_monitor_sources.py"):
-            consumers = ("admin", "monitor")
-        if p.name == "thinksmart_muse_rooms.py":
-            consumers = ("home", "client", "hub", "admin")
-        add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode, required_by=consumers)
+        add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode, required_by=deps.get(p.name, ()))
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         sbin_consumers = ("configs",) if p.name == "thinksmart-wifi-watchdog" else ()
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755, required_by=sbin_consumers)
@@ -1456,6 +1452,8 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_cfsm.py': {{'admin', 'monitor'}},
     '/usr/local/bin/thinksmart_monitor_sources.py': {{'admin', 'monitor'}},
     '/usr/local/bin/thinksmart_kuma.py': {{'admin', 'monitor'}},
+    '/usr/local/bin/thinksmart_doubao_v3.py': {{'admin', 'hub'}},
+    '/usr/local/bin/thinksmart_voice_settings.py': {{'admin'}},
     '/usr/local/bin/thinksmart_chat.py': {{'admin', 'hub', 'study', 'tutor'}},
     '/usr/local/bin/thinksmart_study_worker.py': {{'study'}},
     '/usr/local/bin/thinksmart_wakeword.py': {{'client', 'admin'}},
