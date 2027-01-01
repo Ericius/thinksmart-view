@@ -1233,10 +1233,8 @@ class Client:
         av = getattr(self, 'asr_verify', None)
         return bool(av is not None and av.ready() and av.supports(label))
 
-    def _local_wake_check(self, kws_obj, audio, label, meta, later=None):
-        """Check with wake_asr, falling back to Kws.verify_local_hit."""
+    def _local_wake_check(self, kws_obj, audio, label, meta, later=None, *, cleaned=None):
         if label not in (wake_asr.XIAOZHI_LABEL, wake_asr.MUSE_LABEL):
-            # A second hit queued while a built-in was being checked may be a custom word.
             if self.cfg.get('wake_custom_verify') is not True:
                 return label, 'other'
             av = getattr(self, 'asr_verify', None)
@@ -1258,8 +1256,9 @@ class Client:
         if self._asr_ready(label):
             av = self.asr_verify
             try:
-                word, why, text = av.look(label, audio, meta, strict=self._local_strict_level(),
-                                          words=self._words_on(), later=later)
+                sample = audio if cleaned is None else np.concatenate((cleaned, audio[len(cleaned):]))
+                word, why, text = av.look(label, sample, meta, strict=self._local_strict_level(),
+                                         words=self._words_on(), later=later)
                 self._wake_heard = wake_asr.short(text)
                 kws_obj.last_local_heard = f'"{self._wake_heard}" {av.last_ms} ms'
                 return word, why
@@ -1279,7 +1278,6 @@ class Client:
         return frozenset(assistant.label_of(w) for w in words)
 
     def _local_strict_level(self) -> int:
-        """How sure the second look has to be: 2 防误醒, 1 默认, 0 高灵敏."""
         return assistant.wake_strictness(getattr(self, 'cfg', None))
 
     async def _second_look(self, kws_obj, label, audio, hit_meta, backlog):
@@ -1296,7 +1294,8 @@ class Client:
                 reader = getattr(self, '_muse_reader', None)
                 if reader and reader.owns and audio is not None and label in assistant.LOCAL_CHECK_LABELS:
                     extra = sum(map(len, _blocks_after(backlog or (), since)))
-                    guard = await reader.wake_guard(audio, extra, .05)
+                    guard = await reader.wake_guard(audio, extra, .05,
+                                                    muse_hit=hit_meta if label == wake_asr.MUSE_LABEL else None)
                 else:
                     await asyncio.sleep(0.05)
                 if cfg_seq != getattr(self, '_wake_cfg_seq', 0):

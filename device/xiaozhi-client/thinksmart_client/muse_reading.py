@@ -12,6 +12,8 @@ import time
 import numpy as np
 import soxr
 
+from . import wake_asr
+
 log = logging.getLogger(__name__)
 TAG = 'muse-reading'
 WAIT_SECONDS = 25
@@ -102,8 +104,35 @@ def _speaker_match(audio, reference):
     return x, y, echo
 
 
+def _clean_first(audio, match, muse_hit):
+    """Assist only short Muse calls masked by a substantial matched reader leak."""
+    timing = wake_asr.muse_timing(audio, muse_hit)
+    if not timing:
+        return False
+    ts, pos = timing
+    greeting, middle = ts[4] - ts[0], ts[-2] - ts[4]
+    if not .115 <= middle <= .30 or middle > greeting + .005:
+        return False
+    x, y, _ = match
+    if float(x @ y) ** 2 <= .20 ** 2 * float(x @ x) * float(y @ y):
+        return False
+    # AEC can make the device's own voice only moderately correlated.
+    # Require independent energy across the call, not just in the lead-in.
+    span = len(audio) - pos + round((greeting + middle + .22) * 16000)
+    count = min(span, len(x)) // 320 * 320
+    if count < 8000:
+        return False
+    a, b = x[-count:].reshape(-1, 320), y[-count:].reshape(-1, 320)
+    power, ref = (a * a).sum(axis=1), (b * b).sum(axis=1)
+    independent = (a * b).sum(axis=1) ** 2 < .30 ** 2 * power * ref
+    # Tiny residuals can decorrelate after AEC. Below this floor keep the
+    # ordinary two looks, including the same retry for quiet distant speech.
+    return (power[independent].sum() > max(.40 * power.sum(), .03 * ref.sum())
+            and np.count_nonzero(independent & (power > .10 * power.max())) >= 4)
+
+
 def _reduce_leak(audio, match):
-    """Subtract residual speaker energy on the existing retry only."""
+    """Subtract the aligned projection from a private verifier copy only."""
     if match is None:
         return audio
     x, y, _ = match
@@ -172,7 +201,7 @@ class Reading:
         if n:
             self.reference.append(mono[:n].reshape(-1, 3).mean(axis=1))
 
-    async def wake_guard(self, audio, extra, delay):
+    async def wake_guard(self, audio, extra, delay, *, muse_hit=None):
         """Match on the worker while the normal wake tail is still arriving."""
         if not self.reference:
             await asyncio.sleep(delay)
@@ -181,14 +210,18 @@ class Reading:
         trim = round(self.client.audio.player.buffered() * 16000) + extra
 
         def align():
+            match = None
             try:
                 reference = np.concatenate(chunks)
-                return _speaker_match(audio, reference[:-trim] if trim else reference)
+                match = _speaker_match(audio, reference[:-trim] if trim else reference)
+                if match and not match[2] and muse_hit is not None and _clean_first(audio, match, muse_hit):
+                    return match, _reduce_leak(audio, match)
             except Exception as exc:
                 log.warning('Reader echo check unavailable: %s', type(exc).__name__)
-                return None  # continue with the original local verification
+                return None, None  # a failed filter must not run again on retry
+            return match, None
 
-        match, _ = await asyncio.gather(asyncio.to_thread(align), asyncio.sleep(delay))
+        (match, clean), _ = await asyncio.gather(asyncio.to_thread(align), asyncio.sleep(delay))
         if match is None:
             return None
 
@@ -202,10 +235,10 @@ class Reading:
                 full, meta = later()
                 if not self.owns or self.version != version or full is None or len(full) < len(audio):
                     return full, meta
-                clean = _reduce_leak(audio, match)
-                return np.concatenate((clean, full[len(audio):])), meta
+                prefix = clean if clean is not None else _reduce_leak(audio, match)
+                return np.concatenate((prefix, full[len(audio):])), meta
 
-            return check(retry)
+            return check(retry, cleaned=clean) if clean is not None else check(retry)
 
         return guarded
 
