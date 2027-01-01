@@ -43,10 +43,13 @@ class SimilarSpeech(unittest.TestCase):
     def test_bare_other_name_during_reading_and_clear_retry(self):
         audio = example()
         for level in (0, 1, 2):
-            self.assertEqual(self.listen(audio, text='小你好小泽', level=level, label=XZ)[0], '')
+            for text in ('小你好小泽', '小你好小杰'):
+                self.assertEqual(self.listen(audio, text=text, level=level, label=XZ)[0], '')
             self.assertEqual(self.listen(audio, text='小你好小智', level=level, label=XZ)[0], XZ)
+        for text in ('你好小杰', '你好小泽', '小你好小杰继续读'):
+            self.assertEqual(self.listen(audio, text=text, level=1, label=XZ)[0], XZ)
         av = wa.AsrVerifier('.')
-        av.transcribe = Mock(side_effect=['你好小泽', XZ])
+        av.transcribe = Mock(side_effect=['小你好小泽', XZ])
         self.assertEqual(av.look(XZ, audio, LONG, strict=1)[0], XZ)
         self.assertEqual(av.transcribe.call_count, 2)
 

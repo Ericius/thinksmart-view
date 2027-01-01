@@ -289,7 +289,11 @@ def judge_xiaozhi(text, matcher, sure=False):
         after = toks[i + 2][0] if i + 2 < n else ''
         if (sound in _XIAO_OTHER or name in _XIAO_OTHER_CHARS or name + after in _XIAO_OTHER_WORDS
                 or name in _PARTICLES                                    # 你好小啊
-                or (name in ('子', '泽') and not after)                   # 你好小子 / 你好小泽
+                or (name == '子' and not after)                          # 你好小子
+                # During overlapping speech a stray syllable can turn 小子
+                # into a bare 小杰 / 小泽. Preserve an isolated far-field
+                # greeting and a name followed by a command.
+                or (j > 1 and name in ('杰', '泽') and not after)
                 or (name.isascii() and len(name) > 2)                    # one letter is a blurred 智, a word is not
                 or (sure and sound not in _XIAO_SURE and not (name.isascii() and name))):
             return False, 'asr_xz_other_name'
