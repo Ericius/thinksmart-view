@@ -64,7 +64,6 @@ for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'sy
     if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
         sys.path.insert(0, _plg_dir)
 import thinksmart_muse_rooms as _rooms
-import thinksmart_muse_saver as _saver
 try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
@@ -3496,7 +3495,12 @@ class Admin:
         return web.Response(body=data, content_type='text/html', charset='utf-8', headers=hdrs)
 
     async def muse_room_asset(self, request):
-        return _saver.room_asset()
+        path = Path('/usr/local/share/thinksmart-home/muse-room.js')
+        if not path.is_file():
+            path = Path(__file__).resolve().parents[1] / 'home/web/muse-room.js'
+        if path.is_symlink() or not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={'Cache-Control': 'no-cache', 'Content-Type': 'application/javascript', 'X-Content-Type-Options': 'nosniff'})
 
     async def asset(self, request):
         name = request.match_info['name']
@@ -13482,7 +13486,6 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/muse/inbox/clear', admin.muse_inbox_clear)
     r.add_post('/admin/api/muse/card/action', admin.muse_card_action)
     r.add_post('/admin/api/muse/room', admin.muse_room)
-    _saver.register_admin(app, admin, CLIENT_API, COOKIE, ApiError, json_body)
     r.add_post('/admin/api/muse/test', admin.muse_test)
     r.add_post('/admin/api/muse/proactive/test', admin.muse_proactive_test)
     r.add_post('/admin/api/muse/scene', admin.muse_scene)

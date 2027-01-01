@@ -321,20 +321,13 @@ def _post_local_json(path: str, payload: dict, timeout: float = 5.0) -> tuple[in
         return 0, {"ok": False, "error": f"thinksmart-client unreachable: {exc}"}
 
 
-def _unique_design_fields(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("duplicate field")
-    return fields
-
-
-def _read_stdin_json(*, design=False) -> dict:
+def _read_stdin_json() -> dict:
     raw = sys.stdin.read(MAX_STDIN_BYTES + 1)
     if len(raw) > MAX_STDIN_BYTES:
         raise ValueError("parameters payload too large")
     if not raw or not raw.strip():
         return {}
-    data = json.loads(raw, parse_constant=_reject_json_const, object_pairs_hook=_unique_design_fields if design else None)
+    data = json.loads(raw, parse_constant=_reject_json_const)
     if not isinstance(data, dict):
         raise ValueError("parameters must be a JSON object")
     return data
@@ -1250,7 +1243,6 @@ _SUBCMDS = {
     "time": _cmd_time,
     "card": _cmd_card,
     "device_status": _cmd_device_status,
-    "saver_design": lambda params: _post_hook_json("/saver/design", params, timeout=5.0),
     "device_display": _cmd_device_display,
     "device_navigate": _cmd_device_navigate,
     "device_music": _cmd_device_music,
@@ -1365,7 +1357,7 @@ def main(argv: list[str] | None = None) -> int:
         if not _plugin_enabled("muse"):
             return _answer({"ok": False, "disabled": True, "error": "muse plugin is disabled"})
         try:
-            params = _read_stdin_json(design=subcmd == "saver_design")
+            params = _read_stdin_json()
         except Exception as exc:
             return _answer({"ok": False, "error": f"invalid stdin JSON: {exc}"})
         rc, out = _SUBCMDS[subcmd](params)

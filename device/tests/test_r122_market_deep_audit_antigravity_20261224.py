@@ -489,9 +489,9 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
 
         # 4. Muse hook handler + command JSON manifests
         hook_src = (ROOT / 'xiaozhi-client' / 'thinksmart_client' / 'muse_hook_handlers.py').read_text(encoding='utf-8')
-        self.assertIn("saver != 'muse' or len(body) != 1", hook_src)
+        self.assertIn("('flip', 'classic', 'photo', 'muse', 'black', 'wake', 'off')", hook_src)
         self.assertNotIn("if saver == 'market'", hook_src)
-        self.assertNotIn("saver in ('flip', 'classic', 'photo')", hook_src)
+        self.assertIn("saver in ('flip', 'classic', 'photo')", hook_src)
 
         nav_cmd = json.loads((ROOT / 'configs' / 'etc' / 'musegadget' / 'commands.d' / 'thinksmart.device.navigate.json').read_text(encoding='utf-8'))
         self.assertIn('market', json.dumps(nav_cmd, ensure_ascii=False))

@@ -75,7 +75,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         "thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py",
         "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_muse_ops.py", "thinksmart_muse_storage.py",
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
-        "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_rooms.py", "thinksmart_muse_saver.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
+        "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_rooms.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
         "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_market.py", "thinksmart_ha.py", "thinksmart_ha_catalog.py", "thinksmart_ha_video.py", "thinksmart_ha_features.py", "thinksmart_ha_sync.py", "thinksmart_ha_web.py", "thinksmart_netease.py", "thinksmart_music_ui.py",
     })
@@ -1437,7 +1437,6 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_muse_storage.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_rooms.py': {{'home', 'client', 'hub', 'admin'}},
     '/usr/local/bin/thinksmart_muse_inbox.py': {{'client'}},
-    '/usr/local/bin/thinksmart_muse_saver.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_family.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_muse_library.py': {{'client', 'admin'}},
     '/usr/local/bin/thinksmart_pdf_vendor.zip': {{'client'}},

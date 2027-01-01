@@ -1,5 +1,5 @@
 {
-  "description": "Switch the ThinkSmart View between 4 quick device scene modes or query status: normal (正常模式: wake screen + restore auto-brightness + stop sleep sound + restore saved volume), goodnight (晚安模式: screen off + soft volume <=35% + optional timed sleep sound + pause foreground music if none + silence non-urgent alerts while keeping alarms), quiet (静音模式: stay awake + pause playback + volume 0% + silence non-urgent alerts with auto-restore while keeping alarms), morning (早安模式: wake screen + restore auto-brightness + optional spoken morning weather/schedule brief), or status.",
+  "description": "Switch the ThinkSmart View between 4 quick device scene modes or query status: normal (正常模式: wake screen + restore auto-brightness + stop sleep sound + restore saved volume), goodnight (晚安模式: screen off/screensaver + soft volume <=35% + optional timed sleep sound + pause foreground music if none + silence non-urgent alerts while keeping alarms), quiet (静音模式: stay awake + pause playback + volume 0% + silence non-urgent alerts with auto-restore while keeping alarms), morning (早安模式: wake screen + restore auto-brightness + optional spoken morning weather/schedule brief), or status.",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_scene"],
   "optional": {
     "scene": {
@@ -16,7 +16,7 @@
     },
     "screensaver": {
       "type": "string",
-      "description": "Only off (default) or blank. Never preview a screensaver."
+      "description": "Screen behavior for goodnight: off/blank (default), black, flip, classic, or photo."
     },
     "volume": {
       "type": "integer",

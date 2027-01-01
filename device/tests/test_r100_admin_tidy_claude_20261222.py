@@ -361,7 +361,7 @@ class KeepWhatThePageNoLongerShowsTests(base.Base):
 
     async def test_screensaver_preview_style(self):
         for style, status in (('flip', 200), ('classic', 200), ('photo', 200), ('black', 200),
-                              ('muse', 200), ('market', 400), ('nope', 400)):
+                              ('muse', 200), ('market', 200), ('nope', 400)):
             self.posts.clear()
             r = await self.client.post('/admin/api/photos/control', json={'action': 'preview_screensaver', 'style': style}, headers=self.hdr())
             self.assertEqual(r.status, status, f'{style} {await r.text()}')
