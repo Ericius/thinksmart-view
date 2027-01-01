@@ -131,6 +131,36 @@ def _clean_first(audio, match, muse_hit):
             and np.count_nonzero(independent & (power > .10 * power.max())) >= 4)
 
 
+def _faint_playback(audio, match, muse_hit):
+    """Check a fuzzy name against the speaker, separately for greeting and name."""
+    timing = wake_asr.muse_timing(audio, muse_hit)
+    if not timing:
+        return False
+    ts, pos = timing
+    x, y, _ = match
+    origin = len(x) - (len(audio) - pos)
+    start, split, end = (origin + round(16000 * (t - ts[-2]))
+                         for t in (ts[0], ts[4], ts[-1] + .10))
+    if start < 0 or min(end, len(x)) - start < 8000:
+        return False
+    # AEC sometimes leaves a quiet but intelligible copy. A faint call alone
+    # is never a veto. Most of the energy in each half must follow the speaker.
+    for begin, stop in ((start, split), (split, min(end, len(x)))):
+        count = (stop - begin) // 320 * 320
+        if count < 3200:
+            return False
+        a = x[begin:begin + count].reshape(-1, 320)
+        b = y[begin:begin + count].reshape(-1, 320)
+        p, ref = (a * a).sum(axis=1), (b * b).sum(axis=1)
+        total, source = p.sum(), ref.sum()
+        if not (1e-7 < total < .025 * source and (a * b).sum() ** 2 > .30 ** 2 * total * source):
+            return False
+        aligned = (a * b).sum(axis=1) ** 2 > .30 ** 2 * p * ref
+        if p[aligned].sum() <= .50 * total:
+            return False
+    return True
+
+
 def _reduce_leak(audio, match):
     """Subtract the aligned projection from a private verifier copy only."""
     if match is None:
@@ -238,7 +268,13 @@ class Reading:
                 prefix = clean if clean is not None else _reduce_leak(audio, match)
                 return np.concatenate((prefix, full[len(audio):])), meta
 
-            return check(retry, cleaned=clean) if clean is not None else check(retry)
+            result = check(retry, cleaned=clean) if clean is not None else check(retry)
+            if (muse_hit is not None and result[0] == wake_asr.MUSE_LABEL
+                    and result[1] in ('asr_name_far', 'asr_name_far_2')
+                    and self.owns and self.version == version
+                    and _faint_playback(audio, match, muse_hit)):
+                return '', 'reading_echo'
+            return result
 
         return guarded
 

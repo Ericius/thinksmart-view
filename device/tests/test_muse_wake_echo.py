@@ -40,6 +40,16 @@ class SimilarSpeech(unittest.TestCase):
         self.assertLessEqual(tail.call_count, 1)
         return result[:2]
 
+    def test_bare_other_name_during_reading_and_clear_retry(self):
+        audio = example()
+        for level in (0, 1, 2):
+            self.assertEqual(self.listen(audio, text='小你好小泽', level=level, label=XZ)[0], '')
+            self.assertEqual(self.listen(audio, text='小你好小智', level=level, label=XZ)[0], XZ)
+        av = wa.AsrVerifier('.')
+        av.transcribe = Mock(side_effect=['你好小泽', XZ])
+        self.assertEqual(av.look(XZ, audio, LONG, strict=1)[0], XZ)
+        self.assertEqual(av.transcribe.call_count, 2)
+
     def test_two_independent_cues_required(self):
         for level in (0, 1, 2):
             with self.subTest(level=level):
@@ -91,6 +101,31 @@ class ReaderGuard(unittest.IsolatedAsyncioTestCase):
         c._muse_reader = self.job = reader.Reading(c, None, '', ['a'], lambda *_: '')
         self.job.owns = True
         self.job.reference.append(self.ref)
+
+    async def test_fuzzy_muse_needs_playback_evidence_through_both_halves(self):
+        faint = .05 * self.ref + .09 * self.speech
+        self.assertFalse(reader._speaker_match(faint, self.ref)[2])
+        guard = await self.job.wake_guard(faint, 0, 0, muse_hit=LONG)
+        for why in ('asr_name_far', 'asr_name_far_2'):
+            verify = Mock(return_value=(MU, why))
+            self.assertEqual(guard(verify, None), ('', 'reading_echo'))
+            verify.assert_called_once()
+        for label, why in ((MU, 'asr_name'), (XZ, 'asr_xz_near')):
+            self.assertEqual(guard(Mock(return_value=(label, why)), None), (label, why))
+        # A quiet separate voice or an uncertain clock must not be suppressed.
+        keep = (MU, 'asr_name_far_2')
+        for span in (slice(5120, 12800), slice(12800, 23360)):
+            mixed = faint.copy()
+            mixed[span] = .06 * self.speech[span]
+            check = await self.job.wake_guard(mixed, 0, 0, muse_hit=LONG)
+            self.assertEqual(check(Mock(return_value=keep), None), keep)
+        for signal, timing in ((faint, None), (faint, ([], 1.6)), (faint * 5, LONG)):
+            check = await self.job.wake_guard(signal, 0, 0, muse_hit=timing)
+            self.assertEqual(check(Mock(return_value=keep), None), keep)
+        def pause_during_check(retry):
+            self.job.version += 1
+            return keep
+        self.assertEqual(guard(pause_during_check, None), keep)
 
     def test_moderate_speaker_residual_alone_is_not_an_independent_call(self):
         self.assertTrue(reader._clean_first(self.mic, self.match, SHORT))
