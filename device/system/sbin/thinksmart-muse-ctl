@@ -869,10 +869,14 @@ def _paired_valid() -> tuple[bool, str, str]:
 
 
 def _clear_room_owner() -> None:
+    # Invalidate local design grants even when the very same account pairs again.
     p = _run_dir() / "room-owner"
     with contextlib.suppress(OSError):
         if not p.is_symlink():
             p.unlink()
+    # Keep the generation outside SDK storage (which may be unmounted or removed).
+    if _run_dir() == Path(DEFAULT_RUN_DIR) and _state_dir() == Path(DEFAULT_STATE_DIR):
+        _atomic_write_text(Path("/var/lib/thinksmart-muse-saver.epoch"), os.urandom(16).hex())
 
 
 def cmd_status(brief: bool = False) -> dict:

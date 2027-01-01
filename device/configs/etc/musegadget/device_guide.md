@@ -13,6 +13,7 @@ Embedded ARM64 Linux appliance (`2 GB` RAM, `6.4 GB` eMMC) paired with Muse as a
 - **Answers**: `thinksmart.*` returns JSON. On `ok: false`, `error` explains why (Chinese text can be relayed directly). `need_confirm`: ask user, then retry with `confirm: true`. `matches`/`items`: pick an id. `forbidden`/`disabled`: owner-only in Admin Console, do not retry. `truncated: true`: ask for less.
 - **Photos, clips, recordings** are files; read the returned `path` with `file.read`.
 - **Prefer built-in `thinksmart.*` commands** (UNIX socket, permission-gated in Admin Console):
+  - For a Muse screensaver design, use only `thinksmart.saver.design` (version=1, exact target ID from user). Ask for the ID if missing. Submit one draft and wait for approval on the display or in Admin. Never use other tools, change another saver, wake the screen, apply a design or send unrelated data for this request.
   - `thinksmart.device.status` / `display` / `navigate` / `music` / `scene` (`normal`, `goodnight`, `quiet`, `morning`)
   - `thinksmart.notify` / `broadcast` (`listen=true`) / `converse` (voice calls) / `card` (popup, actions, attachment_url, `inbox=true` for file intake) / `alarm` / `time`
   - `thinksmart.family` tasks, files, digests. Confirm file-derived tasks. For a prior report use last_report(query=original question), even on voice.

@@ -1,0 +1,58 @@
+{
+  "description": "Create a DRAFT design for this paired ThinkSmart display’s Muse screensaver only. Use ONLY on explicit user request with the target ID supplied by the user. Ask for the ID shown under 设置 → 显示 → Muse 屏保设计 if missing. Never guess or send to other devices. This cannot apply, preview, wake, read data or change settings. Do not invoke other tools for a design. Ask the user to preview and approve locally.",
+  "exec": [
+    "/usr/bin/python3",
+    "-B",
+    "/usr/local/bin/thinksmart-muse-hook",
+    "saver_design"
+  ],
+  "required": {
+    "target": {
+      "type": "string",
+      "description": "Exact design ID from the user, M followed by 6 uppercase hex digits."
+    },
+    "version": {
+      "type": "integer",
+      "description": "Always 1."
+    }
+  },
+  "optional": {
+    "scene": {
+      "type": "string",
+      "description": "stars (night sky), ridge (layered mountains), sea (waves), orbit (planets)."
+    },
+    "palette": {
+      "type": "string",
+      "description": "midnight (deep blue), jade, ember (sunset), iris (violet) or slate (monochrome)."
+    },
+    "layout": {
+      "type": "string",
+      "description": "Clock alignment: center, left, right."
+    },
+    "size": {
+      "type": "string",
+      "description": "Clock: large, medium or small."
+    },
+    "face": {
+      "type": "string",
+      "description": "Clock font: light, bold or mono."
+    },
+    "spacing": {
+      "type": "string",
+      "description": "regular, airy or tight."
+    },
+    "motion": {
+      "type": "boolean",
+      "description": "Subtle local animation only, default false."
+    },
+    "details": {
+      "type": "string",
+      "description": "Comma-separated ordered subset of date,weather,note. Default date,weather. Empty string for time only. No private data."
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional public caption explicitly requested by user, max 32 plain characters. No code, links or paths. Include note in details."
+    }
+  },
+  "timeout_ms": 8000
+}

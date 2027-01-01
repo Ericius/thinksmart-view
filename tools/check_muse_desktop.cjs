@@ -79,6 +79,12 @@ async function check(browser,width,height) {
     await page.waitForTimeout(470);
     if(output)await page.screenshot({path:path.join(output,'desk-'+width+'-'+name+'.png')});
   };
+  if(process.env.MUSE_DESIGN){
+    await require('./check_muse_saver.cjs')(page,{width,height,phase,desk,shot,reads:()=>reads});
+    assert.deepEqual(errors,[]);
+    await page.close();
+    return;
+  }
   const select=page.locator('#svStyleSeg button[data-sv-style=muse]');
   await select.scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);

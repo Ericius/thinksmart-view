@@ -37,7 +37,7 @@ WEB = ROOT / 'web'
 # Backend restarts with unchanged frontend files keep the same build ID so SSE reconnects
 # refresh state in-place instead of triggering a kiosk location.reload() white-screen loop.
 _BUILD_MEMO = {'at': 0.0, 'val': ''}
-_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'settings.js', 'settings_base.js', 'settings.html')
+_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'settings.js', 'settings_base.js', 'settings.html', 'muse-art.js', 'muse-design.js', 'muse-live.js')
 _BUILD_EXTRA_ASSETS = (
     '/usr/local/share/thinksmart-monitor/home_overlay.js',
     '/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
@@ -1619,6 +1619,8 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False,'error':'家庭助手尚未就绪'},status=503)
         return await runtime.handle(body, screen=True)
 
+    import thinksmart_muse_saver
+    thinksmart_muse_saver.register(app, lambda: bool(_plugins and _plugins.is_plugin_enabled('muse')))
     app.router.add_post('/api/muse/family', family_api)
     app.router.add_get('/api/muse/status', muse_status)
     app.router.add_post('/api/muse/room', muse_room)

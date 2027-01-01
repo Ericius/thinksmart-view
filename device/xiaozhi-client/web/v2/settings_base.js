@@ -325,6 +325,7 @@ function renderScreensaver() {
   const sig = JSON.stringify([s,effStyle,photosOn,museOn]);
   if (sig === _lastSvSig) return;
   _lastSvSig = sig;
+  $('svDesignRow').hidden = !museOn;
   $('svSwitch').setAttribute('aria-checked', String(!!s.enabled));
   $('svStyleRow').classList.toggle('off', !s.enabled);
   $('svMinutesRow').classList.toggle('off', !s.enabled);
@@ -382,6 +383,9 @@ function sendScreensaver(changes) {
   })();
   return svSaveProm;
 }
+$('svDesign').addEventListener('click', () => {
+  import('/static/v2/muse-design.js').then(m=>m.openDesign(true)).catch(()=>{ $('svNote').textContent='请刷新后重试'; });
+});
 $('svSwitch').addEventListener('click', () => sendScreensaver({ enabled: !svSetting().enabled }));
 bindIdleWindow('sv', svSetting, sendScreensaver);
 for (const b of $('svLightMode').children) b.addEventListener('click', () => sendScreensaver({brightness_mode:b.dataset.mode}));

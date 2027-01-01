@@ -3550,29 +3550,20 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 </div>
               </div>
 
-              <div class="card idle-card" id="devSaverCard" data-find="屏保 样式 待机 时钟">
+              <div class="card idle-card" id="devSaverCard" data-find="屏保 样式 待机 时钟 Muse 设计">
                 <div class="card-hd"><h2><label for="devSaverEn">屏保</label></h2><input class="sw" id="devSaverEn" type="checkbox"></div>
                 <p class="lead" id="devSaverSummary"></p>
+                <button id="devMuseDesign" type="button" class="btn sm tint" hidden>Muse 屏保设计</button>
                 <div class="sw-list" id="devSaverOptions">
-                  <div class="sw-row"><label for="devSaverStyle">屏保样式</label>
-                    <select class="sel" id="devSaverStyle"><option value="classic">大时钟</option><option value="flip">翻页时钟</option><option value="photo">电子相框</option><option value="muse">Muse 桌面</option><option value="black">纯黑</option></select>
-                  </div>
-                  <div class="sw-row"><label for="devSaverMin">空闲后显示</label>
-                    <select class="sel" id="devSaverMin"><option value="1">1 分钟</option><option value="2">2 分钟</option><option value="3">3 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option></select>
-                  </div>
-                  <div class="sw-row"><label for="devSaverLight">屏保亮度</label>
-                    <select class="sel" id="devSaverLight"><option value="style">样式默认</option><option value="system">跟随系统</option><option value="custom">自定义</option></select>
-                  </div>
+                  <div class="sw-row"><label for="devSaverStyle">屏保样式</label><select class="sel" id="devSaverStyle"><option value="classic">大时钟</option><option value="flip">翻页时钟</option><option value="photo">电子相框</option><option value="muse">Muse 桌面</option><option value="black">纯黑</option></select></div>
+                  <div class="sw-row"><label for="devSaverMin">空闲后显示</label><select class="sel" id="devSaverMin"><option value="1">1 分钟</option><option value="2">2 分钟</option><option value="3">3 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option></select></div>
+                  <div class="sw-row"><label for="devSaverLight">屏保亮度</label><select class="sel" id="devSaverLight"><option value="style">样式默认</option><option value="system">跟随系统</option><option value="custom">自定义</option></select></div>
                   <div class="rng-row" id="devSaverLevelRow" hidden>
-                    <input type="range" id="devSaverLevel" min="0" max="100" value="20" aria-label="自定义屏保亮度"><span class="rng-val" id="devSaverLevelText"></span>
-                  </div>
+                    <input type="range" id="devSaverLevel" min="0" max="100" value="20" aria-label="自定义屏保亮度"><span class="rng-val" id="devSaverLevelText"></span></div>
                   <label class="sw-row"><span>指定时段<small>按设备当地时间，关闭后全天生效</small></span><input class="sw" id="devSaverSchedule" type="checkbox" aria-label="屏保指定时段"></label>
                   <div class="idle-window" id="devSaverWindow" hidden>
                     <label>开始<input class="inp" type="time" id="devSaverStart" aria-label="屏保开始时间"></label>
-                    <label><span id="devSaverEndLabel">结束</span><input class="inp" type="time" id="devSaverEnd" aria-label="屏保结束时间"></label>
-                  </div>
-                </div>
-              </div>
+                    <label><span id="devSaverEndLabel">结束</span><input class="inp" type="time" id="devSaverEnd" aria-label="屏保结束时间"></label></div></div></div>
 
               <div class="card idle-card" id="devScreenOffCard" data-find="熄屏 息屏 关屏 锁屏 黑屏 待机 指定时段 夜间 省电 常亮 一直亮着 半夜 亮屏">
                 <div class="card-hd"><h2><label for="devScreenOffEn">自动息屏</label></h2><input class="sw" id="devScreenOffEn" type="checkbox"></div>
@@ -8666,7 +8657,7 @@ const buildStudyPayload = () => ({
   auto_off_hours: numOr('stAutoOff', 3),
   interval: Number($('stInterval').value) || 90,
 });
-// Keep the initial control values so an unrelated save never replays old screen settings.
+// Preserve unrelated settings.
 const idleInitial = {};
 function readIdleForm(p) {
   const rule = {enabled: $(p+'En').checked, minutes: Number($(p+'Min').value), scheduled: $(p+'Schedule').checked,
@@ -8712,6 +8703,7 @@ function syncIdleForm(p) {
   desc.textContent = invalid ? '请填写两个不同的时间' : !s.enabled ? (sv ? '已关闭，保留样式和时间' : '已关闭，空闲时保持亮屏') :
     period+' · 空闲 '+s.minutes+' 分钟后'+(sv ? '显示屏保' : '息屏')+(sv && s.style==='black' ? '。纯黑只显示黑色画面' : '');
 }
+$('devMuseDesign').onclick=()=>import('./api/muse/saver/muse-design.js').then(m=>loggedIn&&m.openDesign()).catch(()=>toast('请刷新后重试'));
 function fillIdleForm(p,s) {
   const sv = p==='devSaver';
   $(p+'En').checked = s.enabled !== false;
@@ -8720,6 +8712,7 @@ function fillIdleForm(p,s) {
   $(p+'Start').value = s.start || (sv?'06:30':'23:00');
   $(p+'End').value = s.end || (sv?'23:00':'06:30');
   if (sv) {
+    $('devMuseDesign').hidden = !adminPluginOn('muse');
     $('devSaverStyle').value = s.style || 'flip';
     for (const option of $('devSaverStyle').options) {
       const plugin = {photo:'photos',muse:'muse'}[option.value];
@@ -8748,8 +8741,7 @@ function readDeviceControls() {
   return {alarm_tone: $('devAlarmTone').value, bluetooth: $('devBtEn').checked, airplay: $('devAirplayEn').checked};
 }
 function buildDevicePayload() {
-  // Screen and sound share a save button. Keep the baseline from when the
-  // form was filled, even if a refresh brought in newer settings meanwhile.
+  // Compare with the original form, even after refresh.
   const out = {}, now = readDeviceControls(), initial = initialDeviceControls || now;
   if (now.alarm_tone && now.alarm_tone !== initial.alarm_tone) out.alarm_tone = now.alarm_tone;
   if (now.bluetooth !== initial.bluetooth) out.bluetooth = now.bluetooth;
@@ -10317,6 +10309,7 @@ $('refreshBtn').addEventListener('click', () => {
 
 /* ---------------- 登录 ---------------- */
 function teardownBg() {
+  dispatchEvent(new Event('ts-saver-close'));
   msClear();
   msState = null;
   loggedIn = false;
@@ -14962,7 +14955,6 @@ function pfRenderHeaderPills() {
     st.remote_count ? `${st.remote_count} 张留在 NAS 上，不占大屏空间` : '',
     off > 0 ? `${off} 张先不播放` : '',
   ].filter(Boolean).join(' · ');
-  // 屏保：别的样式（Muse 桌面、纯黑）在大屏上设，这里只如实显示
   const pick = $('pfSaverSel'), on = sv.enabled !== false, style = sv.style || 'flip';
   const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, { muse: 'Muse 桌面', black: '纯黑' }[style] || style];
   pick.replaceChildren(...(extra ? [new Option(extra[1], extra[0])] : []), ...Object.entries(PF_SAVERS).map(([v, t]) => new Option(t, v)));

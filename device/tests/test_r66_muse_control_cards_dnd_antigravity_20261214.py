@@ -203,6 +203,7 @@ class CommandsDescriptorContractTests(unittest.TestCase):
             'thinksmart.device.music.json',
             'thinksmart.device.navigate.json',
             'thinksmart.device.scene.json',
+            'thinksmart.saver.design.json',
             'thinksmart.device.sensors.json',
             'thinksmart.device.status.json',
             'thinksmart.env.weather.json',
@@ -611,11 +612,16 @@ class HookAppAndAdminEndToEndTests(unittest.TestCase):
                             self.assertEqual(fc.screen_phase, 'blank')
                             self.assertIn(('idle', 'blank'), fc.states)
 
-                            # Switching to flip screensaver while blank wakes screen before preview
+                            # Remote preview cannot wake the display or change a different saver.
+                            before_wake = fc.preview_wake_calls
                             sv_r = await cli.post('/device/display', json={'screensaver': 'flip'})
-                            self.assertEqual(sv_r.status, 200)
-                            self.assertGreaterEqual(fc.preview_wake_calls, 1)
-                            self.assertEqual(fc.screen_phase, 'saver')
+                            self.assertEqual(sv_r.status, 403)
+                            self.assertEqual(fc.preview_wake_calls, before_wake)
+                            self.assertEqual(fc.screen_phase, 'blank')
+                            self.assertIsNone(fc._preview_style)
+                            denied = await cli.post('/device/scene', json={'scene':'goodnight','screensaver':'flip'})
+                            self.assertEqual(denied.status, 403)
+                            self.assertEqual(fc.preview_wake_calls, before_wake)
 
                             nv_r = await cli.post('/device/navigate', json={'page': 'weather', 'city': '北京'})
                             self.assertEqual(nv_r.status, 200)

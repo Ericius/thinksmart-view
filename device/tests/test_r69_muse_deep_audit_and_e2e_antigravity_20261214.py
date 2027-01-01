@@ -403,10 +403,10 @@ class ClientHooksVoiceProactiveTests(unittest.TestCase):
                             self.assertEqual((await hk.post('/device/music', json={'action': 'sleep_timer'})).status, 400)
                             self.assertEqual((await hk.post('/device/music', json={'action': 'fav'})).status, 400)
 
-                            # 2. device.display powers on before previewing classic saver when screen was blank
+                            # 2. A remote command cannot preview another screensaver.
                             dd = await hk.post('/device/display', json={'screensaver': 'classic'})
-                            self.assertEqual(dd.status, 200)
-                            self.assertIn(('preview_screensaver', ('classic', 'awake')), calls)
+                            self.assertEqual(dd.status, 403)
+                            self.assertNotIn(('preview_screensaver', ('classic', 'awake')), calls)
 
                             # 3. home.schedule Sunday list 200, auto-expand periods & has_sat, ambiguous kid 409
                             s_sun = await hk.post('/home/schedule', json={'action': 'list', 'kid': '小明', 'day': '周日'})

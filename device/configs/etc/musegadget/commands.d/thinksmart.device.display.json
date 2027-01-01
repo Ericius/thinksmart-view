@@ -1,5 +1,5 @@
 {
-  "description": "Control the ThinkSmart View display and audio settings: speaker volume, alarm volume, brightness, auto-brightness, dark/light theme, screen on/off, or screensaver style.",
+  "description": "Control the ThinkSmart View display and audio settings: speaker volume, alarm volume, brightness, auto-brightness, dark/light theme, screen on/off, or preview the existing Muse screensaver. Do not use this command for design requests.",
   "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "device_display"],
   "optional": {
     "volume": {
@@ -36,7 +36,7 @@
     },
     "screensaver": {
       "type": "string",
-      "description": "Screensaver action/style: flip, classic, black, photo, muse (preview the Muse desktop only on an awake display), off, or wake."
+      "description": "Only muse, sent alone on an awake display. No other screensaver can be selected."
     }
   },
   "timeout_ms": 10000

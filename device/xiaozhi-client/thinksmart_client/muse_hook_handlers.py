@@ -881,6 +881,8 @@ async def run_device_scene(
             return web.json_response({'ok': False, 'error': sp_err}, status=400)
 
     sv_mode = str(body.get('screensaver') or 'off').strip().lower()
+    if check_perm and 'screensaver' in body and sv_mode not in ('off', 'blank', 'none'):
+        return web.json_response({'ok': False, 'error': '场景不能指定其他屏保'}, status=403)
     if scene == 'goodnight' and sv_mode not in ('off', 'blank', 'none', 'black', 'flip', 'classic', 'photo'):
         return web.json_response({'ok': False, 'error': 'screensaver 必须是 off / black / flip / classic / photo'}, status=400)
 
@@ -1940,8 +1942,8 @@ def register_hook_routes(
                 saver = body['screensaver'].strip().lower()
                 if saver == 'muse' and str(getattr(client, 'screen_phase', '')).lower() == 'blank':
                     raise ValueError('息屏期间不预览 Muse 桌面')
-                if saver not in ('flip', 'classic', 'photo', 'muse', 'black', 'wake', 'off'):
-                    raise ValueError('screensaver 必须是 flip / classic / photo / muse / black / wake')
+                if saver != 'muse' or len(body) != 1 or getattr(client, 'screen_phase', '') != 'awake':
+                    return web.json_response({'ok': False, 'error': '仅可在亮屏时单独预览 Muse 屏保'}, status=403)
 
             if power is None and saver is None and theme is None and bri_level is None and bri_chg is None and auto_bri is None and vol_target is None and al_vol_target is None:
                 raise ValueError('请至少提供一项有效控制参数')
@@ -1978,28 +1980,13 @@ def register_hook_routes(
                 applied['power'] = cd_on.get('power', 'on')
                 notes.append('已点亮屏幕')
 
-            if saver is not None and power != 'off':
-                if saver in ('wake', 'off'):
-                    await client.wake_screensaver()
-                    applied['screensaver'] = 'wake'
-                    notes.append('已退出屏保')
-                else:
-                    if saver == 'photo' and not _plg_on('photos'):
-                        return web.json_response({'ok': False, 'error': '电子相框插件未开启'}, status=409)
-                    if getattr(client, 'ring', None) is not None or str(getattr(client, 'state', 'idle') or 'idle') != 'idle':
-                        return web.json_response({'ok': False, 'error': '当前正在响铃或语音对话，暂不能预览屏保'}, status=409)
-                    if (
-                        saver in ('flip', 'classic', 'photo')
-                        and str(getattr(client, 'screen_phase', 'awake') or 'awake').lower() == 'blank'
-                        and callable(getattr(client, 'control_display', None))
-                    ):
-                        await client.control_display(power='on')
-                    try:
-                        sv_out = await client.preview_screensaver(style=saver)
-                    except ValueError as exc:
-                        return web.json_response({'ok': False, 'error': str(exc)}, status=409)
-                    applied['screensaver'] = sv_out.get('style', saver)
-                    notes.append(f'已切换至{saver}屏保')
+            if saver is not None:
+                try:
+                    await client.preview_screensaver(style='muse')
+                except ValueError as exc:
+                    return web.json_response({'ok': False, 'error': str(exc)}, status=409)
+                applied['screensaver'] = 'muse'
+                notes.append('正在预览 Muse 屏保')
 
             if power == 'off':
                 client._blank_after_reply = False
@@ -4714,6 +4701,8 @@ def register_hook_routes(
     hook.router.add_post('/card', hook_card)
     hook.router.add_post('/broadcast', hook_broadcast)
     hook.router.add_post('/device/status', hook_device_status)
+    import thinksmart_muse_saver
+    thinksmart_muse_saver.register(hook, lambda: bool((plugins := get_plugins()) and plugins.is_plugin_enabled('muse')), phone=True)
     hook.router.add_post('/device/display', hook_device_display)
     hook.router.add_post('/device/navigate', hook_device_navigate)
     hook.router.add_post('/device/music', hook_device_music)
