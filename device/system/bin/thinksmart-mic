@@ -34,7 +34,8 @@ FRAME = 4     # one stereo S16 frame
 GONE_SECONDS = 5  # a FIFO that had a reader and has none this long: its source was unloaded
 F_SETPIPE_SZ = 1031
 STDOUT_PIPE_BYTES = 1048576  # 1 MiB (~5.4 s) cushion so CPU/eMMC spikes never stall arecord stdout
-FIFO_PIPE_BYTES = 262144
+STEREO_PIPE_BYTES = 262144  # unchanged for calls
+MONO_PIPE_BYTES = 4 * 4096  # eight 20 ms mono writes on the device's 4 KiB pages
 MAX_ARECORD_RESPAWNS = 5
 RESPAWN_WINDOW_SECONDS = 60.0
 FAST_RETRY_DELAY = 0.15
@@ -72,6 +73,7 @@ class PipeSource:
     """A PipeWire pipe source fed through a non-blocking FIFO; audio nobody reads is dropped."""
 
     def __init__(self, name, fifo, channels, description):
+        self.pipe_bytes = MONO_PIPE_BYTES if channels == 1 else STEREO_PIPE_BYTES
         self.fifo, self.fd, self.retry_at = os.path.join(RUN, fifo), None, 0.0
         self.was_open, self.gone_since = False, None
         self.skip_full = 0
@@ -98,7 +100,7 @@ class PipeSource:
             self.retry_at = now + 1
             try:
                 self.fd = os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
-                _try_enlarge_pipe(self.fd, FIFO_PIPE_BYTES)
+                _try_enlarge_pipe(self.fd, self.pipe_bytes)
                 self.was_open, self.gone_since = True, None
             except OSError as e:
                 if e.errno not in (errno.ENXIO, errno.ENOENT):  # ENXIO: no reader yet
@@ -119,7 +121,7 @@ class PipeSource:
             os.write(self.fd, data)
             self.skip_full = 0
         except BlockingIOError:
-            self.skip_full = 4  # reader idle: back off 80 ms before probing full FIFO again
+            self.skip_full = 4 if self.pipe_bytes == STEREO_PIPE_BYTES else 0  # retry mono on the next frame
         except BrokenPipeError:
             os.close(self.fd)
             self.fd = None

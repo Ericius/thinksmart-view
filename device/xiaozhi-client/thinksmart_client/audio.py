@@ -27,7 +27,6 @@ one suppresses too much of a voice talking over the reply to interrupt it.
 import logging
 import math
 import os
-import queue
 import sys
 import threading
 import time
@@ -39,6 +38,7 @@ import soxr
 
 from . import bridge
 from .aec import Aec
+from .capture_queue import CaptureQueue
 
 log = logging.getLogger(__name__)
 
@@ -316,12 +316,10 @@ class Audio:
         self.aec = Aec(MIC_RATE, OUT_RATE)
         self.mic_level = 0.0
         self.want_mic_level = True
-        # Echo cancellation costs ~21% of a core, so it runs only during a conversation
-        # (set by the client) or while something was played in the last few seconds. The
-        # canceller keeps what it learned about the room in between.
+        # AEC (~21% of a core) runs during conversation/recent sound, retaining room adaptation.
         self.aec_hold = False
         self._echo = np.zeros(4)   # while playing: energy of mic, full canceller, linear one; blocks
-        self._q = queue.SimpleQueue()
+        self._q = CaptureQueue()
         self._on_block_energy = bool(getattr(on_block, '_accepts_energy_sq', False))
         self._streams = []
         self._worker_started = False
@@ -400,7 +398,7 @@ class Audio:
         self._nudges = [n for n in self._nudges if n[0] != which]
         now = self._started_at = time.monotonic()
         if which == MIC:
-            self.last_in = self.last_mic = now
+            self._q.floor = self.last_in = self.last_mic = now
             self._in_ticks = 0
         else:
             self.last_out = now
@@ -460,8 +458,7 @@ class Audio:
             self._tids[MIC] = threading.get_native_id()
         if status:
             log.warning('mic: %s', status)
-        if self._q.qsize() < 200:
-            self._q.put_nowait(bytes(indata) if type(indata) is not _NDARRAY else indata[:, 0].copy())
+        self._q.put(bytes(indata) if type(indata) is not _NDARRAY else indata[:, 0].copy(), self.last_mic)
 
     def _out_cb(self, outdata, frames, _time, status):
         self.last_out = time.monotonic()
@@ -512,6 +509,7 @@ class Audio:
             item = self._q.get()
             block = raw = np.frombuffer(item, dtype=_F32) if type(item) is bytes else item
             self.last_in = time.monotonic()
+            self.captured_at = getattr(self._q, "captured_at", self.last_in)
             self._in_ticks += 1
             if self.last_in - self.last_out > NUDGE_AFTER:
                 self._nudge(SPEAKER, self.last_out, self.last_in)

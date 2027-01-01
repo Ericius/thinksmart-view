@@ -38,8 +38,12 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
             return
         conn.just_woken_up = False
     # 当前片段是否有人说话
+    voiced = getattr(conn, "client_have_voice", False)
     have_voice = conn.vad.is_vad(conn, pcm_frame)
     if have_voice:
+        if not voiced and getattr(conn, "reply_echo", None):
+            from core.utils import reply_echo
+            reply_echo.note_voice(conn)
         pw = getattr(conn.asr, "prewarm", None)
         if callable(pw):
             try:

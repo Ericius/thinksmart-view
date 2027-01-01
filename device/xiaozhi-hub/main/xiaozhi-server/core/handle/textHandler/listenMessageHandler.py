@@ -53,6 +53,9 @@ class ListenTextMessageHandler(TextMessageHandler):
             from core.utils import turn_gen
             turn_gen.bump(conn)
             conn._wake_route = _resolve_wake_route(conn, msg_json.get("route"))
+            if mode == "realtime" and msg_json.get("after_reply") is True:
+                from core.utils import reply_echo
+                reply_echo.followup_started(conn)
             conn.last_activity_time = time.time() * 1000
             # 设备从播放模式切回录音模式,清除刚唤醒丢帧窗口、队列旧帧及所有音频状态
             conn.just_woken_up = False

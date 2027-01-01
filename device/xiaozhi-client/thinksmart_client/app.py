@@ -51,6 +51,7 @@ import numpy as np
 
 from . import alarms, assistant, bridge, bt, config, mcp, muse_api, muse_proactive, muse_voice, wake_asr, wake_verify
 from .audio import OUT_RATE, Audio, load_wav
+from .speech_upload import UploadWindow
 from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, current_screen_phase, normalize_screen_off, normalize_screensaver, stored_rule
 from .hub import Hub
 from .kws import Kws, model_supports_en_phones
@@ -91,7 +92,6 @@ _CALL_FLAG_MEMO = [0.0, False]
 _BG_FLAGS_MEMO = [0.0, False, False]
 _ORIG_SOCKET = socket.socket
 _LOCAL_IP_MEMO = [0.0, None]
-_SCALE_32768 = np.float32(32768.0) if callable(getattr(np, 'float32', None)) else 32768.0
 # after echo cancellation, above this the user is probably still talking (keeps the mic open).
 # Was 0.012 (-38 dBFS): speech from across the room (~-42 dBFS in the wake word evaluation) fell
 # under it, the mic closed after 10 s while the user was mid-sentence and the hub never got the
@@ -347,6 +347,7 @@ class Client:
         self.state = 'idle'
         self._idle_since = -math.inf  # monotonic: when the last conversation ended (none yet)
         self.uploading = False
+        self._upload_window = UploadWindow()
         self.deadline = None          # monotonic: stop listening if nothing is said by then
         self.listen_since = 0.0       # monotonic: when this wake started listening
         self.listen_mode = None       # 'realtime' (the hub's VAD ends it) or 'manual' (push-to-talk)
@@ -750,29 +751,9 @@ class Client:
                 del backlog[:-199]   # compat if tests seed list backlog
         elif self.uploading and not getattr(self, '_verifying_wake', 0):
             self.backlog = None
-            pkts = []
-            frames = (list(backlog) + [block]) if backlog else (block,)
-            for b in frames:
-                tmp = b * _SCALE_32768
-                np.clip(tmp, -32768.0, 32767.0, out=tmp)
-                pkts.append(self.encoder.encode(tmp.astype(np.int16)))
-            if len(pkts) == 1:
-                self.loop.call_soon_threadsafe(self._queue_packet, pkts[0])
-            elif pkts:
-                self.loop.call_soon_threadsafe(self._queue_packets, pkts)
+            self._upload_window.submit(self, backlog, block)
 
     _on_block._accepts_energy_sq = True
-
-    def _queue_packet(self, packet):
-        if not self._send_q.full():
-            self._send_q.put_nowait(packet)
-
-    def _queue_packets(self, packets):
-        q = self._send_q
-        for p in packets:
-            if q.full():
-                break
-            q.put_nowait(p)
 
     async def _sender(self):
         while True:
@@ -1811,11 +1792,17 @@ class Client:
         self._blank_after_reply = False
         eff_route = 'muse' if (getattr(self, '_active_route', 'default') == 'muse' and self._muse_plugin_enabled()) else 'default'
         self._active_route = eff_route
+        followup = mode == 'followup'
+        if followup:
+            mode = 'realtime'
         msg_start = {'type': 'listen', 'state': 'start', 'mode': mode, 'route': eff_route}
+        window = UploadWindow()
+        if followup:
+            window.follow_reply(self, msg_start, time.monotonic())
         press = getattr(getattr(self, 'remote_mic', None), 'session', None)
         if mode == 'manual' and press is not None and press.pid == self._ptt_active_press_id:
             press.prepare_input(self.hub, msg_start)
-        if not await self.hub.send(msg_start) or not self.hub.connected:
+        if not await self.hub.send(msg_start) or not self.hub.connected or not window.still_current(self):
             return False
         if self._send_q is not None:
             while not self._send_q.empty():
@@ -1823,6 +1810,7 @@ class Client:
                     self._send_q.get_nowait()
                 except asyncio.QueueEmpty:
                     break
+        self._upload_window = window
         self.uploading = True
         self.listen_mode = mode
         self.vad_ended = False
@@ -2544,13 +2532,12 @@ class Client:
         ):
             return   # woken, aborted or ended meanwhile: that already decided what comes next
         self.listen_after_reply = False
-        if not self.keys.mic_on or self.cfg['follow_up_seconds'] <= 0:
-            # switched off during the reply: nothing would be heard, don't show "listening"
-            # (or the user doesn't want it to listen on: 设置 → 小麦 → 回答完继续听 = 不听)
+        # Do not open a follow-up on a stalled speaker with unsent audio still queued.
+        if not self.keys.mic_on or self.cfg['follow_up_seconds'] <= 0 or self.audio.player.buffered() > 0.02:
             self.set_state('idle')
             return
         recognised = self.recognised
-        if not await self.start_listening('realtime'):
+        if not await self.start_listening('followup'):
             return
         if (gen is not None and gen != self._reply_gen) or getattr(self, 'ring', None) or not self.keys.mic_on:
             return
