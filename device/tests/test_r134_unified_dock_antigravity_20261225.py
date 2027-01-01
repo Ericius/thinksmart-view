@@ -67,6 +67,13 @@ class UnifiedDockOrderTests(unittest.TestCase):
         self.assertEqual(norm_c[:2], ['photos', 'xiaozhi'])
         self.assertEqual(norm_c[-2:], ['market', 'settings'])
 
+        # v2.2.0 已有智能家居，保留用户自定义顺序，重复读取不重复插入滴滴。
+        custom_220 = ['photos', 'music', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'server', 'market', 'tutor', 'settings']
+        for tid in t.list_theme_ids():
+            migrated = t.normalize_dock_order(tid, custom_220)
+            self.assertEqual(migrated, [*custom_220[:-1], 'didi', 'settings'], tid)
+            self.assertEqual(t.normalize_dock_order(tid, migrated), migrated, tid)
+
         # 部分列表且末尾为 settings -> 缺失按钮全部插在 settings 前面
         partial = ['photos', 'music', 'settings']
         norm2 = t.normalize_dock_order('gallery', partial)
@@ -79,7 +86,7 @@ class UnifiedDockOrderTests(unittest.TestCase):
 
     def test_03_single_dock_shared_across_all_themes_and_theme_switches(self):
         t = self.t
-        custom_order = ['muse', 'xiaozhi', 'photos', 'music', 'focus', 'tools', 'messages', 'home_assistant', 'server', 'market', 'tutor', 'settings']
+        custom_order = ['muse', 'xiaozhi', 'photos', 'music', 'focus', 'tools', 'messages', 'home_assistant', 'didi', 'server', 'market', 'tutor', 'settings']
         cfg = {'city': '广州', 'active_theme': 'vista', 'themes': {'gallery': {'backdrop': 'weather'}}}
 
         # 在非当前主题（gallery）里改底栏顺序与隐藏开关 -> 所有 5 个主题立即同步生效
@@ -135,6 +142,7 @@ class UnifiedDockOrderTests(unittest.TestCase):
         st = t.extract_theme_store_state(legacy_8)
         expected = list(legacy_8['themes']['vista']['dock_order'])
         expected.insert(expected.index('server'), 'home_assistant')
+        expected.insert(expected.index('server'), 'didi')
         self.assertEqual(st['dock_order'][-1], 'settings')
         self.assertEqual(st['dock_order'], expected)
         self.assertEqual(st['dock_hidden'], ['xiaozhi', 'music'])
@@ -158,6 +166,7 @@ class UnifiedDockOrderTests(unittest.TestCase):
         st10 = t.extract_theme_store_state(legacy_10_cfg)
         self.assertEqual(st10['dock_order'][-1], 'settings')
         self.assertIn('market', st10['dock_order'])
+        self.assertEqual(st10['dock_order'].count('didi'), 1)
         self.assertEqual(st10['dock_hidden'], ['music'])
         for tid in t.list_theme_ids():
             self.assertEqual(st10['themes'][tid]['dock_order'][-1], 'settings')
@@ -206,7 +215,7 @@ class UnifiedDockAdminApiTests(unittest.IsolatedAsyncioTestCase):
                 app = adm.make_app(adm.Admin())
                 hdr = {'X-TS-Peer': '127.0.0.1', 'X-TS-Admin': '1'}
                 async with TestClient(TestServer(app)) as cl:
-                    custom = ['photos', 'music', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'server', 'market', 'tutor', 'settings']
+                    custom = ['photos', 'music', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'didi', 'server', 'market', 'tutor', 'settings']
                     r = await cl.post('/admin/api/themes', json={
                         'theme_id': 'classic',
                         'dock_order': custom,

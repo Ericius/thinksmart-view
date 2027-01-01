@@ -206,7 +206,7 @@ class DockHiddenHomeServerTests(unittest.TestCase):
 HOME_STUBS = r"""
 var apps = __APPS__;
 var QUICK_IDS = [], QUICK_SUB = {}, PLUG = {};
-function pluginOn(p) { return PLUG[p] !== false; }
+function pluginOn(p) { return p === 'didi' ? PLUG.didi === true : PLUG[p] !== false; }
 function enabledToolTabs() { return PLUG.tools === false ? [] : ['calc']; }
 function focusEnabled() { return PLUG.focus !== false; }
 function sleepEnabled() { return PLUG.sleep !== false; }
@@ -232,7 +232,8 @@ function ids() { return (dockEl.innerHTML.match(/data-app="[a-z_]+"/g) || []).ma
 function shot(plug, ht) { PLUG = plug; homeThemeState = ht; renderDock(); return { ids: ids(), one: !!document.body.classList.s['dock-one'], d8: !!dockEl.classList.s['dock-8'] }; }
 var r = {};
 r.none = shot({}, { active: 'classic', dock_order: [], dock_hidden: [] });
-r.ha = shot({home_assistant:true}, { active: 'classic', dock_order: [], dock_hidden: [] });
+r.travel = shot({didi:true}, { active: 'classic', dock_order: [], dock_hidden: [] });
+r.ha = shot({home_assistant:true, didi:true}, { active: 'classic', dock_order: [], dock_hidden: [] });
 r.hid = shot({market:false}, { active: 'classic', dock_order: [], dock_hidden: ['music', 'tools'] });
 r.ord = shot({}, { active: 'buddy', dock_order: ['settings', 'music', 'xiaozhi'], dock_hidden: ['music'] });
 r.fallback = shot({ market: false, muse: false, photos: false, monitor: false, tutor: false, tools: false, focus: false, sleep: false },
@@ -263,8 +264,9 @@ class DockHiddenHomePageTests(unittest.TestCase):
             self.skipTest('no JavaScriptCore here')
         every = [a['id'] for a in apps if a.get('group') == 'app' and not a.get('hidden')]
         self.assertEqual(out['ha']['ids'], every)
-        self.assertEqual(out['none']['ids'], [x for x in every if x != 'home_assistant'])
-        self.assertEqual(out['hid']['ids'], [x for x in every if x not in ('music', 'tools', 'market', 'home_assistant')], '关掉的按钮不出现，也不占位置')
+        self.assertEqual(out['travel']['ids'], [x for x in every if x != 'home_assistant'])
+        self.assertEqual(out['none']['ids'], [x for x in every if x not in ('home_assistant', 'didi')])
+        self.assertEqual(out['hid']['ids'], [x for x in every if x not in ('music', 'tools', 'market', 'home_assistant', 'didi')], '关掉的按钮不出现，也不占位置')
         self.assertTrue(out['hid']['one'])
         self.assertTrue(out['hid']['d8'], '按实际可用且没隐藏的按钮数用 8 格布局')
         self.assertEqual(out['ord']['ids'][:2], ['settings', 'xiaozhi'], '顺序照旧，关掉的跳过')
