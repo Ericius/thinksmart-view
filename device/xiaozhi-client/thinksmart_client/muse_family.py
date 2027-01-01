@@ -208,45 +208,6 @@ class FamilyRuntime:
                     finally:
                         await asyncio.to_thread(st.sent, key, item['token'], ok, int(now.timestamp()))
 
-    def desk_note(self, p):
-        note = family.clean(p.get('note'), 48, optional=True)
-        hours = p.get('hours', 24)
-        if type(hours) is not int or not 1 <= hours <= 168:
-            raise family.FamilyError('留言时长为 1 至 168 个小时')
-        expiry = int(time.time()) + hours * 3600 if note else 0
-        with self.store.db() as c:
-            self.store.put(c, 'desk_note', dict(text=note, expires=expiry))
-        return dict(saved=bool(note), expires=expiry)
-
-    def desktop(self):
-        # Read only the local summary. No NAS access, document text or cloud history.
-        st = self.store
-        if not st.path.exists():
-            return dict(tasks=[], total=0, note='', pending=0)
-        expired_note = False
-        with st.db(write=False) as c:
-            note = st.get(c, 'desk_note', {})
-            pending = sum(r.get('state') == 'pending' for r in st.get(c, 'receipts', [])) if self.permitted('storage_read') else 0
-            if note and note['expires'] <= time.time():
-                expired_note = True
-                note = {}
-            tasks = st.tasks_from(c)
-        if expired_note:
-            with contextlib.suppress(Exception):
-                with st.db(write=True) as c:
-                    cur = st.get(c, 'desk_note', {})
-                    if cur and cur.get('expires', 0) <= time.time():
-                        st.put(c, 'desk_note', {})
-        # Only the featured checklist takes precedence over upcoming dates.
-        tasks[1:] = sorted(tasks[1:], key=lambda t: t['due'] or '9999')
-        rows = []
-        for t in tasks[:4]:
-            todo = [i['text'] for i in t['items'] if not i['done']]
-            total = len(t['items'])
-            rows.append(dict(title=t['title'], due=t['due'], pinned=t['pinned'],
-                             todo=todo[:3] if not rows else [], done=total - len(todo), total=total))
-        return dict(tasks=rows, total=len(tasks), note=note.get('text', ''), pending=pending)
-
     async def handle(self, p, *, screen=False):
         if not self.enabled():
             return web.json_response(
@@ -279,15 +240,6 @@ class FamilyRuntime:
                     if item and item.get('category') in ('monitor_alert', 'monitor_recover') and not self.permitted('monitor_read'):
                         raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「看服务器监控」', 'monitor_read')
                     return dict(found=bool(item), report=item)
-            if action == 'desktop':
-                if not screen:
-                    raise _ForbiddenError('桌面概览仅供本机显示', 'home_read')
-                return await asyncio.to_thread(self.desktop)
-            if action == 'desk_note':
-                if not self.permitted('home_write') or not self.permitted('notify_card'):
-                    missing = 'home_write' if not self.permitted('home_write') else 'notify_card'
-                    raise _ForbiddenError('桌面留言要在后台「Muse 云电脑 → 权限」里允许「改课表、打卡、留言」和「主动说话、弹卡片」', missing)
-                return await asyncio.to_thread(self.desk_note, p)
             if action in ('receive', 'receipts', 'confirm_file'):
                 if not self.permitted('storage_read'):
                     raise _ForbiddenError('后台「Muse 云电脑 → 权限」里还没允许「看文件」', 'storage_read')

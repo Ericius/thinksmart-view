@@ -128,7 +128,6 @@ In the Muse app on your phone, choose this display, attach a photo or PDF of the
 - **Cards for the family to choose from**: pictures, files and buttons can all be [sent to the screen](docs/USER_GUIDE_EN.md#send-cards-from-the-muse-app); one tap sends the answer back to your phone
 - **Notices filed for you**: the [smart inbox](docs/USER_GUIDE_EN.md#smart-file-inbox) keeps the original and pulls out the time, place and things to bring
 - **Tasks and briefings**: the [family assistant](docs/USER_GUIDE_EN.md#muse-family-assistant) pins tasks, searches your private files and can send briefings at 08:00 and 21:00
-- **Tasks on the screensaver**: choose [Muse desktop](docs/USER_GUIDE_EN.md#muse-desktop-screensaver) as the screensaver style to see task progress and family notes; otherwise your current screensaver stays
 
 Upgrades keep Muse's pairing and storage settings. If it won't connect, check the disconnect history under [connection and pairing](docs/USER_GUIDE_EN.md#muse-upgrades-and-reconnection).
 

@@ -1,11 +1,11 @@
 #!/opt/thinksmart/client/current/.venv/bin/python
-"""r118 (Claude, 2026-12-24): 窗景竖屏的底栏改成一排，屏保样式改成两行。
+"""r118 (Claude, 2026-12-24): 窗景竖屏的底栏改成一排，屏保样式单行显示。
 
 - 底栏：任何时候都是一排；竖屏 9 个以内平分，再多就左右滑，哪边还有就在哪边淡出，30 秒没人动自己回到开头；
   大屏（vista.js / vista.css）和主题商店的预览（admin 里的 _TS_VISTA）用同一套数字；
 - 五天预报：天气概况只有 3 天，后两天从 7 天预报里补，概况更新以后不能掉回 3 天，取不到也不能一直催；
 - 竖屏底图重新裁过：横竖屏的照片和玻璃都在，换了版本号，大屏不会拿旧的；
-- 屏保样式：看得见几个都是两行（所有主题、横竖屏一样），以后再加样式也不会把名字挤在一起；
+- 屏保：横竖屏都按可用样式均分一行，关掉相框后不留空位。
 - 12-26：底栏的 Muse 和旁边的图标一个样子，单色线条，没有白底。
 
 JS 引擎：有 node 用 node，Mac 用系统自带的 jsc，设备上用系统 python3 的 JavaScriptCore；都没有就跳过那几条。
@@ -220,33 +220,17 @@ class SaverStyles(unittest.TestCase):
     def setUpClass(cls):
         cls.html, cls.css, cls.js = (text(V2 / n) for n in ('settings.html', 'app.css', 'settings_base.js'))
 
-    def test_two_rows_for_any_number_of_styles(self):
-        out = run_js(self, """
-let box, log = {};
-const $ = () => box;
-""" + fn(self.js, 'svStyleGrid') + """
-for (let n = 3; n <= 12; n++) {
-  const v = {}; box = { children: [...Array(n + 1)].map((_, i) => ({ hidden: i === 1 })), style: { setProperty: (k, x) => { v[k] = x; } } };
-  svStyleGrid(); log[n] = [Math.ceil(n / v['--np']), Math.ceil(n / v['--nl']), v['--np']];
-}
-globalThis.out = log;
-""")
-        for n, (port, land, cols) in ((int(k), v) for k, v in out.items()):
-            self.assertEqual(land, 2, n)
-            self.assertEqual(port, 2 if n <= 8 else 3, n)
-            self.assertLessEqual(cols, 4, '竖屏一行最多 4 个，再多名字就挤在一起')
-
-    def test_every_theme_gets_the_same_two_rows(self):
-        self.assertRegex(self.css, r'#svStyleSeg \{ grid-template-columns: repeat\(var\(--nl, 3\), minmax\(0, 1fr\)\); \}')
-        self.assertRegex(self.css, r'html\.ts-portrait #svStyleSeg \{ grid-template-columns: repeat\(var\(--np, 3\), minmax\(0, 1fr\)\); \}')
+    def test_one_row_for_both_orientations(self):
+        self.assertIn('#svStyleSeg { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }', self.css)
+        self.assertIn('#svStyleSeg button[hidden] { display: none; }', self.css)
         for src in (self.css, self.js, text(OVERLAY)):
             self.assertNotIn('with-market', src)
             self.assertNotIn('sv-style-ctl', src)
         self.assertNotIn('#svStyleSeg {', text(OVERLAY), '主题只换颜色，不改排法')
-        self.assertEqual(self.js.count('svStyleGrid();'), 2, '打开时排一次，开关插件以后再排一次')
+        self.assertNotIn('svStyleGrid', self.js)
         row = re.search(r'<div class="rw col" id="svStyleRow">.*?</div>\s*</div>', self.html, re.S).group(0)
         self.assertLess(row.index('id="svPreviewBtn"'), row.index('id="svStyleSeg"'), '「预览」和标题一行，样式占满下面')
-        self.assertGreaterEqual(row.count('data-sv-style='), 6)
+        self.assertEqual(re.findall(r'data-sv-style="([^"]+)"', row), ['classic', 'flip', 'photo', 'black'])
 
 
 if __name__ == '__main__':

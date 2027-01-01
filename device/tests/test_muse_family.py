@@ -394,11 +394,13 @@ class Service(Base, unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.st.reminders(moment + timedelta(minutes=14)))
         self.assertEqual(len(self.st.reminders(moment + timedelta(minutes=15))), 1)
 
-    async def test_explicit_pin_other_desktop_rows_sorted_by_date(self):
+    async def test_explicit_pin_and_unpinned_tasks_sorted_by_date(self):
         self.st.change(dict(CREATE, pinned=True))
-        self.st.change(dict(CREATE, request_id='day3', due='2026-12-27 08:00'))
+        self.st.change(dict(CREATE, request_id='day3', due='2026-12-27 08:00', pinned=False))
         self.st.change(dict(CREATE, request_id='day2', due='2026-12-26 08:00', pinned=False))
-        rows = self.runtime.desktop()['tasks']
+        rows = self.st.tasks()
+        reply = await self.runtime.handle({'action': 'pin'}, screen=True)
+        self.assertEqual(json.loads(reply.text)['pin']['id'], rows[0]['id'])
         self.assertEqual([r['due'] for r in rows], ['', '2026-12-26 08:00', '2026-12-27 08:00'])
 
     async def test_busy_delays_without_duplicate(self):

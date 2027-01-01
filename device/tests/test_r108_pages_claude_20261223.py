@@ -632,7 +632,7 @@ class SettingsTests(Page):
           const p = svStyleNow({ style: 'photo' }), m = svStyleNow({ style: 'muse' }); window.__tsPlugins = { muse: false };
           globalThis.out = [p, m, svStyleNow({ style: 'muse' }), svStyleNow({ style: 'photo' }), svStyleNow({ style: 'black' })];
         """)
-        self.assertEqual(got, ['flip', 'muse', 'flip', 'photo', 'black'])
+        self.assertEqual(got, ['flip', 'flip', 'flip', 'photo', 'black'])
         self.assertIn('const style = svStyleNow(svSetting());', a)
         self.assertIn('const r = await renderVol.set(Number(b.dataset.vol));', a)
 

@@ -3555,7 +3555,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <p class="lead" id="devSaverSummary"></p>
                 <div class="sw-list" id="devSaverOptions">
                   <div class="sw-row"><label for="devSaverStyle">屏保样式</label>
-                    <select class="sel" id="devSaverStyle"><option value="classic">大时钟</option><option value="flip">翻页时钟</option><option value="photo">电子相框</option><option value="muse">Muse 桌面</option><option value="black">纯黑</option></select>
+                    <select class="sel" id="devSaverStyle"><option value="classic">大时钟</option><option value="flip">翻页时钟</option><option value="photo">电子相框</option><option value="black">纯黑</option></select>
                   </div>
                   <div class="sw-row"><label for="devSaverMin">空闲后显示</label>
                     <select class="sel" id="devSaverMin"><option value="1">1 分钟</option><option value="2">2 分钟</option><option value="3">3 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option></select>
@@ -8722,7 +8722,7 @@ function fillIdleForm(p,s) {
   if (sv) {
     $('devSaverStyle').value = s.style || 'flip';
     for (const option of $('devSaverStyle').options) {
-      const plugin = {photo:'photos',muse:'muse'}[option.value];
+      const plugin = option.value === 'photo' && 'photos';
       option.disabled = !!plugin && !adminPluginOn(plugin);
       option.hidden = option.disabled && !option.selected;
     }
@@ -14962,9 +14962,8 @@ function pfRenderHeaderPills() {
     st.remote_count ? `${st.remote_count} 张留在 NAS 上，不占大屏空间` : '',
     off > 0 ? `${off} 张先不播放` : '',
   ].filter(Boolean).join(' · ');
-  // 屏保：别的样式（Muse 桌面、纯黑）在大屏上设，这里只如实显示
   const pick = $('pfSaverSel'), on = sv.enabled !== false, style = sv.style || 'flip';
-  const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, { muse: 'Muse 桌面', black: '纯黑' }[style] || style];
+  const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, style === 'black' ? '纯黑' : style];
   pick.replaceChildren(...(extra ? [new Option(extra[1], extra[0])] : []), ...Object.entries(PF_SAVERS).map(([v, t]) => new Option(t, v)));
   pick.value = extra ? extra[0] : style;
   $('btnPfPreviewSaver').textContent = on ? '在大屏上看看' : '预览电子相框';

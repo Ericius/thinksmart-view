@@ -300,11 +300,10 @@ html.ts-portrait .opts.four { grid-template-columns: repeat(3, 1fr); }
 .bt:active { transform: scale(.96); }
 .bt:disabled { opacity: .45; }
 .bt[hidden] { display: none; }
-/* 屏保样式：标题和「预览」一行，样式平分成两行（几列由 app.js 按看得见的个数给：横屏 --nl、竖屏 --np，见 svStyleGrid） */
+/* 屏保样式单行等宽，隐藏相框时其余三项自动平分。 */
 .sv-hd { display: flex; align-items: center; gap: 16px; }
-#svStyleSeg { grid-template-columns: repeat(var(--nl, 3), minmax(0, 1fr)); }
-html.ts-portrait #svStyleSeg { grid-template-columns: repeat(var(--np, 3), minmax(0, 1fr)); }
-#svStyleSeg button { padding: 6px 4px; }
+#svStyleSeg { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+#svStyleSeg button { min-width: 0; padding: 6px 4px; white-space: nowrap; }
 #svStyleSeg button[hidden] { display: none; }
 .bt.solid { background: var(--solid); color: var(--solid-ink); }
 .bt.danger { background: var(--bad-soft); color: var(--bad-ink); }

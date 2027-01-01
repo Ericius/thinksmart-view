@@ -6,7 +6,7 @@ Most features work right after the installation. This page covers the accounts y
 
 - **Getting started**: [What you need](#what-you-need) · [First visit to the web admin](#first-visit-to-the-web-admin) · [Choosing an LLM](#choosing-an-llm) · [Settings on the screen](#settings-on-the-screen)
 - **Everyday features**: [Switch the desktop theme](#switch-the-desktop-theme) · [Financial markets](#financial-markets) · [Your own wake word](#your-own-wake-word) · [Wireless mic and Xiaomi remote](#wireless-mic-and-xiaomi-remote) · [Connecting your music library](#connecting-your-music-library) · [What to say for music and stories](#what-to-say-for-music-and-stories) · [Alarms, reminders and small tools](#alarms-reminders-and-small-tools) · [Using an Immich album as a screensaver](#using-an-immich-album-as-a-screensaver) · [AI tutor and document camera](#ai-tutor-and-document-camera)
-- **Muse integration**: [Device chat](#muse-device-chat) · [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Desktop screensaver](#muse-desktop-screensaver) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
+- **Muse integration**: [Device chat](#muse-device-chat) · [Family assistant](#muse-family-assistant) · [Smart file inbox](#smart-file-inbox) · [Send cards from the Muse app](#send-cards-from-the-muse-app) · [Storage](#muse-storage) · [Upgrades and reconnection](#muse-upgrades-and-reconnection)
 - **Maintenance**: [Updates, backups and a new device](#updates-backups-and-a-new-device) · [Optional: Mac companion](#optional-mac-companion)
 
 ## What you need
@@ -111,11 +111,10 @@ Tap **设置** (Settings) at the bottom right of the home screen, or say "打开
   </picture>
 </p>
 
-Up to five screensaver styles are available, depending on which plugins are enabled.
+All four styles fit in one row in either orientation. With Photos disabled, the remaining three share that row. Older Muse and market screensavers fall back to the flip clock, keeping the existing switch, schedule and brightness settings.
 
 - **大时钟** (large clock) and **翻页时钟** (flip clock) default to the lowest visible brightness.
 - **电子相框** (photo frame) follows system brightness by default.
-- **[Muse 桌面](#muse-desktop-screensaver)** (Muse desktop): tasks and a family note
 - **纯黑** (pure black) displays a black picture with the backlight on.
 
 Go to **设置 → 显示** (Settings → Display) on the device or **设置 → 屏幕与声音** (Settings → Screen and sound) in the web admin. The screensaver and automatic screen-off each have their own switch, idle delay and optional schedule. With scheduling off, an enabled rule applies all day. Turning a rule off preserves your selections. Screensaver brightness can use the style default, follow the system or use a custom level.
@@ -401,21 +400,6 @@ One file up to 16 MiB per direct download. The screen needs a public HTTPS file 
 <summary>For developers</summary>
 
 Use `thinksmart.card` with `title`, `body` and `popup=true`. Optional `actions` accept one to three choices with `id`, `label` and `reply`. Popup choices only reply or dismiss. For a direct download, put the link only in `attachment_url`. Keep it out of the QR field `url` and all card text. Pass `attachment_bytes` and `attachment_sha256` when known. Set `attachment` to a new filename or omit it for auto-named photos. Omit both `location` and `revision` to use this screen’s default. For a file already saved with `thinksmart.storage`, supply only its relative `attachment` path with the original `location` and `revision`. Check `logged` for receipt and `popup_queued` for popup status. The permissions are `notify_card` to show a card, `storage_read` for attachments and `storage_write` to save files.
-
-</details>
-
-## Muse desktop screensaver
-
-Enable the Muse plugin and screensaver, then choose **设置 → 显示 → 屏保 → 屏保样式 → Muse 桌面** and tap **预览** (Preview). This optional style works on both screen sizes without a NAS. Choose a different style here to switch back.
-
-- **Time and tasks**: the clock and lake scene follow local time. The display shows available weather, the pinned or earliest task with up to three unfinished items, upcoming tasks, and one household note. Tap to exit, then edit lists in **Muse → 家庭助手**. Without tasks or a note, the clock takes center stage
-- **Let Muse manage it**: ask Muse on the phone to pin a checklist or “Leave a note on the Muse desktop for six hours saying dinner is at six.” A new note replaces the previous one. It holds up to 48 characters and stays for 24 hours unless you ask for 1 to 168 hours. To clear it, ask Muse to remove the desktop note
-- **Privacy and permissions**: only share content suitable for everyone near the screen. The display refreshes local data about once per minute while visible. Home read is required. Inbox counts require storage read and exclude file content. Posting a note also requires home write and card permissions. Notes do not wake the display. The panel follows the screensaver schedule and stays hidden while the screen is off. Disabling Muse falls back to the flip clock
-
-<details>
-<summary>For developers</summary>
-
-Use `thinksmart.family` with action `desk_note`, field `note` (up to 48 characters, empty to clear) and optional `hours` (1–168, default 24). Use `create` or `update` with `pinned=true` to pin a list.
 
 </details>
 

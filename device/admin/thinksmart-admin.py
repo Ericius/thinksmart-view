@@ -4030,12 +4030,6 @@ class Admin:
             style = sv_cfg['style']
             if style == 'photo' and not _photos_plugin_enabled():
                 style = 'flip'
-            elif style == 'muse' and _ts_plugins is not None:
-                try:
-                    if not _ts_plugins.is_plugin_enabled(style):
-                        style = 'flip'
-                except Exception:
-                    pass
             return {**sv_cfg, 'style': style}
         return {}
 

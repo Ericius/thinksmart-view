@@ -121,38 +121,19 @@ class PhoneCards(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rc, 0, data.get('error'))
         return data
 
-    async def test_muse_desktop(self):
+    async def test_retired_saver_commands_do_not_change_pinned_tasks(self):
         self.perms.update({'home_read', 'home_write', 'notify_card'})
-        desk = dict(action='desktop')
-        self.assertEqual((await self.runtime.handle(desk)).status, 403)
-        async def overview():
-            res = await self.runtime.handle(desk, screen=True)
-            self.assertEqual(res.status, 200, res.text)
-            return json.loads(res.text)
-        self.assertFalse((await overview())['tasks'])
-        req = dict(action='desk_note', note='晚饭等我回来', hours=2)
-        self.perms.discard('home_write')
-        self.assertEqual((await self.runtime.handle(req)).status, 403)
-        self.perms.add('home_write')
-        for bad in (dict(hours=0), dict(hours=True), dict(note='长'*49), dict(hours=169)):
-            self.assertEqual((await self.runtime.handle(req | bad)).status, 400)
-        code, result = await asyncio.to_thread(self.cmd._cmd_family, req)
-        self.assertEqual(code, 0, result)
-        self.assertEqual((await overview())['note'], req['note'])
         st = self.runtime.store
-        with st.db() as db:
-            st.put(db, 'desk_note', dict(text='已过期', expires=1))
-            st.put(db, 'receipts', [dict(state='pending', excerpt='私有文件')])
         st.change(dict(action='create', request_id='test-desktop-001', title='出门', pinned=True, items=['带伞']))
-        data = await overview()
-        self.assertFalse(data['note'])
-        self.assertEqual(data['tasks'][0]['todo'], ['带伞'])
-        self.assertEqual(data['pending'], 1)
-        self.assertNotIn('私有文件', str(data))
-        self.perms.discard('storage_read')
-        self.assertEqual((await overview())['pending'], 0)
-        self.perms.discard('home_read')
-        self.assertEqual((await self.runtime.handle(desk, screen=True)).status, 403)
+        before = st.tasks()
+        self.assertTrue(before)
+        for screen in (True, False):
+            for req in (dict(action='desktop'), dict(action='desk_note', note='出门', hours=2)):
+                res = await self.runtime.handle(req, screen=screen)
+                self.assertEqual(res.status, 400, res.text)
+        self.assertEqual(st.tasks(), before)
+        with st.db(write=False) as db:
+            self.assertFalse(st.get(db, 'desk_note', {}))
 
     @unittest.skipUnless(Image, 'requires Pillow')
     async def test_smart_notice_to_confirmed_checklist(self):

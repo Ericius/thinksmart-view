@@ -59,7 +59,7 @@ ALS_WAKE_COOL    = 4.0      # seconds after wake before ALS kicks in
 RENDER_RECHECK   = 2.0      # catch a renderer replaced while the screen is blank
 CLOCK_PULSE_SECONDS = 1.5   # brief quiet unpause at each minute boundary so the clock updates while blanked
 # Existing style brightness remains the default. Screen power belongs to the idle rule.
-SAVER_FIXED_MIN_STYLES = ("classic", "flip", "muse", "black")
+SAVER_FIXED_MIN_STYLES = ("classic", "flip", "black")
 SAVER_NIGHT_FROM, SAVER_NIGHT_TO = (23, 0), (6, 30)
 BLANK_PAINT_GRACE_SEC = 0.55
 SAVER_TOUCH_DEFER_SEC = 0.70
@@ -126,7 +126,7 @@ def write_screen_phase_state(phase, style=None, *, level="style", scheduled=Fals
                              idle_since=None, activity_seq=0):
     """Write lightweight tmpfs phase state so display readers know when classic/flip holds fixed 0% (MANUAL_MIN)."""
     global _LAST_PHASE_STATE
-    st_str = style if style in ("classic", "flip", "photo", "muse", "black") else ""
+    st_str = style if style in ("classic", "flip", "photo", "black") else ""
     fixed_min = phase == "saver" and level == "style" and st_str in SAVER_FIXED_MIN_STYLES
     payload = {"phase": phase, "style": st_str, "fixed_min": fixed_min}
     if phase == "saver" and preview:
@@ -1234,7 +1234,7 @@ def _run_loop(fds, preview=None):
             saver_after = new_sv_after
             saver_suspended = hint.get("saver_suspended") is True
             raw_sv_style = hint.get("saver_style")
-            styles = ("classic", "flip", "photo", "muse", "black")
+            styles = ("classic", "flip", "photo", "black")
             saver_style = raw_sv_style if raw_sv_style in styles else "flip"
             raw_sv_pstyle = hint.get("saver_preview_style")
             saver_preview_style = raw_sv_pstyle if raw_sv_pstyle in styles else ""

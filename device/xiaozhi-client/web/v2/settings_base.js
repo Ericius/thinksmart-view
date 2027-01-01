@@ -309,20 +309,12 @@ function svSetting() {
   return Object.assign({ enabled: true, minutes: 2, style: 'flip', scheduled:false, start:'06:30', end:'23:00', brightness_mode:'style', brightness:20 }, ui.status.screensaver || {}, svEdit);
 }
 let _lastSvSig = '';
-// 屏保样式总是两行：看得见几个就平分成两行。一行最多竖屏 4 个、横屏 6 个，再加样式才会有第三行，名字不会挤在一起
-function svStyleGrid() {
-  const box = $('svStyleSeg'), n = [...box.children].filter(b => !b.hidden).length, half = Math.max(2, Math.ceil(n / 2));
-  box.style.setProperty('--np', Math.min(half, 4));
-  box.style.setProperty('--nl', Math.min(half, 6));
-}
-svStyleGrid();
-const svPhotosOn = () => window.__tsPlugins?.photos !== false, svMuseOn = () => window.__tsPlugins?.muse !== false;
-// 存着的样式要是属于关掉的插件，实际用的是翻页时钟；高亮的那一格和「预览」都按这个来
-const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() && s.style === 'muse') || s.style === 'market' ? 'flip' : s.style);
+const svPhotosOn = () => window.__tsPlugins?.photos !== false;
+const svStyleNow = s => (['classic', 'flip', 'black'].includes(s.style) || (s.style === 'photo' && svPhotosOn())) ? s.style : 'flip';
 function renderScreensaver() {
   const s = svSetting();
-  const photosOn = svPhotosOn(), museOn = svMuseOn(), effStyle = svStyleNow(s);
-  const sig = JSON.stringify([s,effStyle,photosOn,museOn]);
+  const photosOn = svPhotosOn(), effStyle = svStyleNow(s);
+  const sig = JSON.stringify([s,effStyle,photosOn]);
   if (sig === _lastSvSig) return;
   _lastSvSig = sig;
   $('svSwitch').setAttribute('aria-checked', String(!!s.enabled));
@@ -340,10 +332,10 @@ function renderScreensaver() {
   }
   $('svLevelBar').hidden = s.brightness_mode !== 'custom';
   $('svLevel').disabled = !s.enabled;
-  $('svLightNote').textContent = s.brightness_mode === 'style' ? '时钟、Muse 和纯黑用最低亮度，相框跟随系统' :
+  $('svLightNote').textContent = s.brightness_mode === 'style' ? '时钟和纯黑用最低亮度，相框跟随系统' :
     s.brightness_mode === 'system' ? '与桌面保持一致' : '只在屏保期间使用，不改变桌面亮度';
   saverLevel(s.brightness);
-  const label = {classic:'大时钟',flip:'翻页时钟',black:'纯黑',muse:'Muse 桌面',photo:'电子相框'}[effStyle];
+  const label = {classic:'大时钟',flip:'翻页时钟',black:'纯黑',photo:'电子相框'}[effStyle];
   $('svNote').textContent = s.enabled ? idlePeriod(s) + ' · 空闲 '+s.minutes+' 分钟后显示'+label : '已关闭，保留样式和时间';
 }
 let svSaveQueue = null, svSaveProm = null;
@@ -1851,7 +1843,7 @@ return {
   open: openSettingsSheet, close: closeBaseSheets, renderStatusControls, renderVol, renderUpdate,
   renderBluetooth, renderAirplay, pollDisplayState, showSection,
   refreshBrightness() { if (brightEdit === null) renderBright(); },
-  refreshPlugins() { svStyleGrid(); _lastSvSig = ''; renderScreensaver(); },
+  refreshPlugins() { _lastSvSig = ''; renderScreensaver(); },
   resetAirplay() { airplayEtag = ''; },
   backWifi() { if ($('wJoin').classList.contains('on') && !wifi.busy) wifiList(); else closeWifi(); },
   busy() { return !!(svSaveProm || offSaveProm || brightPreviewBusy || wifi.busy || Object.keys(shellCalls).length); },

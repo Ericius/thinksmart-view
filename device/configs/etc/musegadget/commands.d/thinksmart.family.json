@@ -9,7 +9,7 @@
   "required": {
     "action": {
       "type": "string",
-      "description": "list, create, append, set, update (metadata), snooze, complete, cancel, restore, brief, last_report, search, source, refresh, desk_note (set or clear the public Muse screensaver message without waking the display). Use create/update with pinned=true for the desktop checklist. Ask before completing a whole list or cancelling it."
+      "description": "list, create, append, set, update (metadata), snooze, complete, cancel, restore, brief, last_report, search, source, refresh. Use create/update with pinned=true to pin a checklist. Ask before completing a whole list or cancelling it."
     }
   },
   "optional": {
@@ -72,14 +72,6 @@
     "tag": {
       "type": "string",
       "description": "Opaque file tag from search for source."
-    },
-    "note": {
-      "type": "string",
-      "description": "For desk_note only. One public line up to 48 characters. Pass an empty string to clear. Only publish what the user requested."
-    },
-    "hours": {
-      "type": "integer",
-      "description": "Lifetime of a desk_note, 1 to 168 hours. Default 24."
     },
     "page": {
       "type": "integer",

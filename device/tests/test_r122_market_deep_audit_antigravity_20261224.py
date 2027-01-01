@@ -461,7 +461,7 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
         self.assertIn('except asyncio.TimeoutError:', src)
         self.assertIn("raise ApiError('行情服务响应超时，请稍后重试', 504)", src)
         self.assertIn('(400, 403, 404, 409, 413, 500, 502, 503, 504)', src)
-        self.assertIn("elif style == 'muse' and _ts_plugins is not None:", src)
+        self.assertNotIn("elif style == 'muse' and _ts_plugins is not None:", src)
         self.assertIn("'arc': 'home/market.json'", src)
         self.assertIn("if spec.get('arc') == 'home/market.json' and isinstance(clean, dict):", src)
         self.assertIn("clean.pop('key', None)", src)
@@ -489,7 +489,7 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
 
         # 4. Muse hook handler + command JSON manifests
         hook_src = (ROOT / 'xiaozhi-client' / 'thinksmart_client' / 'muse_hook_handlers.py').read_text(encoding='utf-8')
-        self.assertIn("('flip', 'classic', 'photo', 'muse', 'black', 'wake', 'off')", hook_src)
+        self.assertIn("('flip', 'classic', 'photo', 'black', 'wake', 'off')", hook_src)
         self.assertNotIn("if saver == 'market'", hook_src)
         self.assertIn("saver in ('flip', 'classic', 'photo')", hook_src)
 
@@ -497,6 +497,7 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
         self.assertIn('market', json.dumps(nav_cmd, ensure_ascii=False))
         disp_cmd = json.loads((ROOT / 'configs' / 'etc' / 'musegadget' / 'commands.d' / 'thinksmart.device.display.json').read_text(encoding='utf-8'))
         self.assertNotIn('market', json.dumps(disp_cmd, ensure_ascii=False))
+        self.assertNotIn('"muse"', json.dumps(disp_cmd, ensure_ascii=False))
 
         # 6. Keep market navigation, remove screensaver iframe and rendering.
         ov_src = (ROOT / 'monitor' / 'web' / 'home_overlay.js').read_text(encoding='utf-8')
@@ -508,7 +509,7 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
         self.assertNotIn('saver', market)
         settings = (ROOT / 'xiaozhi-client' / 'web' / 'v2' / 'settings.html').read_text(encoding='utf-8')
         self.assertNotIn('data-sv-style="market"', settings)
-        self.assertIn('data-sv-style="muse"', settings)
+        self.assertNotIn('data-sv-style="muse"', settings)
 
         # 7. home/web/index.html overlay mutual exclusion, Escape, syncOverlayOpenCls, openMarket
         home_html = (ROOT / 'home' / 'web' / 'index.html').read_text(encoding='utf-8')

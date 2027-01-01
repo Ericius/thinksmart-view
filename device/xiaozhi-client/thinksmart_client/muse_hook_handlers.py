@@ -1938,10 +1938,8 @@ def register_hook_routes(
                 if not isinstance(body['screensaver'], str) or not body['screensaver'].strip():
                     raise ValueError('screensaver 必须是非空字符串')
                 saver = body['screensaver'].strip().lower()
-                if saver == 'muse' and str(getattr(client, 'screen_phase', '')).lower() == 'blank':
-                    raise ValueError('息屏期间不预览 Muse 桌面')
-                if saver not in ('flip', 'classic', 'photo', 'muse', 'black', 'wake', 'off'):
-                    raise ValueError('screensaver 必须是 flip / classic / photo / muse / black / wake')
+                if saver not in ('flip', 'classic', 'photo', 'black', 'wake', 'off'):
+                    raise ValueError('screensaver 必须是 flip / classic / photo / black / wake')
 
             if power is None and saver is None and theme is None and bri_level is None and bri_chg is None and auto_bri is None and vol_target is None and al_vol_target is None:
                 raise ValueError('请至少提供一项有效控制参数')

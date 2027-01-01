@@ -914,9 +914,9 @@ class TestBlankerScreensaver(unittest.TestCase):
             self.assertEqual(bl[0], m.BLANK_BRIGHTNESS)
 
     def test_11_per_style_saver_brightness_rules(self):
-        # 1) classic, flip & Muse are locked at 0% (MANUAL_MIN=1400) under both bright ALS auto and manual 80%,
+        # 1) classic and flip are locked at 0% (MANUAL_MIN=1400) under both bright ALS auto and manual 80%,
         #    never overwrite user_brightness with 1400, and auto screen-off (idle > 0) dims further to 10.
-        for clock_style in ('classic', 'flip', 'muse'):
+        for clock_style in ('classic', 'flip'):
             with tempfile.TemporaryDirectory(dir='/tmp') as td:
                 td_p = pathlib.Path(td)
                 m, bl = _isolated_blanker(td_p, init_bl=3556)
@@ -1204,7 +1204,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip'})
         defaults = dict(scheduled=False, start='06:30', end='23:00', brightness_mode='style', brightness=20)
-        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'muse', 'black'))
+        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'black'))
         s = dev_mod.normalize_screensaver(None, {'style': 'classic', 'minutes': 5, 'night_skip': False})
         self.assertEqual(s, {**defaults, 'enabled': True, 'minutes': 5, 'style': 'classic'})
         s_ph = dev_mod.normalize_screensaver(None, {'style': 'photo'})
@@ -1625,8 +1625,8 @@ class TestScreensaverFrontendInvariants(unittest.TestCase):
         self.assertIn('data-sv-style="black">纯黑</button>', v2_html)
         self.assertNotIn('svNightSwitch', v2_html + v2_js)
         self.assertIn('纯黑只显示黑色画面', v2_html)
-        self.assertIn('html.ts-portrait #svStyleSeg', v2_css)      # 样式按两行排（r118），横竖屏各有列数
-        self.assertIn('svStyleGrid()', v2_js)
+        self.assertIn('grid-auto-flow: column', v2_css)
+        self.assertNotIn('svStyleGrid()', v2_js)
         self.assertIn("'/api/screensaver'", v2_js)
         self.assertIn("'/api/screensaver/preview'", v2_js)
         self.assertIn('isSaverOrBlank()', v2_js)
