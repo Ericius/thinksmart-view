@@ -6176,6 +6176,7 @@ class QQMusicEngine:
                         selected_kept = True
                     cleaned_q.append(d)
                 self.queue = cleaned_q
+                self._fn_window = fnq.restore_cursor(self, data, load_config)
                 self._shuf = None
                 if self.queue:
                     self.index = min(kept_before, len(self.queue) - 1)
@@ -6283,6 +6284,7 @@ class QQMusicEngine:
                 data = {
                     'playing': playing,
                     **({'queue_only': True} if queue_only else {}),
+                    **fnq.save_cursor(self, playing or queue_only),
                     'index': self.index if playing or queue_only else 0,
                     'elapsed_base': round(self.elapsed_base, 1) if playing else 0.0,
                     'lyrics': list(self.lyrics[:300]) if playing else [],
@@ -12330,15 +12332,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         action = body.get('action')
         if not isinstance(action, str) or not action.strip():
             return web.json_response({'ok': False, 'error': '缺少控制指令'}, status=400)
-        sec_arg = body.get('seconds')
-        src_arg = body.get('source')
-        if src_arg is not None:
-            args = (action.strip(), body.get('index'), sec_arg, src_arg)
-        elif sec_arg is not None:
-            args = (action.strip(), body.get('index'), sec_arg)
-        else:
-            args = (action.strip(), body.get('index'))
-        res = await asyncio.get_running_loop().run_in_executor(ctrl_pool, engine.control, *args)
+        res = await fnq.control(engine, action, body, ctrl_pool, nas_io)
         return web.json_response(res)
 
     async def seek(req):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import hashlib
 import math
 import random
 import threading
@@ -20,6 +21,11 @@ _CHANGED = '飞牛曲库已变化，请重新打开全部歌曲'
 _RETRY = '暂时读不到下一批歌曲，请检查飞牛音乐后重试'
 
 
+def _account(sub):
+    # Never persist session tokens, the password or a password-derived fingerprint.
+    return hashlib.sha256(repr((sub.get('url'), sub.get('username'))).encode()).hexdigest()
+
+
 def _source(load):
     sub = ss._extract_sub_dict(load(), source='fnmusic')
     if not ss.is_subsonic_active(sub):
@@ -29,7 +35,8 @@ def _source(load):
 
 class Window:
     """A logical cursor, not an ever-growing playlist. Only retain the next window near EOF."""
-    def __init__(self, load, token, total, seed=None):
+    def __init__(self, load, token, total, account, seed=None):
+        self.account = account
         self.load, self.token, self.total, self.seed = load, token, total, seed
         self.count = math.ceil(total / lib.SIZE) if total else None
         self.width = 2 if seed is not None and self.count else 1
@@ -42,7 +49,7 @@ class Window:
             while math.gcd(self.count, self.stride) != 1:
                 self.stride = rng.randrange(1, self.count + 1)
         self.at = 0
-        self.ahead = None
+        self.ahead = self.revision = None
 
     def current(self, engine):
         return self.intent is engine._fn_intent and self.seq == engine._play_op_seq
@@ -87,7 +94,7 @@ class Window:
     def following(self, direction, ids):
         if direction > 0 and self.seed is not None and self.groups and self.at + 1 == self.groups:
             # Fresh order at the end of the library, without changing the current queue until EOF.
-            w = Window(self.load, self.token, self.total, random.getrandbits(60))
+            w = Window(self.load, self.token, self.total, self.account, random.getrandbits(60))
             pos, tracks = w.read(0, 1)
             if len(tracks) > 1 and tracks[0]['mid'] == ids[-1]:
                 tracks[0], tracks[1] = tracks[1], tracks[0]
@@ -95,27 +102,84 @@ class Window:
         pair = self.read(self.at + direction, direction, set(ids))
         return (*pair, None) if pair else None
 
+    def prefetched(self):
+        f = self.ahead
+        if f and (self.revision is not lib.revision() or f.cancelled() or f.done() and f.exception()):
+            self.ahead = None
+        return self.ahead
+
     def adjacent(self, direction, ids):
-        future = self.ahead
-        if direction > 0 and future and not (future.done() and future.exception()):
+        future = self.prefetched()
+        if direction > 0 and future:
+            stamp = self.revision
             try:
-                return future.result(timeout=5.2)
+                result = future.result(timeout=5.2)
             except Exception:
                 if self.ahead is future:
                     self.ahead = None
                 raise
+            if stamp is lib.revision():
+                return result
         return self.following(direction, ids)
 
 
-def _begin(engine, load, request):
+def save_cursor(engine, keep):
+    w = getattr(engine, '_fn_window', None)
+    if not keep or not w or not w.total:
+        return {}
+    return {'fn_cursor': {'at': w.at, 'total': w.total, 'seed': w.seed, 'account': w.account,
+                          'mode': engine.play_mode, 'first': engine.queue[0]['mid'],
+                          'last': engine.queue[-1]['mid']}}
+
+
+def restore_cursor(engine, data, load):
+    """Reattach a saved window locally. Opening the player must never scan the NAS."""
+    cur = data.get('fn_cursor')
+    q = engine.queue
+    if not isinstance(cur, dict) or not q:
+        return None
+    total, at, seed = cur.get('total'), cur.get('at'), cur.get('seed')
+    if type(total) is not int or not len(q) <= total < 2**31 or type(at) is not int:
+        return None
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**60):
+        return None
+    if not all(t.get('nas_source') == 'fnmusic' and t.get('is_subsonic') and
+               t.get('mid') == 'fn:' + str(t.get('subsonic_id') or '') for t in q):
+        return None
+    if cur.get('first') != q[0]['mid'] or cur.get('last') != q[-1]['mid']:
+        return None
+    try:
+        sub = _source(load)
+    except Exception:
+        return None
+    if cur.get('account') != _account(sub):
+        return None
+    w = Window(load, lib.scope(sub), total, cur['account'], seed)
+    if not 0 <= at < w.groups or len(q) > w.width * lib.SIZE:
+        return None
+    w.at = at
+    if cur.get('mode') == 'loop' and engine.play_mode in ('shuffle', 'single'):
+        engine._mode_before_radio, engine.play_mode = engine.play_mode, 'loop'
+    return w
+
+
+def _reserve(engine):
+    # Capture the action before it queues for a NAS worker. A later stop or voice
+    # command must win even if this job has not started yet.
+    seq = engine._play_op_seq
+    intent = engine._fn_intent = object()
+    return intent, seq
+
+
+def _begin(engine, load, request, reservation=None):
     if not isinstance(request, dict):
         raise ValueError('无效的播放请求')
     n, mid = request.get('page', 1), request.get('mid')
-    if type(n) is not int or not 1 <= n <= 21474837 or (mid is not None and not isinstance(mid, str)):
+    if type(n) is not int or not 1 <= n <= 21474837 or (mid is not None and (not isinstance(mid, str) or not mid)):
         raise ValueError('无效的歌曲页码')
-    with engine._lock:
-        intent = engine._fn_intent = object()
-        seq = engine._play_op_seq
+    intent, seq = reservation or _reserve(engine)
+    if intent is not engine._fn_intent or seq != engine._play_op_seq:
+        raise ValueError('播放请求已切换')
     sub = _source(load)
     token = lib.scope(sub)
     if request.get('scope') != token:
@@ -126,7 +190,8 @@ def _begin(engine, load, request):
     first, = lib.pages(sub, token, [n], time.monotonic() + 5)
     if first.total == 0:
         raise ValueError('飞牛曲库里还没有歌曲')
-    win = Window(load, token, first.total, random.getrandbits(60) if shuffle and not mid else None)
+    win = Window(load, token, first.total, _account(sub),
+                 random.getrandbits(60) if shuffle and not mid else None)
     win.intent, win.seq = intent, seq
     win.at, tracks = win.read(n - 1, 1)
     idx = next((i for i, t in enumerate(tracks) if t['mid'] == mid), -1) if mid else 0
@@ -140,17 +205,29 @@ async def play(engine, load, request, io, ctrl):
     from aiohttp import web
     loop = asyncio.get_running_loop()
     try:
-        win, tracks, idx = await loop.run_in_executor(io, _begin, engine, load, request)
+        win, tracks, idx = await loop.run_in_executor(io, _begin, engine, load, request, _reserve(engine))
+        if not win.current(engine):
+            raise ValueError('播放请求已切换')
         result = await loop.run_in_executor(ctrl, lambda: engine.play_tracks(
             tracks, idx, force_loop=True, fn_window=win))
     except ValueError as exc:
         msg = str(exc)
-        if msg not in (_CHANGED, '请先连接飞牛音乐', '飞牛曲库里还没有歌曲', '这几页没有可播放的歌曲，请检查曲库权限'):
+        if msg not in (_CHANGED, '播放请求已切换', '请先连接飞牛音乐', '飞牛曲库里还没有歌曲', '这几页没有可播放的歌曲，请检查曲库权限'):
             msg = _RETRY
         result = {'ok': False, 'error': msg}
     except Exception:
         result = {'ok': False, 'error': _RETRY}
     return web.json_response(result)
+
+
+async def control(engine, action, body, ctrl, io):
+    args = [action.strip(), body.get('index')]
+    if body.get('seconds') is not None or body.get('source') is not None:
+        args.append(body.get('seconds'))
+    if body.get('source') is not None:
+        args.append(body['source'])
+    pool = io if getattr(engine, '_fn_window', None) and args[0].lower() in _NEXT + _PREV else ctrl
+    return await asyncio.get_running_loop().run_in_executor(pool, engine.control, *args)
 
 
 def _remaining(engine, direction):
@@ -163,11 +240,12 @@ def _remaining(engine, direction):
 
 def warm_locked(engine):
     w = getattr(engine, '_fn_window', None)
-    if not w or (w.groups == 1 and w.seed is None) or w.ahead or engine.play_mode == 'single' or _remaining(engine, 1) > 2:
+    if not w or (w.groups == 1 and w.seed is None) or w.prefetched() or engine.play_mode == 'single' or _remaining(engine, 1) > 2:
         return
     if _slot.acquire(False):
         try:
             ids = [t['mid'] for t in engine.queue]
+            w.revision = lib.revision()
             w.ahead = _prefetch.submit(w.following, 1, ids)
             w.ahead.add_done_callback(lambda _: _slot.release())
         except RuntimeError:

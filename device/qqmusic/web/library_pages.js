@@ -1,7 +1,7 @@
 /* 飞牛完整曲库只保留当前页。播放交给设备续接，不依赖音乐页常驻。 */
-const FN_ALL = 'fnmusic:all';
+const FN_ALL = 'fnmusic:all', libById = id => document.getElementById(id);
 function fnPager() {
-  let bar = document.getElementById('fnPages');
+  let bar = libById('fnPages');
   if (!bar) {
     bar = document.createElement('nav');
     bar.id = 'fnPages';
@@ -10,7 +10,7 @@ function fnPager() {
       <input type="range" min="1" step="1" aria-label="选择歌曲页">
       <span></span>
       <button type="button" class="btn-ghost">下一页</button>`;
-    document.getElementById('libContentBox').before(bar);
+    libById('libContentBox').before(bar);
     const [prev, range, counter, next] = bar.children;
     const change = page => readFnPage(page, libTracks.fnPage);
     range.oninput = () => { counter.textContent = range.value + ' / ' + range.max; };
@@ -21,10 +21,7 @@ function fnPager() {
   return bar;
 }
 
-function hideFnPager() {
-  const bar = document.getElementById('fnPages');
-  if (bar) bar.hidden = true;
-}
+function hideFnPager() { const el = libById('fnPages'); if (el) el.hidden = true; }
 
 function setFnPager(meta, busy) {
   const bar = fnPager(), [prev, range, counter, next] = bar.children;
@@ -47,14 +44,12 @@ async function fnPageTracks(page) {
   return tracks;
 }
 
-function fnPageLabel({total, page}) {
-  return Number.isInteger(total) ? '曲库共 ' + total + ' 首' : '第 ' + page + ' 页';
-}
+const fnPageLabel = ({total, page}) => total == null ? '第 ' + page + ' 页' : '曲库共 ' + total + ' 首';
 
 async function readFnPage(page, previous) {
-  const seq = ++libReqSeq, sig = lastSubSig, box = document.getElementById('libContentBox');
+  const seq = ++libReqSeq, sig = lastSubSig, box = libById('libContentBox');
   const here = () => seq === libReqSeq && sig === lastSubSig && libNasNow() === 'fnmusic' && libNasViewBySrc.fnmusic === FN_ALL;
-  const sub = document.getElementById('libSub');
+  const sub = libById('libSub');
   if (previous) {
     setFnPager(previous, true);
     sub.textContent = '正在读第 ' + page + ' 页…';
@@ -70,7 +65,7 @@ async function readFnPage(page, previous) {
     libTracks = tracks;
     sub.textContent = fnPageLabel(tracks.fnPage);
     setFnPager(tracks.fnPage, false);
-    box.scrollTop = 0;
+    if (page !== previous?.page) box.scrollTop = 0;
     renderSongRows(tracks, 'libContentBox', 'libTracks', false,
       tracks.fnPage.total === 0 ? '曲库里还没有歌曲' : '本页没有可播放的歌曲');
   } catch (e) {
@@ -91,14 +86,12 @@ function updateQueueCount(st) {
   const n = st.queue_len || 0, key = st.fn_scope ? 'all-' + n : n;
   if (lastQCount === key) return;
   lastQCount = key;
-  document.getElementById('qCount').textContent = n || '';
-  document.getElementById('queueSub').textContent = !n ? '' : st.fn_scope ? `本批 ${n} 首 · 自动续播` : `${n} 首，点哪首放哪首`;
+  libById('qCount').textContent = n || '';
+  libById('queueSub').textContent = !n ? '' : st.fn_scope ? `本批 ${n} 首 · 自动续播` : `${n} 首，点哪首放哪首`;
 }
 
 function shuffleWholeLibrary(scope) {
-  const songs = [];
-  songs.fnPage = {scope, page: 1};
-  return playCurrentList(songs, null, 'lib:' + FN_ALL, true);
+  return playCurrentList({fnPage: {scope, page: 1}}, null, 'lib:' + FN_ALL, true);
 }
 
 function playLibrary(shuffle) {
@@ -108,9 +101,8 @@ function playLibrary(shuffle) {
 
 function fnPlayRequest(list, idx, shuffle) {
   const {scope, page} = list.fnPage;
-  return {fn_library: {scope, page, mid: list[idx]?.mid, shuffle: !!shuffle}};
+  return {fn_library: {scope, page, mid: list[idx]?.mid, shuffle}};
 }
-
 
 function packPlayTracks(list, idx) {
   let sub = list, outIdx = Math.max(0, Math.min(idx | 0, list.length - 1));
@@ -128,35 +120,37 @@ async function selectLibNasView(viewId, btnEl, force = false) {
   libNasViewBySrc[src] = key;
   if (!libNasNow()) return;
   hideFnPager();
+  const refresh = libById('btnLibRefresh');
+  refresh.hidden = !random;
+  refresh.disabled = false;
+  libById('btnLibShuffle').hidden = random;
   if (key === FN_ALL) {
     srcOpen('library', { name: '全部歌曲', sub: '读取中…', art: SRC_ART.all() });
-    document.getElementById('btnLibRefresh').hidden = true;
-    document.getElementById('btnLibShuffle').hidden = false;
-    return readFnPage(!force && libTracks.fnPage ? libTracks.fnPage.page : 1);
+    const prev = force !== true && libTracks.fnPage;
+    return readFnPage(prev?.page || 1, prev);
   }
   const reqSeq = ++libReqSeq, name = nasNameOf(src);
   const al = subAlbumsCacheBySrc[src].list.find(a => a.pl_id === key), sp = (myNasPlaylists[src] || []).find(x => x.id === key);
   let title = random ? '随便听听' : star ? '我喜欢' : al ? al.name : sp ? cleanName(sp.name) : name;
   if (title.startsWith(name + ' · ')) title = title.slice(name.length + 3);
   const by = al ? [al.artist, al.year].filter(Boolean).join(' · ') : '', sub = (n, total) => [by, random && src === 'fnmusic' && total ? `随机 ${n} / 共 ${total} 首` : `${n} 首`].filter(Boolean).join(' · ');
-  const n0 = al ? al.song_count : sp && !random ? sp.count : null, subEl = document.getElementById('libSub');
-  srcOpen('library', { name: title, sub: n0 ? sub(n0) : by || '读取中…', art: random ? SRC_ART.dice() : star ? SRC_ART.heart() : '', cover: (al || sp || {}).cover });
-  document.getElementById('btnLibRefresh').hidden = !random;
-  document.getElementById('btnLibShuffle').hidden = random;
-  const box = document.getElementById('libContentBox'), cached = !force ? plTracksCache.get(key) : null;
+  const n0 = al?.song_count ?? (!random && sp?.count), subEl = libById('libSub');
+  srcOpen('library', { name: title, sub: n0 ? sub(n0) : by || '读取中…', art: random ? SRC_ART.dice() : star ? SRC_ART.heart() : '', cover: (al || sp)?.cover });
+  const box = libById('libContentBox'), cached = (!force || force === 'batch') && plTracksCache.get(key);
   const here = () => reqSeq === libReqSeq && libNasNow() === src && libNasViewBySrc[src] === key;
   if (cached) {
     libTracks = cached.tracks;
     subEl.textContent = sub(libTracks.length, cached.total);
     renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
-    if (monoNow() - cached.at <= 180000) return;
+    if (!force && monoNow() - cached.at <= 180000) return;
   } else if (force !== 'keep' || !box.firstChild) {
     libTracks = [];
     setListEmpty(box, `<div class="list-empty">正在读取${esc(name)}…</div>`);
   }
+  refresh.disabled = key === 'fnmusic:random';
   try {
     const res = await api('/api/music/playlist/tracks', { id: key }, 12000);
-    if (res && res.ok === false) throw new Error(res.error || '');
+    if (res?.ok === false) throw new Error(res.error || '');
     const tracks = res.tracks || [], nextSig = tracksSig(tracks);
     if (!here()) return;
     plTracksCache.set(key, { tracks, total: res.total, sig: nextSig, at: monoNow() });
@@ -165,7 +159,11 @@ async function selectLibNasView(viewId, btnEl, force = false) {
     subEl.textContent = sub(tracks.length, res.total);
     if (!cached || nextSig !== cached.sig || !box.querySelector('.song-row')) renderSongRows(libTracks, 'libContentBox', 'libTracks', false);
   } catch (e) {
-    if (!cached && here() && (force !== 'keep' || !box.querySelector('.song-row'))) setListEmpty(box, `<div class="list-empty">${esc(nasErrText(e, name))}</div>`);
+    if (!here()) return;
+    if (cached && force === 'batch') favHud(nasErrText(e, name), false);
+    if (!cached && (force !== 'keep' || !box.querySelector('.song-row'))) setListEmpty(box, `<div class="list-empty">${esc(nasErrText(e, name))}</div>`);
+  } finally {
+    if (here()) refresh.disabled = false;
   }
 }
 SRC_ACT.lib = { open: id => selectLibNasView(id, null, /:random$/.test(id)), play: (id, el) => srcPlay(el, 'lib:' + id, () => id === FN_ALL ? fnPageTracks(1) : plTracksOf(id)) };

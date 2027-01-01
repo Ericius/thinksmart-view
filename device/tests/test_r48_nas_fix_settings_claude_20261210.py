@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -310,8 +311,12 @@ class Pages(unittest.TestCase):
             r = subprocess.run(['/usr/bin/python3', '-c', run], input=code + '\nJSON.stringify(' + expr + ')', capture_output=True, text=True, timeout=20)
         except OSError:
             r = None
-        if r is None or r.returncode:
-            self.skipTest('no JavaScriptCore here')
+        if r is None or (r.returncode and ('No module named' in r.stderr or 'not available' in r.stderr)):
+            if not shutil.which('node'):
+                self.skipTest('no JavaScriptCore or Node here')
+            r = subprocess.run(['node', '-e', code + '\nconsole.log(JSON.stringify(' + expr + '))'],
+                               capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(r.stdout.startswith('ERR '), r.stdout)
         return json.loads(r.stdout)
 
@@ -329,8 +334,12 @@ class Pages(unittest.TestCase):
 
     def test_pages_open_each_other_at_the_right_source(self):
         s, app, qq = (V2 / 'settings.js').read_text('utf-8'), (V2 / 'app.js').read_text('utf-8'), music_page(QQ_HTML)
-        self.assertIn("'ts-settings-part'", app)
-        self.assertIn("addEventListener('ts-settings-part'", s)
+        self.assertIn("script('settings_base.js')", app)
+        self.assertIn("script('settings.js')", app)
+        base = (V2 / 'settings_base.js').read_text('utf-8')
+        self.assertIn("window.dispatchEvent(new CustomEvent('ts-settings-part'", base)
+        self.assertIn("listen(window, 'ts-settings-part'", s)
+        self.assertIn("section === 'music' && nasDrafts[part]) openNasForm(part)", s)
         self.assertIn('`${section}:${nasSource}`', qq)
         self.assertIn("'openLib-' + src", s)
         self.assertIn('/^openLib(?:-|$)/', qq)

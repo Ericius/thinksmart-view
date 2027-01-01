@@ -42,6 +42,10 @@ class Tracks(list):
         self.info = info
 
 
+def revision():
+    return _epoch
+
+
 def clear():
     with _lock:
         _sources.clear()
@@ -104,7 +108,7 @@ def _load(sub, token, n, size, timeout):
     return Page(n, tuple(rows), total, more, token)
 
 
-def _fetch(sub, token, n, size, timeout):
+def _fetch(sub, token, n, size, timeout, optional=False):
     key = token, n, size
     with _lock:
         hit = _cache.get(key)
@@ -116,7 +120,8 @@ def _fetch(sub, token, n, size, timeout):
         job_key = (_epoch, key)
         if job_key in _pending:
             return _pending[job_key]
-        if len(_pending) >= MAX_JOBS:
+        # Even rapid "换一批" requests leave room for both halves of a playback window.
+        if len(_pending) >= MAX_JOBS - (2 if optional else 0):
             raise RuntimeError('曲库正在读取，请稍后重试')
         f = _pool.submit(_load, sub.copy(), token, n, size, timeout)
         _pending[job_key] = f
@@ -142,12 +147,12 @@ def pages(sub, token, numbers, deadline, *, size=SIZE, partial=False):
     jobs = []
     for n in numbers:
         left = deadline - time.monotonic()
-        if not 1 <= n <= 1 + (2**31 - 1) // SIZE:
+        if not 1 <= n <= 1 + (2**31 - 2) // size:
             raise ValueError('歌曲页码无效')
         if left <= 0:
             break
         try:
-            jobs.append(_fetch(sub, token, n, size, left))
+            jobs.append(_fetch(sub, token, n, size, left, optional=partial))
         except RuntimeError:
             if not partial:
                 raise
@@ -180,43 +185,71 @@ def _take(pool, count, old):
     return take
 
 
+@dataclass(frozen=True)
+class Recent:
+    total: int
+    ids: frozenset
+    pages: tuple = ()
+    tail_count: int = 0
+
+
+def _spread(full, count, avoid):
+    # Draw from a range with at most three holes, never build a page index for a library.
+    skip = sorted(avoid) if full - len(avoid) >= count else []
+    result = random.sample(range(1, full - len(skip) + 1), count)
+    for hole in skip:
+        result = [n + int(n >= hole) for n in result]
+    return result
+
+
 def sample(sub, timeout):
     token = scope(sub)
     end = time.monotonic() + timeout
     first, = pages(sub, token, [1], end)
     total = first.total or len(first.rows)
-    size = 40 if total > 3 * SIZE else SIZE
-    full, tail = divmod(total, size)
-    # Draw how many slots belong to the short last page before choosing full pages.
-    # The cost stays constant even for millions of tracks.
-    tail_slots = (sum(i >= full * size for i in random.sample(range(total), min(total, BATCH)))
-                  if tail else 0)
-    count = min(full, 3 - int(bool(tail_slots)))
-    selected = random.sample(range(1, full + 1), count)
-    if tail_slots:
-        selected.append(full + 1)
-    if not selected:
-        selected = [1]
-    needed = [n for n in selected if n != 1 or size != SIZE]
-    # Voice has its own deadline. Never spend several serial timeouts on optional pages.
-    extra = pages(sub, token, needed, min(end, time.monotonic() + 0.48), size=size, partial=True)
-    got = {1: first} if size == SIZE else {}
-    got.update((p.number, p) for p in extra if p.total == first.total)
-    short = got[full + 1].rows if tail and full + 1 in got else ()
-    pool = unique(t for n in selected if n <= full and n in got for t in got[n].rows)
     with _lock:
-        old = _previous.get(token, ())
-    chosen = _take(short, tail_slots, old)
-    ids = {t['mid'] for t in chosen}
-    chosen.extend(_take([t for t in pool if t['mid'] not in ids], BATCH - len(chosen), old))
-    if len(chosen) < BATCH:
-        ids.update(t['mid'] for t in chosen)
-        rest = unique(t for p in (*got.values(), first) for t in p.rows if t['mid'] not in ids)
-        chosen.extend(_take(rest, BATCH - len(chosen), old))
+        last = _previous.get(token)
+    if not last or last.total != total:
+        last = Recent(total, frozenset())
+    # For a small library sample the accessible songs together. This includes short
+    # final pages, and leaves the previous batch out whenever 80 fresh songs exist.
+    small = total <= 3 * SIZE
+    size = SIZE if small else 40
+    full, tail = divmod(total, size)
+    quota = 0
+    if small:
+        needed = list(range(2, full + bool(tail) + 1))
+    else:
+        # The tail gets its share of the remaining population, not a whole page's
+        # share. Make up misses from full pages without contacting any more hosts.
+        if tail:
+            quota = sum(i < tail - last.tail_count
+                        for i in random.sample(range(total - len(last.ids)), BATCH))
+        needed = _spread(full, 3 - int(bool(quota)), last.pages)
+        if quota:
+            needed.append(full + 1)
+    extra = pages(sub, token, needed, min(end, time.monotonic() + 0.48), size=size, partial=True)
+    got = [p for p in extra if p.total == first.total]
+    short = ()
+    if small:
+        got.insert(0, first)
+    elif quota and got and got[-1].number == full + 1:
+        short = got.pop().rows
+    chosen = _take(short, quota, last.ids)
+    tail_ids = {t['mid'] for t in chosen}
+    pool = unique(t for p in got for t in p.rows if t['mid'] not in tail_ids)
+    chosen.extend(_take(pool, BATCH - len(chosen), last.ids))
+    if len(chosen) < BATCH and not small:
+        ids = {t['mid'] for t in chosen}
+        rest = unique(t for rows in (short, first.rows) for t in rows if t['mid'] not in ids)
+        chosen.extend(_take(rest, BATCH - len(chosen), last.ids))
     if not chosen and needed and not extra:
         raise RuntimeError('暂时无法读取更多歌曲，请重试')
     random.shuffle(chosen)
+    ids = frozenset(t['mid'] for t in chosen)
+    recent = Recent(total, ids, tuple(p.number for p in got) if not small else (),
+                    sum(t['mid'] in ids for t in short))
     with _lock:
         if token in _sources.values():
-            _previous[token] = {t['mid'] for t in chosen}
+            _previous[token] = recent
     return Tracks(chosen, total=first.total)

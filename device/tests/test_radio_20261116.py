@@ -11,7 +11,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, '/usr/local/bin')
+DEV = pathlib.Path(__file__).resolve().parents[1]
+REPO = (DEV / 'qqmusic/thinksmart-qqmusic.py').is_file()
+WEB = DEV / 'qqmusic/web' if REPO else pathlib.Path('/usr/local/share/thinksmart-qqmusic')
+sys.path.insert(0, str(DEV / 'system/bin') if REPO else '/usr/local/bin')
 
 from aiohttp.test_utils import AioHTTPTestCase
 
@@ -30,9 +33,9 @@ def _load_mod(name: str, path: str):
     return mod
 
 
-qm_mod = _load_mod('ts_qm_radio_test', '/usr/local/bin/thinksmart-qqmusic.py')
-home_mod = _load_mod('ts_home_radio_test', '/usr/local/bin/thinksmart-home.py')
-sc_mod = _load_mod('ts_sc_radio_test', '/usr/local/lib/thinksmart-aec-bridge/sitecustomize.py')
+qm_mod = _load_mod('ts_qm_radio_test', DEV / 'qqmusic/thinksmart-qqmusic.py' if REPO else '/usr/local/bin/thinksmart-qqmusic.py')
+home_mod = _load_mod('ts_home_radio_test', DEV / 'home/thinksmart-home.py' if REPO else '/usr/local/bin/thinksmart-home.py')
+sc_mod = _load_mod('ts_sc_radio_test', DEV / 'xiaozhi-client/thinksmart_client/bridge.py' if REPO else '/usr/local/lib/thinksmart-aec-bridge/sitecustomize.py')
 
 
 class TestRadioCatalogHygieneAndVoice(unittest.TestCase):
@@ -262,7 +265,7 @@ class TestRadioHttpResumeClearAndLoopGuardSilent(AioHTTPTestCase):
 
 class TestRadioStaticUiAndTypographyInvariants(unittest.TestCase):
     def test_ui_r3_features_and_integer_px_typography(self):
-        qm_ui = music_page('/usr/local/share/thinksmart-qqmusic/index.html')
+        qm_ui = music_page(WEB / 'index.html')
         for tok in (
             'id="tabBtnRadio"', 'id="viewRadio"', 'id="radioGrid"', 'id="radioEpList"',
             'id="repBtnSort"', 'id="radioQualSeg"',
@@ -281,16 +284,22 @@ class TestRadioStaticUiAndTypographyInvariants(unittest.TestCase):
         frac_px = re.findall(r'\d+\.\d+px', r3_css)
         self.assertEqual(frac_px, [], f'Fractional px in R3 CSS: {frac_px}')
 
-        home_ui = pathlib.Path('/usr/local/share/thinksmart-home/index.html').read_text('utf-8')
+        home_ui = (DEV / 'home/web/index.html' if REPO else pathlib.Path('/usr/local/share/thinksmart-home/index.html')).read_text('utf-8')
         self.assertIn('!t.is_live', home_ui)
         self.assertIn("subCmd: isRadioNow ? 'openRadio' : ''", home_ui)
 
-        kiosk_ov = pathlib.Path('/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js').read_text('utf-8')
+        kiosk_ov = (WEB / 'kiosk_overlay.js').read_text('utf-8')
         self.assertIn('openRadio', kiosk_ov)
 
         play_tool = next(t for t in sc_mod.MUSIC_TOOLS if t['name'] == 'self.music.play')
-        self.assertIn('天津相声广播', play_tool['description'])
-        self.assertIn('呼市交通广播', play_tool['description'])
+        # Station examples live in the voice resolver. The model only needs the
+        # service type and query schema, not individual names in every request.
+        self.assertIn('广播电台', play_tool['description'])
+        self.assertIn('NAS', play_tool['description'])
+        self.assertIn('query', play_tool['inputSchema']['required'])
+        for title in ('天津相声广播', '呼市交通广播'):
+            key = qm_mod.match_radio_voice_query('播放' + title, title)
+            self.assertEqual(qm_mod.RADIO_BY_ID[key]['title'], title)
 
 
 if __name__ == '__main__':

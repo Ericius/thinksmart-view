@@ -1,6 +1,7 @@
 """Offline fnOS library regression. No account, network stream, audio output or persistent prefs."""
 from __future__ import annotations
 import importlib.util
+import json
 import os
 from pathlib import Path
 import random
@@ -98,6 +99,55 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.calls, [(1, 100), (1, 100)])
         self.assertEqual(self.get('all'), current)
         self.assertEqual(len(self.calls), 2)
+
+    def test_adjacent_random_batches(self):
+        for count in (95, 160, 213, 300, 301, 321, 401, 999, 100003):
+            fn.clear_caches()
+            self.total = count
+            last = set()
+            for _ in range(30):
+                batch = {t['mid'] for t in self.get('random')}
+                self.assertEqual(len(batch), 80)
+                if last:
+                    self.assertEqual(len(batch & last), max(0, 160 - count), count)
+                last = batch
+
+    def test_very_large_library_tail_remains_fair(self):
+        self.total = 321
+        hits = 0
+        for _ in range(480):
+            hits += any(t['mid'] == 'fn:321' for t in self.get('random'))
+        self.assertLess(abs(hits / 480 - 80 / 321), .055)
+        self.total = 2**31 - 1
+        fn.clear_caches()
+        self.calls.clear()
+        for _ in range(20):
+            self.assertEqual(len(self.get('random')), 80)
+        self.assertTrue(any(n * size > 10**9 for n, size in self.calls))
+        self.assertLessEqual(len(self.calls), 61)
+        self.assertLessEqual(len(lib._cache), 6)
+
+    def test_deadline_falls_back_to_usable_first_page(self):
+        def stalled(sub, method, path, params, **kw):
+            if params['size'] == 40:
+                self.resume.wait(2)
+            return self.fetch(sub, method, path, params, **kw)
+
+        self.total = 100000
+        self.get('all')
+        with patch.object(fn, '_api', stalled):
+            try:
+                started = time.monotonic()
+                rows = lib.sample(self.sub, .055)
+                self.assertLess(time.monotonic() - started, .6)
+                self.assertEqual(len({x['mid'] for x in rows}), 80)
+                self.assertTrue(all(int(x['subsonic_id']) <= 100 for x in rows))
+                with lib._lock:
+                    jobs = list(lib._pending.values())
+            finally:
+                self.resume.set()
+        for job in jobs:
+            job.result(2)
 
     def test_distribution(self):
         tail = 0
@@ -253,6 +303,54 @@ class PlaybackTests(unittest.TestCase):
         self.eof()
         self.assertTrue(self.e.paused)
         self.assertEqual(201, self.number())
+
+    def test_refresh_invalidates_warmed_page_and_retries(self):
+        self.begin(100)
+        fq.warm_locked(self.e)
+        self.e._fn_window.ahead.result(2)
+        self.missing.add(101)
+        fn.get_playlists(self.sub, force=True)
+        self.eof()
+        self.assertEqual(102, self.number())
+        self.assertEqual(self.calls.count((2, 100)), 2)
+
+    def test_restore_keeps_order_and_never_fetches_at_startup(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(
+                self.m, 'SESSION_PATH', Path(d)/'session.json'), patch.object(
+                self.m, 'load_config', lambda: {'fnmusic': self.sub}):
+            for shuffle in (False, True):
+                self.total = 630
+                fn.clear_caches()
+                self.begin(shuffle=shuffle)
+                w = self.e._fn_window
+                self.e.index = len(self.e.queue) - 1
+                expected = w.following(1, [x['mid'] for x in self.e.queue])[1][0]['mid']
+                self.e._save_session_locked()
+                data = json.loads(self.m.SESSION_PATH.read_text())
+                self.assertNotIn('offline', str(data['fn_cursor']))
+                self.assertNotIn(w.token, str(data))
+                fn.clear_caches()
+                self.calls.clear()
+                self.e._load_session()
+                self.assertTrue(self.e.paused)
+                self.assertEqual(self.calls, [])
+                self.e.paused = False
+                self.eof()
+                self.assertEqual(self.e.current_track()['mid'], expected)
+                data['fn_cursor']['at'] = -1
+                self.assertIsNone(fq.restore_cursor(self.e, data, self.m.load_config))
+                other = lambda: {'fnmusic': dict(self.sub, username='someone-else')}
+                self.e._save_session_locked()
+                self.assertIsNone(fq.restore_cursor(self.e, json.loads(self.m.SESSION_PATH.read_text()), other))
+
+    def test_backlogged_play_cannot_override_voice(self):
+        req = {'scope': lib.scope(self.sub)}
+        reservation = fq._reserve(self.e)
+        self.e.play_tracks([{'mid': 'new', 'title': 'new'}])
+        with self.assertRaises(ValueError):
+            fq._begin(self.e, lambda: {'fnmusic': self.sub}, req, reservation)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.e.current_track()['mid'], 'new')
 
     def test_slow_page_never_overrides_a_new_queue(self):
         self.begin(100)

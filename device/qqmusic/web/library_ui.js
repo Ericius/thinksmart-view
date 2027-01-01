@@ -280,11 +280,10 @@ function refreshLibraryView() {
   loadLibrary(true);
   if (NAS_SOURCE_ORDER.some(s => myNasSources[s] && myNasSources[s].active)) loadLibrary(true);
 }
-function reloadLibList() {      // 随便听听：换一批
-  const src = libNasNow();
-  if (!src || !libNasViewBySrc[src]) return;
-  plTracksCache.delete(libNasViewBySrc[src]);
-  selectLibNasView(libNasViewBySrc[src], null, true);
+function reloadLibList() {
+  const key = libNasViewBySrc[libNasNow()];
+  if (key !== 'fnmusic:random') plTracksCache.delete(key);
+  if (key) selectLibNasView(key, null, key === 'fnmusic:random' ? 'batch' : true);
 }
 
 /* ---------- 读曲库 ---------- */
