@@ -19,6 +19,10 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_NODES = 500
 OFFLINE = 300
 RECHECK = 60
+POLL = 20
+RETRY = 2
+MAX_RETRY = 60
+UNSUPPORTED = 120
 IDLE = 600
 LIVE = 18
 ID = re.compile(r'[A-Za-z0-9_.:-]{1,64}')
@@ -200,7 +204,7 @@ def _traffic(row, sid):
     if not 0 < limit <= 1e19:
         return None
     return dict(server_id=sid, source='cf', available=True, complete=True,
-                reset_day=int(_num(row.get('reset_day'), 1, 31)) or 1,
+                reset_day=int(_num(row.get('reset_day'), 1, 31)),
                 used_bytes=used, limit_bytes=limit, remaining_bytes=max(0, limit-used))
 
 
@@ -292,6 +296,21 @@ class Board:
         self.rows = incoming
         self.rev += 1
         self.push(doc.get('latestReportUpdates'), replay=True)
+        # HTTP-only sites may not send any replay samples. Don't invent rates
+        # by repeating a value every time the screen polls its local cache.
+        for uid, row in self.rows.items():
+            if 0 < row['seen'] <= time.time()+10:
+                self._rate(uid, row['seen'], row, rest=True)
+
+    def _rate(self, uid, stamp, data, rest=False):
+        if 'net_in_speed' not in data or 'net_out_speed' not in data:
+            return
+        history = self.speed.setdefault(uid, deque(maxlen=60))
+        if history and (stamp <= history[-1][0] or (rest and stamp-history[-1][0] < 1)):
+            return
+        while history and stamp-history[0][0] > 120:
+            history.popleft()
+        history.append((stamp, [int(_num(data[k])) for k in ('net_out_speed', 'net_in_speed')]))
 
     def push(self, updates, replay=False):
         if not isinstance(updates, list):
@@ -305,7 +324,6 @@ class Board:
                 continue
             # The REST aggregate normally includes the last sample already. Keep
             # earlier rates for the sparkline without rolling back current data.
-            history = self.speed.setdefault(uid, deque(maxlen=60))
             for sample in samples[-300:]:
                 if not isinstance(sample, dict) or not isinstance(sample.get('data'), dict):
                     continue
@@ -321,13 +339,15 @@ class Board:
                     self.rev += 1
                     break
                 if stamp > row['seen'] or row['seen'] > time.time()+10:
-                    row.update(_clean(data, FIELDS))
+                    fields = _clean(data, FIELDS)
+                    if not fields:
+                        continue
+                    row.update(fields)
                     row['seen'] = stamp
                     self.rev += 1
                 elif not replay or not _visible(data):
                     continue
-                if (not history or stamp > history[-1][0]) and 'net_in_speed' in data and 'net_out_speed' in data:
-                    history.append((stamp, [int(_num(data[k])) for k in ('net_out_speed', 'net_in_speed')]))
+                self._rate(uid, stamp, data)
 
     def snapshot(self, connected, age, received, error=''):
         # An idle cache cannot by itself prove an outage.
@@ -354,7 +374,7 @@ class Board:
                     self.events.appendleft(dict(id=sid, name=node['name'], type='recovered', at=now,
                                                 offline_at=was, duration_s=max(1, round(now-was)), approx=True))
             if self.speed.get(uid) and node['alive']:
-                speeds[key] = [v for _, v in self.speed[uid]]
+                speeds[key] = [v for stamp, v in self.speed[uid] if now-stamp <= 120]
             if _enabled(self.flags, 'show_tf'):
                 quota = _traffic(row, sid)
                 if quota:
@@ -395,7 +415,7 @@ class Feed:
         self.ready = asyncio.Event()
         self.wake = asyncio.Event()
         self.received = self.updated = None
-        self.until = 0.
+        self.until = self._last_push = 0.
         self.streaming = False
         self.id = str(time.monotonic_ns())
         self.memo = self.memo_key = None
@@ -420,7 +440,7 @@ class Feed:
     def snapshot(self):
         age = self.age()
         fresh = age is not None and age <= (RECHECK+15 if self.active() else IDLE+15) and not self.error
-        key = (self.board.rev, self.received, int(time.monotonic()//5), fresh, self.error, self.streaming)
+        key = (self.board.rev, self.received, fresh, self.error, self.streaming)
         if key != self.memo_key:
             snap = self.board.snapshot(fresh, age, self.received, self.error)
             snap.update(cf_feed=self.id, cf_live=self.streaming, cf_rev=self.board.rev)
@@ -431,7 +451,7 @@ class Feed:
         first = not self.active()
         self.until = max(self.until, time.monotonic() + (LIVE if lease is None else min(LIVE, lease)))
         if first:
-            if self.cfg and (self.age() is None or self.age() > 20):
+            if self.cfg and (self.age() is None or self.age() >= POLL):
                 self.ready.clear()
             self.wake.set()
         if not self.ready.is_set() and self.task and timeout > 0:
@@ -479,71 +499,163 @@ class Feed:
 
     async def _listen(self, client, reload_config):
         cfg = self.cfg
-        end = time.monotonic() + RECHECK
         url = 'wss://' + cfg['url'][8:] + '/api/ws?subscribe=all'
         async with client.ws_connect(url, heartbeat=20, max_msg_size=MAX_BYTES,
                                      timeout=aiohttp.ClientWSTimeout(ws_close=1) if hasattr(aiohttp, 'ClientWSTimeout') else 1.0,
                                      **_options(cfg)) as socket:
-            await socket.send_json(dict(type='subscribe', scope='all', ids=list(self.board.rows)))
-            self.streaming = True
+            ids = None
             try:
-                while self.active() and time.monotonic() < end:
+                while self.active() and self.board.rows:
                     reload_config()
+                    if self.board.rows.keys() != ids:
+                        ids = frozenset(self.board.rows)
+                        await socket.send_json(dict(type='subscribe', scope='all', ids=list(self.board.rows)))
+                        subscribed, confirmed = time.monotonic(), False
                     try:
                         msg = await socket.receive(timeout=2)
                     except asyncio.TimeoutError:
-                        continue
-                    if msg.type != aiohttp.WSMsgType.TEXT:
+                        msg = None
+                    if msg is not None:
+                        if msg.type != aiohttp.WSMsgType.TEXT:
+                            return False
+                        data = json.loads(msg.data)
+                        if not isinstance(data, dict):
+                            return False
+                        if data.get('type') == 'subscribed':
+                            if data.get('count') != len(ids):
+                                return False
+                            confirmed = True
+                        elif data.get('type') == 'batchUpdate':
+                            rev = self.board.rev
+                            self.board.push(data.get('updates'))
+                            if self.board.rev != rev:
+                                self.mark()
+                                confirmed = True
+                                self._last_push = self.updated
+                                if not self.streaming:
+                                    self.streaming = True
+                                    self.wake.set()
+                    # A successful handshake by itself is not evidence of live metrics.
+                    if not confirmed and time.monotonic() - subscribed >= POLL:
                         return False
-                    data = json.loads(msg.data)
-                    if isinstance(data, dict) and data.get('type') == 'batchUpdate':
-                        old_rev = self.board.rev
-                        self.board.push(data.get('updates'))
-                        if old_rev != self.board.rev:
-                            self.mark()
+                    if self.streaming and time.monotonic() - self._last_push >= POLL:
+                        self.streaming = False
+                        self.wake.set()
+                return True
             finally:
                 self.streaming = False
-        return True
+
+    def _interval(self):
+        if self.active():
+            return RECHECK if self.streaming else POLL
+        return RECHECK if any(self.board.down.values()) else IDLE
 
     async def run(self, reload_config):
         if not self.cfg:
             return
-        failures, next_ws = 0, 0.
+        failures = misses = 0
+        retry = started = 0.
+        last_http = float('-inf')
+        reader = None
         async with session(self.cfg) as client:
-            while True:
-                recent = self.wake.is_set() and not self.error and self.updated and self.age() < 15
-                self.wake.clear()
-                reload_config()
-                try:
-                    if not recent:
-                        payload = await read_panel(client, self.cfg)
-                        self.board.replace(payload)
-                        del payload
-                        self.mark()
-                        self.wake.clear()
-                    failures = 0
-                    if self.active() and self.board.rows and time.monotonic() >= next_ws:
-                        try:
-                            if await self._listen(client, reload_config):
-                                if self.active():
-                                    continue
-                            else:
-                                next_ws = time.monotonic()+120
-                        except (aiohttp.ClientError, OSError, ValueError, RecursionError, asyncio.TimeoutError):
-                            # A panel without Durable Objects is still usable over HTTP.
-                            next_ws = time.monotonic()+120
-                except CFError as exc:
-                    self.error = str(exc)
+            try:
+                while True:
                     self.wake.clear()
-                    if self.error == AUTH_ERROR:
-                        self.board = Board(self.cfg['url'])
-                        self.updated = self.received = None
-                        self.memo_key = None
-                    self.ready.set()
-                    failures = min(failures+1, 5)
-                if self.active():
-                    delay = min(60, 3*2**failures) if failures else 20
-                else:
-                    delay = 120 if failures else (60 if any(self.board.down.values()) else IDLE)
-                with suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(self.wake.wait(), delay)
+                    reload_config()
+                    now = time.monotonic()
+                    if reader and reader.done():
+                        try:
+                            idle = reader.result()
+                        except aiohttp.WSServerHandshakeError as exc:
+                            # A site without WS support can still serve valid REST data.
+                            idle = exc.status in (400, 401, 403, 404, 405, 426, 501) or (
+                                exc.status == 503 and (not self._last_push or misses >= 2))
+                            if idle:
+                                retry = now + UNSUPPORTED
+                        except (aiohttp.ClientError, OSError, ValueError, RecursionError, asyncio.TimeoutError):
+                            idle = False
+                        reader = None
+                        if not idle:
+                            if self._last_push >= started and now - started >= POLL:
+                                misses = 0
+                            retry = now + min(MAX_RETRY, RETRY * 2**misses)
+                            misses = min(5, misses + 1)
+
+                    # The WS reader stays alive while REST verifies the visible list.
+                    # It may receive newer samples before that HTTP response arrives.
+                    def deadline():
+                        if failures:
+                            return last_http + (min(60, 3*2**failures) if self.active() else 120)
+                        return last_http + self._interval()
+
+                    if now >= deadline():
+                        try:
+                            self.board.replace(await read_panel(client, self.cfg))
+                            self.mark()
+                            failures = 0
+                        except CFError as exc:
+                            self.error = str(exc)
+                            failures = min(failures+1, 5)
+                            if self.error == AUTH_ERROR:
+                                self.board = Board(self.cfg['url'])
+                                self.updated = self.received = None
+                                self._last_push = 0.
+                                self.memo = self.memo_key = None
+                            self.ready.set()
+                        last_http = time.monotonic()
+
+                    if reader and (failures or not self.active() or not self.board.rows):
+                        reader.cancel()
+                        await asyncio.gather(reader, return_exceptions=True)
+                        reader = None
+                    due = deadline()
+                    if not reader and self.active() and self.board.rows and not failures:
+                        if time.monotonic() >= retry:
+                            started = time.monotonic()
+                            reader = asyncio.create_task(self._listen(client, reload_config))
+                            reader.add_done_callback(lambda _: self.wake.set())
+                        else:
+                            due = min(due, retry)
+                    if self.active():
+                        due = min(due, self.until)
+                    with suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(self.wake.wait(), max(.01, due - time.monotonic()))
+            finally:
+                if reader:
+                    reader.cancel()
+                    await asyncio.gather(reader, return_exceptions=True)
+
+
+def spoken(snap, query, matched, traffic, carrier):
+    """Keep CF units, resets and missing-connection wording consistent with the cards."""
+    if not snap['connected']:
+        return 'CF 服务器面板暂时没有最新数据，请稍后再试。'
+    if not snap['servers']:
+        return 'CF 面板当前没有可见的服务器。'
+    if traffic:
+        rules = snap['extra_traffic']
+        parts = []
+        for node in ([matched] if matched else snap['servers']):
+            rule = rules.get(str(node['id']))
+            if not rule:
+                continue
+            day = rule['reset_day']
+            reset = f'每月{day}日重置' if day else '不重置'
+            remaining = rule['remaining_bytes'] / 2**30
+            pct = round(100 * rule['used_bytes'] / rule['limit_bytes'])
+            parts.append(f"{node['name']}，已用{pct}%，剩余约{remaining:.1f} GiB，{reset}")
+        if not parts:
+            return 'CF 面板没有提供对应的流量额度。'
+        tail = f'。另外还有{len(parts)-5}台，可在看板中查看' if len(parts) > 5 else ''
+        return '；'.join(parts[:5]) + tail + '。'
+    if carrier and not matched:
+        probes = snap['isp_map'].get(str(snap['main_id']), {})
+        parts = []
+        for name, item in probes.items():
+            if any(n in query for _, n in LINES) and name not in query:
+                continue
+            ms = item['ms']
+            parts.append(name + (f'{ms:.0f} 毫秒' if ms is not None else '超时'))
+        if parts:
+            return snap['servers'][0]['name'] + '，' + '，'.join(parts) + '。'
+    return ''

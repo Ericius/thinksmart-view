@@ -1512,6 +1512,11 @@ def build_voice_summary(snap: dict, query: str = '', focus: str = '') -> str:
     want_billing = focus == 'billing' or any(k in q for k in ('多少钱', '年费', '账单', '花销', '费用', '成本', '总价'))
     want_expiry = focus == 'expiry' or any(k in q for k in ('到期', '续费', '过期'))
 
+    if snap.get('server_provider') == 'cf':
+        from thinksmart_cfsm import spoken
+        note = spoken(snap, q, matched_srv, want_traffic, want_carrier and not cmp_mode)
+        if note:
+            return note
     if want_links and local_links:
         l_bits = [f"{lk.get('name')} {lk.get('detail')}" for lk in local_links if isinstance(lk, dict)]
         if l_bits:
@@ -3903,26 +3908,7 @@ class Monitor(MonitorSources):
             snap = await self._wake_and_snapshot()
             if self._source() != 'nezha':
                 snap.update(kuma_status())
-            tr = snap['traffic']
-            links_sig = tuple((l['id'], l['status'], l['detail']) for l in snap['local_links'])
-            umap_sig = tuple(sorted((k, v.get('ms'), v.get('status')) for k, v in snap['unicom_map'].items()))
-            isp_sig = tuple(sorted(
-                (sk, tuple(sorted((ik, iv.get('ms'), iv.get('loss'), iv.get('status'), iv.get('stale')) for ik, iv in sv.items())))
-                for sk, sv in snap['isp_map'].items() if isinstance(sv, dict)
-            ))
-            extra_sig = tuple(sorted(
-                (k, v.get('from'), v.get('complete'), v.get('used_bytes'), v.get('limit_bytes'), v.get('calibrated'), v.get('remaining_bytes'))
-                for k, v in snap['extra_traffic'].items()
-            ))
-            carriers_sig = tuple(
-                (c.get('name'), c.get('latest_ms'), c.get('loss_pct'), c.get('status'), c.get('stale'), c.get('end_ts'))
-                for c in snap['carriers'] if isinstance(c, dict)
-            )
-            mkey = (snap.get('cf_feed'), snap.get('cf_rev'), snap.get('cf_live'), snap.get('monitor_source'), snap.get('kuma_rev'), self._seq, len(self.servers), snap['received_at'], snap['connected'],
-                    snap['age'] is not None, snap.get('nezha_configured'), snap.get('upstream_error'),
-                    self._traffic_seq, bool(tr and tr.get('available')),
-                    bool(snap['traffic_cached']), extra_sig, carriers_sig,
-                    len(self._events), len(snap['offline_since']), links_sig, umap_sig, isp_sig)
+            mkey = self._state_key(snap)
             if len(self._state_etag_memo) == 3 and self._state_etag_memo[0] == mkey:
                 etag, core_bytes = self._state_etag_memo[1], self._state_etag_memo[2]
             else:

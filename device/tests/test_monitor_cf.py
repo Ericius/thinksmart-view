@@ -242,3 +242,122 @@ class Receiver(unittest.IsolatedAsyncioTestCase):
                 mode('nezha')
                 self.assertNotIn('server_provider', await get('/api/state'))
                 self.assertIsNone(mon._kuma)
+
+
+class Refresh(unittest.IsolatedAsyncioTestCase):
+    async def wait(self, predicate):
+        async with asyncio.timeout(4):
+            while not predicate():
+                await asyncio.sleep(.01)
+
+    def test_rest_only_rates_reset_and_voice(self):
+        board = cf.Board(ORIGIN)
+        t = int(time.time()*1000)-185000
+        for offset in (0, 20, 40, 40, 180):
+            board.replace(fixture(last_updated=t+1000*offset, reset_day=0, net_in_speed=offset))
+        d = snap(board)
+        self.assertEqual(next(iter(d['speed_hist'].values())), [[1024, 180]])
+        self.assertEqual(next(iter(d['extra_traffic'].values()))['reset_day'], 0)
+        self.assertIn('不重置', MOD.build_voice_summary(d, '测试主机流量'))
+        self.assertIn('35 毫秒', MOD.build_voice_summary(d, '三网延迟'))
+        self.assertNotIn('哪吒', MOD.build_voice_summary(dict(d, connected=False), '三网延迟'))
+        before = board.rev
+        board.push(updates(t+184000, invalid='ignore'))
+        self.assertEqual(board.rev, before)
+
+    async def test_subscription_change_and_silent_socket(self):
+        client = MagicMock()
+        sock = client.ws_connect.return_value.__aenter__.return_value
+        feed = cf.Feed(OPT)
+        feed.board.replace(fixture())
+        feed.until = time.monotonic()+8
+        frames = asyncio.Queue()
+        async def receive(**kwargs):
+            return MagicMock(type=WSMsgType.TEXT, data=json.dumps(await frames.get()))
+        sock.receive.side_effect = receive
+        task = asyncio.create_task(feed._listen(client, lambda: None))
+        try:
+            await self.wait(lambda: sock.send_json.await_count == 1)
+            frames.put_nowait(dict(type='subscribed', count=1))
+            await self.wait(lambda: sock.receive.await_count >= 2)
+            self.assertFalse(feed.streaming)
+            frames.put_nowait(dict(type='batchUpdate', updates=updates(int(time.time()*1000),cpu=80)))
+            await self.wait(lambda: feed.streaming)
+            feed.board.replace(fixture(id='next'))
+            frames.put_nowait(dict(type='pong'))
+            await self.wait(lambda: sock.send_json.await_count == 2)
+            self.assertEqual(sock.send_json.call_args.args[0]['ids'], ['next'])
+            frames.put_nowait(dict(type='subscribed', count=0))
+            self.assertFalse(await asyncio.wait_for(task, 2))
+            self.assertFalse(feed.streaming)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_reconnect_single_reader_and_lease(self):
+        feed = cf.Feed(OPT)
+        entered, active, peak = 0, 0, 0
+        drop = asyncio.Event()
+        async def stream(*_):
+            nonlocal entered, active, peak
+            entered += 1
+            active += 1
+            peak = max(active, peak)
+            try:
+                feed.streaming = True
+                feed.wake.set()
+                await drop.wait()
+                drop.clear()
+                return False
+            finally:
+                feed.streaming = False
+                active -= 1
+        with patch.object(cf, 'read_panel', new=AsyncMock(return_value=fixture())) as pull, \
+             patch.object(cf, 'RECHECK', .12), patch.object(cf, 'RETRY', .04), \
+             patch.object(feed, '_listen', new=stream):
+            feed.task = asyncio.create_task(feed.run(lambda: None))
+            try:
+                await asyncio.gather(*(feed.view(.5, 10) for _ in range(8)))
+                await self.wait(lambda: pull.await_count >= 2)
+                self.assertEqual((entered, active), (1, 1))
+                drop.set()
+                await self.wait(lambda: entered == 2)
+                self.assertEqual(peak, 1)
+                feed.until = time.monotonic() - 1
+                feed.wake.set()
+                await self.wait(lambda: active == 0)
+                before = pull.await_count
+                await asyncio.sleep(.16)
+                self.assertEqual(before, pull.await_count)
+                await feed.view(.5, 10)
+                await self.wait(lambda: entered == 3)
+                self.assertEqual(peak, 1)
+            finally:
+                feed.task.cancel()
+                await asyncio.gather(feed.task, return_exceptions=True)
+            self.assertEqual(active, 0)
+
+    async def test_rest_failure_keeps_no_revoked_nodes(self):
+        feed = cf.Feed(OPT)
+        wait = asyncio.Event()
+        async def stream(*args):
+            feed.streaming = True
+            try:
+                await wait.wait()
+            finally:
+                feed.streaming = False
+        with patch.object(cf, 'read_panel', new=AsyncMock(side_effect=[fixture(),cf.CFError(cf.AUTH_ERROR)])), \
+             patch.object(cf, 'RECHECK', .15), patch.object(feed, '_listen', new=stream):
+            feed.task = asyncio.create_task(feed.run(lambda: None))
+            try:
+                await feed.view(1, 8)
+                await self.wait(lambda: feed.streaming)
+                self.assertTrue(feed.snapshot()['servers'])
+                feed.wake.set()
+                await self.wait(lambda: feed.error and not feed.streaming)
+                d = feed.snapshot()
+                for key in ('servers', 'speed_hist', 'offline_since', 'events', 'connected', 'cf_live'):
+                    self.assertFalse(d[key])
+            finally:
+                feed.task.cancel()
+                await asyncio.gather(feed.task, return_exceptions=True)

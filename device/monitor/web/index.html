@@ -964,7 +964,7 @@ html[data-vista] body .km-bars [data-beat="2"] { color: var(--vs-warn); }
   </div>
 </div>
 
-<script src="/assets/monitor_view.js"></script>
+<script src="/assets/monitor_view.js"></script><script src="/assets/monitor_cf.js"></script>
 <script>
 (()=>{'use strict';
 const {size,full,uptime,shortBw,shortTraf,shortOffDur,parseTrafficLimitBytes}=monitorView;
@@ -1122,9 +1122,9 @@ function updateScrubView(wrap){
   }else if(meta.kind==='speed'){
     const sp=meta.samples||[];if(sp.length<2){hideScrub(wrap);return}
     const idx=Math.max(0,Math.min(sp.length-1,Math.round(ratio*(sp.length-1))));
-    const secAgo=(sp.length-1-idx)*2;   // 面板每 2 秒来一次数据
+    const secAgo=(sp.length-1-idx)*2;
     const [u,d]=sp[idx];
-    label=(secAgo<=0?'现在':secAgo+'秒前')+' · ↑'+full(u,true)+' ↓'+full(d,true);
+    label=(lastData?.cf_feed?'采样 '+(idx+1)+'/'+sp.length:secAgo<=0?'现在':secAgo+'秒前')+' · ↑'+full(u,true)+' ↓'+full(d,true);
   }
   if(!label){hideScrub(wrap);return}
   v.hidden=false;p.hidden=false;
@@ -1200,24 +1200,6 @@ function resolveTraffic(d){
     if(!Number.isFinite(exp)||exp>Date.now())return lastGoodTraffic;
   }
   return raw||{server_id:quotaServerId,available:false};
-}
-
-function getSpeedSamples(id){
-  const local=hist.get(id)||[];
-  const backend=lastData?.speed_hist?.[String(id)]||[];
-  return backend.length>=local.length?backend:local;
-}
-function recordSpeed(id,upBps,downBps,live){
-  if(!live)return;
-  const backend=lastData?.speed_hist?.[String(id)];
-  if(Array.isArray(backend)&&backend.length>=2){
-    hist.set(id,backend.slice(-60));
-    return;
-  }
-  let arr=hist.get(id);
-  if(!arr){arr=[];hist.set(id,arr)}
-  arr.push([Math.max(0,Number(upBps)||0),Math.max(0,Number(downBps)||0)]);
-  if(arr.length>60)arr.shift();
 }
 
 function buildLatencySvg(cObj,winKey,W,H){
@@ -1338,7 +1320,7 @@ async function ensureServerLatency(sid){
 function renderDetailUnicom(sid){
   if(selectedId!==sid)return;
   const titleEl=$('dmUniTitle'),pill=$('dmUniPill'),msEl=$('dmUniMs'),svg=$('dmUniSvg'),wrap=$('dmUniWrap'),stTxt=$('dmUniStats'),swEl=$('dmIspSwitch');
-  if(lastData?.server_provider==='cf'){setLatencyMeta(wrap,null,detailWin);return monitorView.probes(lastData,sid)}
+  if(lastData?.server_provider==='cf'){setLatencyMeta(wrap,null,detailWin);return cfView.probes(lastData,sid)}
   text(titleEl,detailIsp+'回程延时波形');
   for(const b of $('dmUniTabs').querySelectorAll('.w-tab'))b.classList.toggle('on',b.dataset.w===detailWin);
   const srvObj=(lastData?.servers||[]).find(x=>x.id===sid);
@@ -1482,12 +1464,12 @@ function renderExtraQuotas(exMap){
     const rd=er.to?new Date(er.to):new Date(NaN),reset=Number.isNaN(rd.getTime())?'按月':RESET_FMT.format(rd);
     const usable=Boolean((er.complete||er.calibrated)&&er.remaining_bytes!=null);
     text(q.label,er.calibrated?'本期估算':usable?'本期已用':'已记录');
-    text(q.value,er.source==='cf'?monitorView.pair(usedB,limB):fmtQuotaPair(usedB,limB,er.calibrated?'≈':''));
+    text(q.value,er.source==='cf'?cfView.pair(usedB,limB):fmtQuotaPair(usedB,limB,er.calibrated?'≈':''));
     if(usable){
       const remB=Math.max(0,Number(er.remaining_bytes)||0),remGb=remB/1e9;
       const daysLeft=Number.isNaN(rd.getTime())?0:(rd.getTime()-Date.now())/86400000;
       const daily=(daysLeft>0.2&&remGb>0)?' · 日均'+Math.round(remGb/Math.max(0.5,daysLeft))+'G':'';
-      text(q.note,'剩'+(er.calibrated?'≈':' ')+(er.source==='cf'?full(remB):fmtQuotaRem(remB))+' · '+reset+' 重置'+daily);
+      text(q.note,er.source==='cf'?cfView.remaining(er):'剩'+(er.calibrated?'≈':' ')+fmtQuotaRem(remB)+' · '+reset+' 重置'+daily);
     }else{
       const rDayTxt=er.reset_day?`每月${er.reset_day}日 00:00`:(reset+' 00:00');
       const nextTxt=reset!=='按月'?` · 下次 ${reset}`:'';
@@ -1501,7 +1483,7 @@ function renderExtraQuotas(exMap){
 }
 
 function renderCarriers(rawList){
-  if(lastData?.server_provider==='cf')return monitorView.strip(carrierBtn,lastData);
+  if(lastData?.server_provider==='cf')return cfView.strip(carrierBtn,lastData);
   const list=sortCarriers(rawList),src=esc(mainShort());
   carrierBtn.hidden=!list.length&&linesMissing();
   if(!list.length){
@@ -1827,7 +1809,7 @@ function renderFleetModal(){
     if(tg)tg.onclick=()=>{fleetEvExpanded=!fleetEvExpanded;renderFleetModal();armModalIdle()};
   }
 }
-addEventListener('resize',()=>{if(fleetOpen)renderFleetModal()});
+addEventListener('resize',()=>{if(fleetOpen)renderFleetModal();if(selectedId!==null&&lastData?.cf_feed)renderDetailUnicom(selectedId)});
 
 function setDetailBar(el,pct,bg){
   const tf='scaleX('+(pct/100).toFixed(3)+')';
@@ -1911,9 +1893,9 @@ function renderDetailModal(){
   text($('dmDownRate'),'↓ '+rate(s.net_in_speed));
   text($('dmBootTr'),'重启后累计：↑ '+full(s.net_out_transfer)+' · ↓ '+full(s.net_in_transfer));
 
-  const samples=getSpeedSamples(s.id);
+  const samples=monitorView.samples(hist,lastData,s.id);
   let peak=0;for(const [u,d] of samples)peak=Math.max(peak,Number(u)||0,Number(d)||0);
-  text($('dmPeak'),'近2分钟峰值：'+full(peak,true));
+  text($('dmPeak'),(lastData.cf_feed?'采样峰值：':'近2分钟峰值：')+(!lastData.cf_feed||samples.length?full(peak,true):'—'));
   const svg=$('dmSpark'),spWrap=$('dmSparkWrap');
   if(samples.length<2){
     if(svg.dataset.sig!=='empty'){
@@ -1981,8 +1963,8 @@ function renderDetailModal(){
       const remB=Math.max(0,Number(er.remaining_bytes)||0),remGb=remB/1e9;
       const daysLeft=Number.isNaN(rd.getTime())?0:(rd.getTime()-Date.now())/86400000;
       const daily=(daysLeft>0.2&&remGb>0)?` · 日均 ≈${Math.round(remGb/Math.max(0.5,daysLeft))} GB`:'';
-      text($('dmQuotaVal'),er.source==='cf'?monitorView.pair(usedB,limB):fmtQuotaPair(usedB,limB,er.calibrated?'≈':''));
-      text($('dmQuotaSub'),`剩余 ${(er.calibrated?'≈':'')+(er.source==='cf'?full(remB):fmtQuotaRem(remB))} · ${reset} 重置${rDayTag}${daily}`);
+      text($('dmQuotaVal'),er.source==='cf'?cfView.pair(usedB,limB):fmtQuotaPair(usedB,limB,er.calibrated?'≈':''));
+      text($('dmQuotaSub'),er.source==='cf'?cfView.remaining(er):`剩余 ${(er.calibrated?'≈':'')+fmtQuotaRem(remB)} · ${reset} 重置${rDayTag}${daily}`);
     }else{
       text($('dmQuotaVal'),'已记录 '+fmtQuotaPair(usedB,limB,''));
       text($('dmQuotaSub'),`${er.reset_day?`每月${er.reset_day}日 00:00 重置 · 下次 ${reset}`:`${reset} 重置`} 起完整统计剩余额度`);
@@ -2146,7 +2128,7 @@ function kmTile(parent,row,old){
   if(row.ping!=null)kmNode(value,'small','',row.ping>=10000?'秒':'ms');
   const bars=kmNode(tile,'div','km-bars');
   bars.setAttribute('aria-label','最近心跳，从左至右');
-  for(const beat of row.beats.slice(-36).padStart(36,'-'))kmNode(bars,'i').dataset.beat=beat;
+  for(const beat of String(row.beats||'').slice(-36).padStart(36,'-'))kmNode(bars,'i').dataset.beat=beat;
   kmRatio(tile,row,'day','24h');kmRatio(tile,row,'week','7天');
   const cert=kmNode(tile,'div','km-line');
   kmNode(cert,'span','','证书');
@@ -2396,7 +2378,7 @@ function render(d){
     if(fresh&&known){
       speed(rec.upVal,live?s.net_out_speed:0);
       speed(rec.downVal,live?s.net_in_speed:0);
-      recordSpeed(s.id,s.net_out_speed,s.net_in_speed,live);
+      monitorView.record(hist,d,s.id,s.net_out_speed,s.net_in_speed,live);
     }else{
       clearSpeed(rec.upVal);clearSpeed(rec.downVal);
     }
@@ -2605,6 +2587,7 @@ function syncAutoHomeTimer(){
 function disconnected(){
   if(km.mode!=='nezha')kmFail('监控服务暂时离线');
   stateEtag='';lastNeedFast=true;alertAction=null;
+  if(!km.shown&&lastData?.cf_feed)return render(cfView.unavailable(lastData));
   renderQuota(resolveTraffic({traffic:{server_id:quotaServerId,available:false}}));
   connEl.classList.remove('warn','bad');connEl.classList.add('stale','clickable');
   text(connTxt,monoNow()<wakeGraceUntil?'正在同步…':'连接中断');

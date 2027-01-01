@@ -56,6 +56,34 @@ class MonitorSources:
             self._kuma = feed
             self._kuma.task = asyncio.create_task(self._kuma.run(self._runtime_override))
 
+    def _state_key(self, snap):
+        if 'cf_feed' in snap:
+            # Every change of CF's node list or fields increments cf_rev.
+            # Avoid sorting hundreds of unchanged quotas and probes per viewer.
+            return ('cf', snap['cf_feed'], snap['cf_rev'], snap['cf_live'], snap['connected'],
+                    snap['received_at'], snap.get('upstream_error'), snap.get('monitor_source'),
+                    snap.get('kuma_rev'), snap.get('kuma_down'))
+        tr = snap['traffic']
+        links_sig = tuple((l['id'], l['status'], l['detail']) for l in snap['local_links'])
+        umap_sig = tuple(sorted((k, v.get('ms'), v.get('status')) for k, v in snap['unicom_map'].items()))
+        isp_sig = tuple(sorted(
+            (sk, tuple(sorted((ik, iv.get('ms'), iv.get('loss'), iv.get('status'), iv.get('stale')) for ik, iv in sv.items())))
+            for sk, sv in snap['isp_map'].items() if isinstance(sv, dict)
+        ))
+        extra_sig = tuple(sorted(
+            (k, v.get('from'), v.get('complete'), v.get('used_bytes'), v.get('limit_bytes'), v.get('calibrated'), v.get('remaining_bytes'))
+            for k, v in snap['extra_traffic'].items()
+        ))
+        carriers_sig = tuple(
+            (c.get('name'), c.get('latest_ms'), c.get('loss_pct'), c.get('status'), c.get('stale'), c.get('end_ts'))
+            for c in snap['carriers'] if isinstance(c, dict)
+        )
+        return (snap.get('monitor_source'), snap.get('kuma_rev'), self._seq, len(self.servers), snap['received_at'], snap['connected'],
+                snap['age'] is not None, snap.get('nezha_configured'), snap.get('upstream_error'),
+                self._traffic_seq, bool(tr and tr.get('available')),
+                bool(snap['traffic_cached']), extra_sig, carriers_sig,
+                len(self._events), len(snap['offline_since']), links_sig, umap_sig, isp_sig)
+
     def _kuma_revision(self):
         feed = self._kuma
         if not feed:
