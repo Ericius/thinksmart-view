@@ -65,6 +65,8 @@ _CUE_WARMING: set[tuple[str, str]] = set()
 
 def clear_caches() -> None:
     global _STAR_GEN
+    import thinksmart_fn_library as library
+    library.clear()
     with _SESSION_LOCK:
         _SESSIONS.clear()
         _REFUSED.clear()
@@ -486,7 +488,10 @@ def ping(sub: dict, timeout: float = 6.0) -> dict[str, object]:
 def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple[list[dict], str | None]:
     sig = _cfg_sig(sub)
     now = time.monotonic()
-    if not force:
+    if force:
+        import thinksmart_fn_library as library
+        library.refresh(sub)
+    else:
         with _PL_LOCK:
             hit = _PL_CACHE.get(sig)
             if hit and (now - hit[0]) < _PL_CACHE_TTL:
@@ -495,6 +500,7 @@ def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple
     name = str(sub.get('name') or '飞牛音乐').strip() or '飞牛音乐'
     builtin = [
         {'id': 'fnmusic:random', 'name': f'{name} · 随机漫游', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'random'},
+        {'id': 'fnmusic:all', 'name': f'{name} · 全部歌曲', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'all'},
         {'id': 'fnmusic:starred', 'name': f'{name} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'starred'},
         {'id': 'fnmusic:albums', 'name': f'{name} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'albums'},
     ]
@@ -607,19 +613,14 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
         if pid in ('newest', 'recent'):
             data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 120, 'sort': 'createdAt,desc'}, timeout=timeout)
             return _track_list(data, name), None
-        if pid == 'random':
-            data = _api(sub, 'GET', '/track/list', params={'page': 1, 'size': 200}, timeout=timeout)
-            tracks = _track_list(data, name)
-            total = _num_int(data.get('total')) if isinstance(data, dict) else 0
-            if total > 200:
-                rand_page = random.randint(1, (total + 199) // 200)
-                if rand_page > 1:
-                    with contextlib.suppress(Exception):
-                        data2 = _api(sub, 'GET', '/track/list', params={'page': rand_page, 'size': 200}, timeout=timeout)
-                        sampled = _track_list(data2, name)
-                        tracks = sampled if len(sampled) >= 80 else sampled + tracks      # the last page may hold only a few
-            random.shuffle(tracks)
-            return tracks[:80], None
+        if pid in ('random', 'all') or pid.startswith('all:'):
+            import thinksmart_fn_library as library
+            if pid == 'random':
+                return library.sample(sub, timeout), None
+            page = pid[4:] if pid != 'all' else '1'
+            if not re.fullmatch(r'[1-9][0-9]{0,7}', page):
+                return [], '歌曲页码无效'
+            return library.browse(sub, int(page), timeout), None
         if pid.startswith('album:'):
             aid = pid[len('album:'):]
             if not ss._SONG_ID_RE.fullmatch(aid):

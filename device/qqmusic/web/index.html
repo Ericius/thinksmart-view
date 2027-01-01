@@ -1227,6 +1227,7 @@ html[data-vista] body .login-warn.expired { color: var(--vs-bad); }
 
 <div id="volHud"><svg class="i"><use href="#i-vol"/></svg><span id="volHudVal">55%</span><div class="hud-bar"><i id="volHudBar"></i></div></div>
 <link rel="stylesheet" href="/sources.css">
+<link rel="stylesheet" href="/library_pages.css">
 <link rel="stylesheet" href="/full_player.css">
 <!-- tsBubble 开始：全部页面共用的消息弹窗。这一段在每个页面里一字不差：只改主页这一份，再跑 tools/sync_bubble.py 换到另外六页（test_r131 看着）；各页自己只定位置：.tsb { --tsb-bottom … } -->
 <style>
@@ -1537,8 +1538,8 @@ const tsBubble = (() => {
       <span class="src-box"></span>
       <div class="t"><b id="libTitle">全部歌曲</b><span id="libSub"></span></div>
       <button type="button" class="btn-ghost" id="btnLibRefresh" onclick="reloadLibList()"><svg class="i"><use href="#i-refresh"/></svg>换一批</button>
-      <button type="button" class="btn-ghost" id="btnLibShuffle" onclick="shufflePlayList(libTracks)"><svg class="i"><use href="#i-shuffle"/></svg>随机</button>
-      <button type="button" class="btn-green" id="btnLibPlayAll" onclick="playCurrentList(libTracks, 0)"><svg class="i"><use href="#i-play"/></svg>播放全部</button>
+      <button type="button" class="btn-ghost" id="btnLibShuffle" onclick="playLibrary(true)"><svg class="i"><use href="#i-shuffle"/></svg>随机</button>
+      <button type="button" class="btn-green" id="btnLibPlayAll" onclick="playLibrary(false)"><svg class="i"><use href="#i-play"/></svg>播放全部</button>
     </div>
     <div class="song-list" id="libContentBox"></div>
     <div class="src-own">
@@ -1637,6 +1638,7 @@ const tsBubble = (() => {
 <script src="/sources.js"></script>
 <script src="/radio_ui.js"></script>
 <script src="/library_ui.js"></script>
+<script src="/library_pages.js"></script>
 <script src="/search_ui.js"></script>
 <script src="/netease_ui.js"></script>
 <script src="/account_ui.js"></script>
@@ -2272,12 +2274,7 @@ async function pollStatus(force = false, allowHidden = false) {
       }
     }
     if (isPageActive()) syncFav();
-    const qLen = st.queue_len || 0;
-    if (qLen !== lastQCount) {
-      lastQCount = qLen;
-      document.getElementById('qCount').textContent = qLen || '';
-      document.getElementById('queueSub').textContent = qLen ? `${qLen} 首，点哪首放哪首` : '';
-    }
+    updateQueueCount(st);
 
     // Polling can lag the key event. In the kiosk only sync the controls,
     // otherwise a late poll would replay the shell's volume notification.
@@ -2940,24 +2937,14 @@ function previewTrackOptimistic(t, idx) {
   lastTrackSig = '__optimistic__';
 }
 
-function packPlayTracks(list, idx) {
-  let sub = list, outIdx = Math.max(0, Math.min(idx | 0, list.length - 1));
-  if (list.length > 200) {
-    const start = Math.max(0, Math.min(outIdx - 100, list.length - 200));
-    sub = list.slice(start, start + 200);
-    outIdx -= start;
-  }
-  return { tracks: sub.map(({ headers, ...rest }) => rest), index: outIdx };
-}
-
-async function playCurrentList(list, idx, key) {      // key：哪张封面里的歌（不写就看这份列表是哪个来源开着的）
-  if (!list || !list.length) return;
+async function playCurrentList(list, idx, key, shuffle = false) {      // key：哪张封面里的歌（不写就看这份列表是哪个来源开着的）
+  if (!list || (!list.length && !list.fnPage)) return;
   const op = beginCtrlOp(true, true), unmark = srcStarted(key ?? srcKeyOf(list));
   clearPendingSeek();
-  previewTrackOptimistic(list[idx], -1);
+  if (list[idx]) previewTrackOptimistic(list[idx], -1);
   try {
-    const packed = packPlayTracks(list, idx);
-    const r = await api('/api/music/play_tracks', { tracks: packed.tracks, index: packed.index, open_ui: false }, 12000, op.signal);
+    const packed = list.fnPage ? fnPlayRequest(list, idx, shuffle) : packPlayTracks(list, idx);
+    const r = await api('/api/music/play_tracks', packed, 12000, op.signal);
     if (!op.isCurrent()) return;
     if (r && r.ok === false) unmark();
     if (r && r.ok === false && r.error) favHud(r.error, false);
@@ -2975,6 +2962,7 @@ async function playCurrentList(list, idx, key) {      // key：哪张封面里�
 }
 
 async function shufflePlayList(list) {
+  if (list === state.queue && state.fn_scope) return shuffleWholeLibrary(state.fn_scope);
   if (!list || !list.length) return;
   const op = beginCtrlOp(true, true), unmark = srcStarted(srcKeyOf(list));
   clearPendingSeek();

@@ -1056,6 +1056,8 @@ def _restart_aux(
 _SHARED_LIB_MODS = {
     '/usr/local/bin/thinksmart_subsonic.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_fnmusic.py': {'qqmusic'},
+    '/usr/local/bin/thinksmart_fn_library.py': {'qqmusic'},
+    '/usr/local/bin/thinksmart_fn_queue.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_smb_music.py': {'qqmusic'},
     '/usr/local/bin/thinksmart_smb_vendor.zip': {'qqmusic', 'home', 'admin'},
     '/usr/local/bin/thinksmart_ota.py': {'client', 'admin'},

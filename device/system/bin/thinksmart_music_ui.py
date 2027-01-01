@@ -22,7 +22,7 @@ from thinksmart_http import accepts_gzip, etag_matches
 log = logging.getLogger('thinksmart-music-ui')
 
 WEB_DIRS = (Path('/usr/local/share/thinksmart-qqmusic'), Path(__file__).resolve().parents[2] / 'qqmusic/web')
-WEB_FILES = ('sources.css', 'sources.js', 'radio_ui.js', 'library_ui.js', 'search_ui.js', 'account_ui.js', 'full_player.css', 'full_player.js')
+WEB_FILES = ('sources.css', 'sources.js', 'radio_ui.js', 'library_ui.js', 'library_pages.js', 'library_pages.css', 'search_ui.js', 'account_ui.js', 'full_player.css', 'full_player.js')
 _MAX_BYTES = 512 * 1024
 _CACHE: dict[str, dict[str, Any]] = {}
 FIND_SOURCES = ('all', 'qq', 'ne', 'local')

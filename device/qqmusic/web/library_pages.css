@@ -1,0 +1,7 @@
+#fnPages { display:flex; align-items:center; gap:14px; flex:none; margin:0 0 8px; color:var(--muted); font-size:17px; font-variant-numeric:tabular-nums; }
+#fnPages[hidden], #fnPages input[hidden], #viewLibrary:not([data-page="list"]) #fnPages { display:none; }
+#fnPages button { flex:none; min-height:44px; padding:0 16px; font-size:17px; }
+#fnPages button:disabled { opacity:.4; }
+#fnPages input { flex:1 1 auto; min-width:55px; height:44px; margin:0; accent-color:var(--green); }
+#fnPages span { min-width:64px; white-space:nowrap; text-align:center; }
+#fnPages input[hidden] + span { flex:1; }

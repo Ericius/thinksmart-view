@@ -20,6 +20,7 @@ for _ts_bin in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / '
 from aiohttp import web
 from thinksmart_http import accepts_gzip, etag_matches
 import thinksmart_subsonic as subsonic
+import thinksmart_fn_queue as fnq
 try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
@@ -6121,6 +6122,7 @@ class QQMusicEngine:
         return True
 
     def _load_session(self, reload_external: bool = False):
+        self._fn_window = None
         self._session_disk_sig = _file_disk_sig(SESSION_PATH)
         try:
             if not SESSION_PATH.exists() or SESSION_PATH.is_symlink():
@@ -8521,6 +8523,7 @@ class QQMusicEngine:
                 started_m = getattr(self, 'play_started_mono', 0.0)
                 index = self.index
                 queue_len = len(self.queue)
+                fn_scope = getattr(getattr(self, '_fn_window', None), 'token', '')
                 play_mode = self.play_mode
                 sleep_pub = self._sleep_public_locked()
                 sess_pub = self._sleep_session_public_locked()
@@ -8618,7 +8621,7 @@ class QQMusicEngine:
             } if t else None,
             **({'skipped': {'id': int(skipped[0] * 1000), 'title': skipped[1], 'text': skipped[2]}} if skipped else {}),
             'index': index,
-            'queue_len': queue_len,
+            'queue_len': queue_len, 'fn_scope': fn_scope,
             'play_mode': play_mode,
             'ambient': amb_pub,
             'sleep': sleep_pub,
@@ -8847,34 +8850,18 @@ class QQMusicEngine:
         return res
 
     def play_tracks(self, tracks: list, start_index: int = 0, open_ui: bool = False,
-                    start_sec: float = 0.0, force_loop: bool = False):
+                    start_sec: float = 0.0, force_loop: bool = False, fn_window=None):
         self._abort_preview(restore_vol=True, clear_timer=True)
-        norm_tracks = []
-        for x in (tracks if isinstance(tracks, list) else []):
-            if not isinstance(x, dict):
-                continue
-            d = dict(x)
-            rid = str(d.get('radio_id') or '')
-            cov = str(d.get('cover') or '')
-            if rid in RADIO_BY_ID and (not cov or cov.startswith('/api/music/radio/emblem/')):
-                d['cover'] = RADIO_BY_ID[rid]['cover']
-            norm_tracks.append(d)
-        tracks = norm_tracks
+        tracks, idx = fnq.playlist_window(tracks, start_index, RADIO_BY_ID)
         if not tracks:
             return {'ok': False, 'error': '没有可播放的歌曲'}
-        try:
-            idx = 0 if isinstance(start_index, bool) else int(start_index)
-        except (TypeError, ValueError, OverflowError):
-            idx = 0
-        idx = max(0, min(idx, len(tracks) - 1))
-        if len(tracks) > 200:
-            start = max(0, min(idx - 100, len(tracks) - 200))
-            tracks = tracks[start:start + 200]
-            idx -= start
         init_sec = max(0.0, float(start_sec or 0.0)) if not tracks[idx].get('is_live') else 0.0
         end_sleep = False
         had_nas_prev = False
         with self._lock:
+            if fn_window and not fn_window.current(self):
+                return {'ok': False, 'error': '播放请求已切换'}
+            self._fn_window = fn_window
             self._play_op_seq = getattr(self, '_play_op_seq', 0) + 1
             had_nas_prev = any(isinstance(tr, dict) and tr.get('is_subsonic') for tr in self.queue[:3])
             self._snapshot_radio_progress_locked()
@@ -9664,7 +9651,10 @@ class QQMusicEngine:
         ):
             self._abort_preview(restore_vol=True, clear_timer=True)
         end_sleep_reason = None
+        turn = fnq.prepare(self, action)
         with self._lock:
+            if turn and (turn.error or not turn.valid(self)):
+                return {'ok': False, 'error': turn.error or '播放请求已切换'}
             resp = None
             flush_aec = False
             save_needed = True
@@ -9839,7 +9829,9 @@ class QQMusicEngine:
                 self.ambient_layer = None
                 flush_aec = self._stop_proc_locked()
                 prev_idx = self.index
-                if getattr(self, 'play_mode', 'loop') == 'shuffle' and len(playable) > 1:
+                if turn:
+                    prev_idx = turn.install(self, 1)
+                elif getattr(self, 'play_mode', 'loop') == 'shuffle' and len(playable) > 1:
                     self.index = self._shuffle_next_locked(playable)
                 else:
                     n_q = len(self.queue)
@@ -9887,7 +9879,9 @@ class QQMusicEngine:
                 flush_aec = self._stop_proc_locked()
                 prev_idx = self.index
                 n_q = len(self.queue)
-                if getattr(self, 'play_mode', 'loop') == 'shuffle' and len(playable) > 1:
+                if turn:
+                    prev_idx = turn.install(self, -1)
+                elif getattr(self, 'play_mode', 'loop') == 'shuffle' and len(playable) > 1:
                     self.index = self._shuffle_prev_locked(playable)
                 else:
                     self.index = next(
@@ -9967,6 +9961,7 @@ class QQMusicEngine:
                 q_seq = getattr(self, '_quality_seq', 0)
                 self._starting_gen = gen
                 track = dict(self.queue[self.index])
+                fnq.warm_locked(self)
                 if track.get('is_live'):
                     seek_sec = 0.0
                     live_lines = [
@@ -11171,6 +11166,7 @@ class QQMusicEngine:
             self._advance_on_eof(gen, force_next=True)
 
     def _advance_on_eof(self, gen: int, force_next: bool = False):
+        turn = fnq.prepare(self, 'next', gen, force_next)
         usb_on = _usb_mounted()
         with self._lock:
             if gen != self._gen or not self.playing or self.paused or not self.queue:
@@ -11211,6 +11207,8 @@ class QQMusicEngine:
                     self.just_started = False
                     self._fail_streak = 0
                     paused_on_fail = True
+            if turn and not away and turn.error and not paused_on_fail:
+                paused_on_fail = fnq.pause_locked(self, turn.error)
             if not paused_on_fail:
                 prev_idx = self.index
                 if away and prev_idx in playable:
@@ -11218,6 +11216,8 @@ class QQMusicEngine:
                         start_sec = self.elapsed_base       # the same place in the same song
                 elif self.play_mode == 'single' and not force_next and prev_idx in playable:
                     pass  # Replay current self.index
+                elif turn and turn.window is self._fn_window:
+                    prev_idx = turn.install(self, 1)
                 elif self.play_mode == 'shuffle' and len(playable) > 1:
                     self.index = self._shuffle_next_locked(playable)
                 else:
@@ -12309,19 +12309,10 @@ def make_app(ctrl_pool=None) -> web.Application:
 
     async def play_tracks(req):
         body = await _json_body(req)
+        if 'fn_library' in body:
+            return await fnq.play(engine, load_config, body['fn_library'], nas_io, ctrl_pool)
         open_ui = bool(body.get('open_ui'))
-        raw_tracks = body.get('tracks', [])
-        try:
-            raw_index = body.get('index', 0)
-            start_index = 0 if isinstance(raw_index, bool) else int(raw_index)
-        except (TypeError, ValueError, OverflowError):
-            start_index = 0
-        if isinstance(raw_tracks, list) and raw_tracks:
-            start_index = max(0, min(start_index, len(raw_tracks) - 1))
-            if len(raw_tracks) > 200:
-                # Keep the requested song inside the bounded window before sanitizing.
-                start = max(0, min(start_index - 100, len(raw_tracks) - 200))
-                raw_tracks, start_index = raw_tracks[start:start + 200], start_index - start
+        raw_tracks, start_index = fnq.bounded(body.get('tracks'), body.get('index'))
         has_local = isinstance(raw_tracks, list) and any(isinstance(x, dict) and x.get('is_local') for x in raw_tracks[:200])
         pool = None if has_local else ctrl_pool
         safe_tracks, clean_index = await asyncio.get_running_loop().run_in_executor(
@@ -12629,7 +12620,7 @@ def make_app(ctrl_pool=None) -> web.Application:
             tracks, why = await loop.run_in_executor(None, _qq_checked, qq_playlist_tracks, pid)
             if why and not tracks:
                 return web.json_response({'ok': False, 'tracks': [], 'error': why}, status=502)
-        return web.json_response({'ok': True, 'tracks': tracks, **({'max': _PL_LIMIT} if len(tracks) >= _PL_LIMIT else {})})
+        return web.json_response({'ok': True, 'tracks': tracks, **getattr(tracks, 'info', {}), **({'max': _PL_LIMIT} if len(tracks) >= _PL_LIMIT else {})})
 
     async def fav_api(req):
         # 2026-11-12: 我喜欢 for one song. GET ?mid= -> {liked: true|false|null}; POST {mid, on}

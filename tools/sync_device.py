@@ -74,7 +74,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
     _lib_files_644 = frozenset({
         "thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py",
         "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_muse_ops.py", "thinksmart_muse_storage.py",
-        "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_smb_music.py",
+        "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_fn_library.py", "thinksmart_fn_queue.py", "thinksmart_smb_music.py",
         "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_rooms.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
         "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_market.py", "thinksmart_ha.py", "thinksmart_ha_catalog.py", "thinksmart_ha_video.py", "thinksmart_ha_features.py", "thinksmart_ha_sync.py", "thinksmart_ha_web.py", "thinksmart_netease.py", "thinksmart_music_ui.py",
@@ -219,7 +219,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
             consumers = ("home",)
         if p.name == "thinksmart_netease.py":
             consumers = ("qqmusic", "admin")
-        if p.name == "thinksmart_music_ui.py":
+        if p.name in ("thinksmart_music_ui.py", "thinksmart_fn_library.py", "thinksmart_fn_queue.py", "thinksmart_fnmusic.py"):
             consumers = ("qqmusic",)
         if p.name == "thinksmart_kuma.py":
             consumers = ("admin", "monitor")
@@ -1424,6 +1424,8 @@ need_intercom_restart = any(
 _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_subsonic.py': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_fnmusic.py': {{'qqmusic'}},
+    '/usr/local/bin/thinksmart_fn_library.py': {{'qqmusic'}},
+    '/usr/local/bin/thinksmart_fn_queue.py': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_smb_music.py': {{'qqmusic'}},
     '/usr/local/bin/thinksmart_smb_vendor.zip': {{'qqmusic', 'home', 'admin'}},
     '/usr/local/bin/thinksmart_ota.py': {{'client', 'admin'}},

@@ -125,14 +125,14 @@ function srcHash(q) {
   return `${(q || []).length}:${h}`;
 }
 function srcKeep() { try { if (srcPlaying && srcPlaying.h) localStorage.setItem('ts_src_playing', JSON.stringify(srcPlaying)); else localStorage.removeItem('ts_src_playing'); } catch (_) { /* 只是少一个记号 */ } }
-function srcStarted(key) {      // 返回一个函数：没有放成时调用，记号退回原来那一张
+function srcStarted(key) {
   const was = srcPlaying;
   srcPlaying = key ? { key, h: '', from: srcQueueId() } : null;
   srcKeep();
   srcMarks();
   return () => { srcPlaying = was; srcKeep(); srcMarks(); };
 }
-function srcKeyOf(list) {      // 这份歌单是哪张封面里的
+function srcKeyOf(list) {
   for (const s of Object.values(SRC)) { const k = s.keyOf && s.keyOf(list); if (k) return k; }
   return list && list === state.queue && srcPlaying ? srcPlaying.key : '';
 }
@@ -142,7 +142,7 @@ function srcOfTrack(t) {
   if (t.is_netease || String(t.mid || '').startsWith('ne:')) return 'ne';
   return t.is_local || t.is_subsonic || (!t.mid && (t.file || t.url)) ? 'local' : 'qq';
 }
-const srcPlayingKey = () => { const t = state.track; return !t ? '' : t.radio_id ? 'rd:' + t.radio_id : srcPlaying ? srcPlaying.key : ''; };
+const srcPlayingKey = () => { const t = state.track; return !t ? '' : state.fn_scope ? 'lib:fnmusic:all' : t.radio_id ? 'rd:' + t.radio_id : srcPlaying ? srcPlaying.key : ''; };
 function srcMarks() {
   const id = srcQueueId();
   if (id !== srcQueueSeen) {
@@ -164,7 +164,6 @@ function srcMarks() {
     t.classList.toggle('run', on && run);
   }
 }
-/* 点封面上的播放键：正在放的就是它 → 暂停 / 继续；不是 → 取歌、从头放。连点几张时只听最后一张的 */
 async function srcPlay(el, key, load) {
   if (key && key === srcPlayingKey() && (state.playing || state.paused)) return togglePlay();
   const seq = ++srcPlaySeq;
@@ -173,8 +172,8 @@ async function srcPlay(el, key, load) {
   try {
     const tracks = await load();
     if (seq !== srcPlaySeq) return;
-    if (!tracks || !tracks.length) return favHud('这里还没有歌', false, 2400, false);
-    await playCurrentList(tracks, 0, key);
+    if (!tracks || (!tracks.length && !tracks.fnPage)) return favHud('这里还没有歌', false, 2400, false);
+    await playCurrentList(tracks, tracks.fnPage ? null : 0, key);
   } catch (e) {
     if (seq === srcPlaySeq) favHud(errText(e, '没有放出来，请再试一次'), false, 3200, false);
   } finally {
