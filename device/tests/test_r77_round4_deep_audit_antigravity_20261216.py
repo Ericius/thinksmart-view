@@ -87,6 +87,7 @@ class Round4ClientAdspAndScreenTests(unittest.TestCase):
                 pass
 
         a = object.__new__(cli_audio.Audio)
+        a._q = cli_audio.CaptureQueue()
         a._streams = []
         a._worker_started = False
         a._started_at = 0.0
@@ -107,11 +108,14 @@ class Round4ClientAdspAndScreenTests(unittest.TestCase):
         self.assertEqual(worker_spawns[0], 1)
 
         # Retry via restart() succeeds without spawning a 2nd worker thread
+        first_floor = a._q.floor
         fake_sd_ok = types.SimpleNamespace(RawInputStream=_FakeIn, RawOutputStream=_FakeOutOk)
         with mock.patch.object(cli_audio, 'sd', fake_sd_ok), \
              mock.patch.object(cli_audio.threading, 'Thread', _FakeThread):
             a.restart()
         self.assertEqual(len(a._streams), 2)
+        self.assertLessEqual(a._q.floor, a.last_in)
+        self.assertGreater(a._q.floor, first_floor)
         self.assertEqual(worker_spawns[0], 1)
         # Brief callbacks (< 60s) are healthy but NOT sustained_healthy
         a._in_ticks = 10

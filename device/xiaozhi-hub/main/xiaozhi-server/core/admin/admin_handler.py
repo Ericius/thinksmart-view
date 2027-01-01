@@ -1,4 +1,4 @@
-"""统一后台接管后的精简 Kiosk HTTP 接口：仅保留 /admin/ 引导跳转页、410 停用占位和本机 /kiosk/* 内部控制接口。"""
+"""本机 Kiosk 接口、后台跳转和旧接口 410 占位。"""
 
 from __future__ import annotations
 import asyncio
@@ -89,7 +89,7 @@ def _resample_kiosk_asr_pcm(pcm: bytes, in_rate: int) -> bytes:
 
 
 def _wav(pcm: bytes, rate: int) -> bytes:
-    """16 位单声道 PCM 加上 WAV 文件头（零二次拷贝直接拼装 44 字节 RIFF 头）。"""
+    """16 位单声道 PCM 加 44 字节 WAV 头。"""
     import struct as _struct
     n = len(pcm)
     hdr = _struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + n, b"WAVE", b"fmt ", 16, 1, 1, int(rate), int(rate) * 2, 2, 16, b"data", n)
@@ -104,11 +104,11 @@ class AdminHandler:
         self.config = config
         self.ws_server = ws_server
         self.config_path = config_path
+        self._tts_gate = asyncio.Lock()
         self.updater = gateway_updater or updater.Updater()
         self.logger = logger
 
     def register_kiosk_only(self, app: web.Application) -> None:
-        """统一后台接管模式：保留 /admin/ 引导跳转与本机 /kiosk/* 接口，停用旧 /admin/api/*。"""
         app.add_routes(
             [
                 web.get("/admin", self.handle_index),
@@ -154,10 +154,6 @@ class AdminHandler:
     @staticmethod
     async def _blocking_media(func, *args, **kwargs):
         return await asyncio.get_running_loop().run_in_executor(_MEDIA_POOL, functools.partial(func, *args, **kwargs))
-
-    @staticmethod
-    async def _blocking_tts(func, *args, **kwargs):
-        return await asyncio.get_running_loop().run_in_executor(_TTS_POOL, functools.partial(func, *args, **kwargs))
 
     @staticmethod
     async def _read_json(request: web.Request, max_bytes: int = 262144):
@@ -519,7 +515,11 @@ class AdminHandler:
             return self._error("text 不含可朗读文字", 400)
         started = time.monotonic()
         try:
-            pcm = await self._blocking_tts(self._synthesize, text)
+            async with self._tts_gate:
+                # Drop cancelled lookahead before it can start a paid request.
+                if request.transport is None or request.transport.is_closing():
+                    return web.Response(status=499)
+                pcm = await asyncio.get_running_loop().run_in_executor(_TTS_POOL, self._synthesize, text)
         except NotImplementedError:
             return self._error("当前语音合成不支持整句合成", 501)
         except Exception as e:

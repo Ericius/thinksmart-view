@@ -163,6 +163,28 @@ class FollowUp(unittest.IsolatedAsyncioTestCase):
             self.assertIs(c._upload_window, previous)
             self.assertFalse(c.uploading)
 
+    async def test_late_wake_start_cannot_take_a_new_turn_or_reopen_mic(self):
+        for attr, value in [('_reply_gen', 4), ('_user_gen', 3), ('ring', object()), ('mic', False)]:
+            with self.subTest(attr=attr):
+                self.setUp()
+                c = self.client
+                new = upload.UploadWindow()
+
+                async def delayed_ack(_):
+                    if attr == 'mic':
+                        c.keys.mic_on = False
+                    else:
+                        setattr(c, attr, value)
+                    c._upload_window = new
+                    c._send_q.put_nowait(b'new')
+                    return True
+
+                c.hub.send = delayed_ack
+                self.assertFalse(await c.start_listening('realtime'))
+                self.assertFalse(c.uploading)
+                self.assertIs(c._upload_window, new)
+                self.assertIn(b'new', self.drain())
+
     async def test_new_wake_or_mute_cancels_automatic_open(self):
         c = self.client
         await c._listen_after_reply(2)

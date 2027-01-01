@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import logging
 import re
 import secrets
@@ -69,6 +70,53 @@ def _frames(data, offset):
             yield np.repeat(out[:, None], 2, axis=1)
 
 
+def _speaker_match(audio, reference):
+    """Align up to 2 s of linear AEC output with the actual outgoing waveform."""
+    n = min(len(audio), len(reference), 32000)
+    if n < 12800:
+        return None
+    x, y = audio[-n:], reference[-n:]
+    size = 1 << (2 * n - 1).bit_length()
+    corr = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(y, size).conj(), size)[:7200]
+    lag = int(np.argmax(np.abs(corr)))
+    x, y = x[lag:], y[:n - lag]
+    energy = float(np.dot(x, x)) * float(np.dot(y, y))
+    if not (energy > 1e-6 and corr[lag] ** 2 > .15 ** 2 * energy):
+        return None
+    # A strong global peak alone could be a loud passage just before a
+    # real call. Require the energy across the word to match in 20 ms
+    # blocks as well. Weak matches can assist a retry, never veto a call.
+    echo = False
+    if len(x) >= 8000 and corr[lag] ** 2 > .60 ** 2 * energy:
+        count = min(len(x) // 320, 70) * 320
+        a = x[-count:].reshape(-1, 320)
+        b = y[-count:].reshape(-1, 320)
+        power = (a * a).sum(axis=1)
+        cross = (a * b).sum(axis=1) ** 2
+        scale = power * (b * b).sum(axis=1)
+        # Steady, similar-level double talk also passes a moderate global
+        # threshold. Require sections dominated almost entirely by playback.
+        same = power[cross > .45 ** 2 * scale].sum()
+        pure = power[cross > .85 ** 2 * scale].sum()
+        echo = same > .75 * power.sum() and pure > .20 * power.sum()
+    return x, y, echo
+
+
+def _reduce_leak(audio, match):
+    """Subtract residual speaker energy on the existing retry only."""
+    if match is None:
+        return audio
+    x, y, _ = match
+    out = audio.copy()
+    for i in range(0, len(y), 1280):
+        mic, ref = x[i:i + 1280], y[i:i + 1280]
+        amp, power = float(np.dot(mic, ref)), float(np.dot(ref, ref))
+        if len(ref) >= 160 and power > 1e-5 and amp ** 2 > .15 ** 2 * power * float(np.dot(mic, mic)):
+            pos = len(audio) - len(x) + i
+            out[pos:pos + len(ref)] -= max(-1., min(1., amp / (power + 1e-5))) * ref
+    return out
+
+
 def _retire(task):
     if task is not None:
         if not task.done():
@@ -94,7 +142,12 @@ class Reading:
         self.worker = self.request = self.guard_task = self.expires = None
         self.ready = {}
         self.stream = None
-        self.owns = self.tail = False
+        self.owns = False
+        # feeding can lead index while a boundary is still in the player's queue.
+        self.feeding = 0
+        # Average triplets to match the 16 kHz wake window across uneven blocks.
+        self.reference = deque(maxlen=36)
+        self.remainder = None
         self.last_synth = 0.0
         self.version = 0
         self.outstanding = 0
@@ -110,11 +163,73 @@ class Reading:
         buffered = round(self.client.audio.player.buffered() * RATE)
         return max(self.offset, self.sent - buffered)
 
+    def _note_speaker(self, frame):
+        mono = frame[:, 0]
+        if self.remainder is not None:
+            mono = np.concatenate((self.remainder, mono))
+        n = len(mono) // 3 * 3
+        self.remainder = mono[n:].copy() if n < len(mono) else None
+        if n:
+            self.reference.append(mono[:n].reshape(-1, 3).mean(axis=1))
+
+    async def wake_guard(self, audio, extra, delay):
+        """Match on the worker while the normal wake tail is still arriving."""
+        if not self.reference:
+            await asyncio.sleep(delay)
+            return None
+        version, chunks = self.version, tuple(self.reference)
+        trim = round(self.client.audio.player.buffered() * 16000) + extra
+
+        def align():
+            try:
+                reference = np.concatenate(chunks)
+                return _speaker_match(audio, reference[:-trim] if trim else reference)
+            except Exception as exc:
+                log.warning('Reader echo check unavailable: %s', type(exc).__name__)
+                return None  # continue with the original local verification
+
+        match, _ = await asyncio.gather(asyncio.to_thread(align), asyncio.sleep(delay))
+        if match is None:
+            return None
+
+        def guarded(check, later):
+            if not self.owns or self.version != version:
+                return check(later)
+            if match[2]:
+                return '', 'reading_echo'
+
+            def retry():
+                full, meta = later()
+                if not self.owns or self.version != version or full is None or len(full) < len(audio):
+                    return full, meta
+                clean = _reduce_leak(audio, match)
+                return np.concatenate((clean, full[len(audio):])), meta
+
+            return check(retry)
+
+        return guarded
+
+    def _advance(self):
+        # Account for heard audio, not for samples merely handed to the player.
+        # Keep the earlier PCM available for a pause on either side of a join.
+        heard = self._played()
+        while self.index < self.feeding:
+            size = len(self.ready[self.index])
+            if heard < size:
+                break
+            heard -= size
+            self.sent -= size
+            self.done_chars += len(self.parts[self.index])
+            del self.ready[self.index]
+            self.index += 1
+            self.offset = 0
+        return heard
+
     def info(self):
         chars = self.done_chars
         data = self.ready.get(self.index)
         if data is not None:
-            chars += len(self.parts[self.index]) * self._played() // len(data)
+            chars += len(self.parts[self.index]) * min(len(data), self._played()) // len(data)
         return dict(job_id=self.job_id, status=self.state, reason=self.reason, version=self.version,
                     part=min(self.index + 1, len(self.parts)), parts=len(self.parts),
                     percent=100 if self.state == 'finished' else min(99, chars * 100 // self.total))
@@ -130,13 +245,15 @@ class Reading:
             return
         c = self.client
         if c._internal_say_tag == TAG:
-            self.offset = self._played()
+            self.offset = self._advance()
             c._internal_say_playing, c._internal_say_tag = False, ''
             c.audio.player.trim(0)
         self.owns = False
         c._internal_say_lock.release()
         self.stream = None
-        self.tail = False
+        self.feeding = self.index
+        self.reference.clear()
+        self.remainder = None
         # On pause the current input stays compact. No future speech may be queued.
         self.sent = self.offset
 
@@ -184,8 +301,10 @@ class Reading:
     def begin(self, restart=False):
         self._cancel()
         if restart:
-            self.index = self.offset = self.done_chars = self.sent = 0
+            self.feeding = self.index = self.offset = self.done_chars = self.sent = 0
             self.ready.clear()
+        if self.index == len(self.parts):
+            return self._finish()
         self.reason, self.state = '', 'preparing'
         self.user_gen = self.client._user_gen
         self.guard_at = time.monotonic()
@@ -248,21 +367,29 @@ class Reading:
                     return self.pause('interrupted')
                 if now - self.guard_at > 3:
                     return self.stop('permission_unavailable')
-                # A rejected wake candidate must not permanently stop the reading.
-                if getattr(c, '_verifying_wake', 0):
-                    if self.owns and not getattr(c, '_silent_verifying', False):
-                        return self.pause('interrupted')
-                    if now - last_progress > 4:
+                # Never start over a candidate. For an existing clip, continue
+                # feeding until verification actually gives the mic priority.
+                verifying = getattr(c, '_verifying_wake', 0)
+                if verifying and not self.owns:
+                    if now - start > 4:
                         return self.pause('interrupted')
                     await asyncio.sleep(0.04)
                     continue
-                blocked = c._say_internal_blocked()
+                blocked = (c._say_internal_blocked(reading=True) if verifying
+                           else c._say_internal_blocked())
                 if started and blocked:
                     return self.pause('interrupted')
                 if not started and now - start >= WAIT_SECONDS:
                     self.stop('wait_timeout')
                     c.events.publish('toast', {'kind': 'info', 'text': '朗读等待超时，请重新发起'})
                     return
+                if self.owns:
+                    if c._internal_say_tag != TAG or not c._internal_say_playing:
+                        return self.pause('interrupted')
+                    if self.index < self.feeding:
+                        self._advance()
+                    if self.index == len(self.parts):
+                        return self._finish()
                 self._prefetch(now)
                 if self.index in self.ready and self.ready[self.index] is None:
                     return self.pause('synthesis')
@@ -289,48 +416,46 @@ class Reading:
                     self.owns = True
                     c._internal_say_playing, c._internal_say_tag = True, TAG
                     started = True
-                    last_progress = now
-                if c._internal_say_tag != TAG or not c._internal_say_playing:
-                    return self.pause('interrupted')
+                    last_progress = self.last_update = now = time.monotonic()
+                    self._prefetch(now)
                 if self.index not in self.ready:
                     if self.state != 'preparing':
                         self.state = 'preparing'
                         self.publish()
-                    await asyncio.sleep(0.04)
+                    await asyncio.sleep(0.025)
                     continue
-                if self.stream is None:
-                    self.stream = _frames(self.ready[self.index], self.offset)
-                    self.sent = self.offset
+                if self.state != 'playing':
                     self.state = 'playing'
                     last_progress = self.last_update = now
                     self.publish()
                 remaining = player.buffered()
-                if remaining <= (0.025 if self.tail else 0.13):
+                data = self.ready.get(self.feeding)
+                if remaining <= .125 and data is not None:
+                    if self.stream is None:
+                        offset = self.offset if self.feeding == self.index else 0
+                        self.stream = _frames(data, offset)
                     frame = next(self.stream, None)
-                    if frame is not None:
-                        player.push(frame)
-                        if not self.sent and getattr(c, '_ticker_wake', None):
-                            c._ticker_wake.set()
-                        self.sent += len(frame) // 2
-                        last_progress = now
-                    elif not self.tail:
-                        self.tail = True
-                    elif self.index + 1 < len(self.parts) or remaining <= 0:
-                        self.done_chars += len(self.parts[self.index])
-                        del self.ready[self.index]
-                        self.index += 1
+                    if frame is None:
+                        self.feeding += 1
                         self.stream = None
-                        self.sent = self.offset = 0
-                        self.tail = False
-                        if self.index == len(self.parts):
-                            return self._finish()
                         continue
+                    player.push(frame)
+                    self._note_speaker(frame)
+                    if not self.sent and getattr(c, '_ticker_wake', None):
+                        c._ticker_wake.set()
+                    self.sent += len(frame) // 2
+                    last_progress = now
+                    remaining += len(frame) / (RATE * 2)
+                    if remaining <= .125:
+                        continue  # fill the same queue before a short chunk runs dry
                 if now - last_progress > 3:
                     return self.pause('audio')
                 if now - self.last_update >= 1:
                     self.last_update = now
                     self.publish()
-                await asyncio.sleep(0.012 if self.tail else 0.04)
+                # Short and uneven phrases need their next chunk before a
+                # normal 40 ms tick. Prioritise refilling a nearly empty queue.
+                await asyncio.sleep(.01 if remaining < .085 else .02 if remaining < .16 else .04)
         except Exception as exc:
             log.warning('Muse reader failed: %s', type(exc).__name__)
             self.pause('audio')

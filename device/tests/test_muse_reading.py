@@ -85,6 +85,28 @@ class Text(unittest.TestCase):
         self.assertLessEqual(len(muse_api.clean_for_tts(raw)), 195)
         self.assertTrue(muse_api.clean_for_tts(raw).endswith('完整内容已同步到大屏页面'))
 
+    def test_retry_only_removes_correlated_delayed_output(self):
+        rng = np.random.default_rng(75)
+        speaker = rng.normal(0, .1, 32000).astype('float32')
+        near = rng.normal(0, .04, len(speaker)).astype('float32')
+        delay = 1600
+        mixed = near.copy()
+        mixed[delay:] += speaker[:-delay] * .45
+        before = mixed.copy()
+        match = reader._speaker_match(mixed, speaker)
+        self.assertFalse(match[2])
+        clean = reader._reduce_leak(mixed, match)
+        np.testing.assert_array_equal(mixed, before)
+        np.testing.assert_array_equal(clean[:delay], near[:delay])
+        self.assertLess(np.linalg.norm(clean - near), np.linalg.norm(before - near) * .1)
+        for far in (speaker[:1000], speaker, np.zeros_like(near)):
+            self.assertIsNone(reader._speaker_match(near, far))
+        own = np.pad(speaker[:-delay] * .5, (delay, 0))
+        self.assertTrue(reader._speaker_match(own, speaker)[2])
+        # A loud passage just before the question cannot silence a real call.
+        own[-16000:] = near[-16000:]
+        self.assertFalse(reader._speaker_match(own, speaker)[2])
+
     def test_wav_boundary_and_resampling(self):
         data = wav(.39)
         for bad in (None, b'', data[:44], data[:-2], data + b'\0', b'f' * len(data)):
@@ -104,7 +126,7 @@ class Reader(unittest.IsolatedAsyncioTestCase):
             _user_gen=10, _internal_say_tag='', _internal_say_playing=False, _verifying_wake=0,
             ring=None, _muse_reader=None, state='idle', uploading=False, awaiting_text=False,
             in_turn=lambda: False, _internal_say_gen=0, _internal_say_tags={})
-        c._say_internal_blocked = lambda: app.Client._say_internal_blocked(c)
+        c._say_internal_blocked = lambda **kw: app.Client._say_internal_blocked(c, **kw)
         route = SimpleNamespace(owner='paired', scope='my_room', problem='', revision='r0')
         self.route = route
         self.mute = False
@@ -204,6 +226,109 @@ class Reader(unittest.IsolatedAsyncioTestCase):
         await self.act('resume')
         await until(lambda: job.state == 'finished')
         self.assertEqual(self.c._speech.await_args_list[-1], self.c._speech.await_args_list[-2])
+
+    async def test_rejected_silent_candidate_keeps_current_audio_fed(self):
+        self.p.drain = False
+        self.c._speech.return_value = wav(1.8)
+        job = await self.start()
+        await until(lambda: self.p.queued)
+        self.c.state = 'connecting'
+        self.c._silent_verifying = True
+        self.c._verifying_wake = 1
+        initial = self.p.sent
+        for _ in range(6):
+            self.p.queued = 0
+            await asyncio.sleep(.065)
+        self.assertGreater(self.p.sent, initial)
+        self.assertTrue(job.owns)
+        self.c._verifying_wake = 0
+        self.c._silent_verifying = False
+        self.c.state = 'idle'
+        self.p.drain = True
+        self.p.queued = 0
+        await until(lambda: job.state == 'finished')
+
+    async def test_no_new_playback_while_verifying_or_after_alarm(self):
+        self.c._silent_verifying = True
+        self.c._verifying_wake = 1
+        self.c.state = 'connecting'
+        self.p.drain = False
+        job = await self.start()
+        await asyncio.sleep(.12)
+        self.assertEqual(self.p.sent, 0)
+        self.c._verifying_wake = 0
+        self.c._silent_verifying = False
+        self.c.state = 'idle'
+        await until(lambda: job.owns)
+        self.c.state = 'connecting'
+        self.c._silent_verifying = True
+        self.c._verifying_wake = 1
+        self.c.ring = object()
+        await until(lambda: job.state == 'paused')
+        self.assertEqual(self.p.queued, 0)
+
+    async def test_failed_next_clip_keeps_last_samples_of_current(self):
+        self.p.drain = False
+        self.c._speech.side_effect = [wav(.08), None, wav(.08)]
+        job = await self.start('云' * 131)
+        await until(lambda: self.c._speech.await_count == 2)
+        self.p.queued = 960  # 20 ms of the first phrase have not been heard yet
+        await asyncio.sleep(.15)
+        self.assertEqual(self.p.queued, 960)
+        self.p.queued = 0
+        await until(lambda: job.state == 'paused')
+        self.assertEqual((job.reason, job.index), ('synthesis', 1))
+        self.p.drain = True
+        await self.act('resume')
+        await until(lambda: job.state == 'finished')
+        self.assertEqual(self.c._speech.await_count, 3)
+
+    async def test_retry_uses_played_audio_and_discards_old_reference_on_pause(self):
+        self.p.drain = False
+        self.c._speech.return_value = wav(.9)
+        job = await self.start()
+        await until(lambda: job.owns)
+        job.reference.clear()
+        job.remainder = None
+        far = np.arange(48000, dtype=np.float32)
+        for chunk in np.array_split(far, 17):
+            job._note_speaker(chunk[:, None])
+        self.p.queued = 960
+        near = np.ones(16000, dtype=np.float32)
+        original = np.pad(near, (0, 320))
+        later = lambda: (original, 'meta')
+        check = Mock(side_effect=lambda retry: retry())
+        with patch.object(reader, '_speaker_match', return_value=(near, near, False)) as align, \
+                patch.object(reader, '_reduce_leak', return_value=near / 2) as dsp:
+            verify = await job.wake_guard(near, 640, 0)
+            dsp.assert_not_called()
+            clean, meta = verify(check, later)
+            self.assertEqual(meta, 'meta')
+            np.testing.assert_array_equal(clean, original / 2)
+            np.testing.assert_array_equal(align.call_args.args[1], far.reshape(-1, 3).mean(1)[:-960])
+            align.return_value = (near, near, True)
+            echo = await job.wake_guard(near, 640, 0)
+            self.assertEqual(echo(check, later), ('', 'reading_echo'))
+            check.assert_called_once()
+            job.pause()
+            self.assertFalse(job.reference)
+            self.assertIsNone(job.remainder)
+            self.assertIs(echo(check, later)[0], original)
+            dsp.assert_called_once()
+
+    async def test_pause_across_prefed_boundary_then_resume_without_skip(self):
+        self.p.drain = False
+        self.c._speech.return_value = wav(.08)
+        job = await self.start('云' * 255)
+        await until(lambda: self.p.sent >= 7680)
+        self.p.queued = 2880
+        job.pause()
+        self.assertEqual((job.index, job.offset), (1, 480))
+        self.assertEqual(list(job.ready), [1])
+        self.p.drain = True
+        await self.act('resume')
+        await until(lambda: job.state == 'finished')
+        self.assertEqual(self.p.sent - self.p.trimmed, 3 * 3840)
 
     async def test_priority_wake_stops_immediately_no_replay(self):
         self.p.drain = False

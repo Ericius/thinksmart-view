@@ -5,12 +5,16 @@ _SCALE = np.float32(32768.0) if callable(getattr(np, 'float32', None)) else 3276
 
 
 class UploadWindow:
-    def __init__(self):
+    def __init__(self, client=None):
         self.played_until = 0.0
-        self._generation = None
+        # A slow listen acknowledgement must not drain a newer turn's queue.
+        self._generation = self._turn(client) if client is not None else None
+
+    @staticmethod
+    def _turn(client):
+        return client._reply_gen, getattr(client, '_user_gen', 0)
 
     def follow_reply(self, client, message, now):
-        self._generation = (client._reply_gen, getattr(client, '_user_gen', 0))
         if message['route'] != 'default' or client.mute_audio or not client.reply_samples:
             return
         played = client.audio.player.last_sound
@@ -21,7 +25,7 @@ class UploadWindow:
     def still_current(self, client):
         if self._generation is None:
             return True
-        return (self._generation == (client._reply_gen, getattr(client, '_user_gen', 0))
+        return (self._generation == self._turn(client)
                 and client.keys.mic_on and not getattr(client, 'ring', None))
 
     def submit(self, client, backlog, block):

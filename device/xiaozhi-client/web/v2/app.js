@@ -30,10 +30,7 @@ function tick() {
   if ($('bigDate').textContent !== day) $('bigDate').textContent = day;
 }
 
-/* ---- sound level for the capsule's wave ---- */
-// The mic level (RMS) in decibels, so a quiet voice visibly moves the wave. Measured on the device
-// (2026-11-01, 9 listening turns): room noise -74..-80 dBFS with rare blips to -62, normal speech -60..-42 dBFS.
-// Noise stays 0, a quiet voice (-55) reaches ~30%, a normal one (-45) ~58%, a loud one (-30) 100%.
+// Capsule wave, mic RMS (dBFS). Room -80…-74, speech -60…-42. A quiet voice at -55 moves the wave ~30%.
 const MIC_FLOOR = -66, MIC_FULL = -30;   // dBFS
 const micLevel = rms => Math.min(1, Math.max(0, (20 * Math.log10(rms + 1e-6) - MIC_FLOOR) / (MIC_FULL - MIC_FLOOR)));
 
@@ -529,7 +526,7 @@ function fmtTime(t) {
   return pad(d.getHours()) + ':' + pad(d.getMinutes());
 }
 
-// A reply grows sentence by sentence; attach optional native rich media card container (.msg-rich)
+// Growing reply with optional .msg-rich card.
 function fillMsg(el, m) {
   const txt = m.text || '';
   const ts = fmtTime(m.time);
@@ -746,6 +743,9 @@ function restoreBotTools(msgs) {
 let readingPanel, readingSeq = 0;
 const handlers = {
   async muse_reading(data) {
+    const active = ['preparing','waiting','playing'].includes(data?.status);
+    if (active && !ui.reading) window.dispatchEvent(new Event('ts-reading'));
+    ui.reading = active;
     const seq = ++readingSeq;
     if (!readingPanel && !data?.job_id) return;
     try {

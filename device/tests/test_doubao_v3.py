@@ -136,6 +136,19 @@ class DevicePreview(unittest.IsolatedAsyncioTestCase):
         hub.assert_not_awaited()
         client.state = 'idle'
         self.assertEqual(await status(), 200)
+        client._muse_reader = SimpleNamespace(active=True)
+        self.assertEqual(await status(), 409)
+        self.assertEqual(hub.await_count, 1)
+        client._muse_reader.active = False
+        self.assertEqual(await status(), 200)
+
+        async def read_started(*args, **kwargs):
+            client._muse_reader.active = True
+            return 200, {'ok': True, 'audio': 'wav'}
+        hub.side_effect = read_started
+        self.assertEqual(await status(), 409)
+        client._muse_reader = None
+
         async def race(*args, **kwargs):
             client.state = 'listening'
             return 200, {'ok': True, 'audio': 'wav'}
@@ -217,6 +230,33 @@ class Gateway(unittest.TestCase):
         for draft in ({'doubao_v3_voice': 'other'}, {'doubao_v3_api_key': KEY}, {'doubao_v3_speed': True}):
             with self.assertRaises(ValueError):
                 v.plan(draft, self.cfg)
+
+    def test_abandoned_read_ahead_never_reaches_synth(self):
+        import config.logger
+        from loguru import logger
+        with patch.object(config.logger, 'setup_logging', return_value=logger):
+            from core.admin.admin_handler import AdminHandler
+
+        async def probe():
+            handler = AdminHandler({}, gateway_updater=object())
+            handler._read_json = AsyncMock(side_effect=[{'text': t} for t in ('已停止', '已断开', '新提醒')])
+            handler._synthesize = MagicMock(return_value=PCM)
+            req = SimpleNamespace(remote='127.0.0.1', headers={}, transport=MagicMock())
+            req.transport.is_closing.return_value = False
+            async with handler._tts_gate:
+                first = asyncio.create_task(handler.handle_kiosk_tts(req))
+                await asyncio.sleep(0)
+                self.assertFalse(first.done())
+                req.transport = None
+            self.assertEqual((await first).status, 499)
+            req.transport = MagicMock()
+            req.transport.is_closing.return_value = True
+            self.assertEqual((await handler.handle_kiosk_tts(req)).status, 499)
+            req.transport.is_closing.return_value = False
+            self.assertEqual((await handler.handle_kiosk_tts(req)).status, 200)
+            handler._synthesize.assert_called_once_with('新提醒')
+
+        asyncio.run(probe())
 
     def test_phrase_cache_separates_voice_rate_speed_volume(self):
         p = self.initialize(self.cfg)

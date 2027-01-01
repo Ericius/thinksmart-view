@@ -55,7 +55,7 @@ document.currentScript.mountSettings = function ({listen, clean, api, val, row, 
   }
   function available() {
     const ui = window.__tsUi?.status || {};
-    return !document.hidden && (!ui.state || ui.state === 'idle') && !ui.muse_call
+    return !document.hidden && !window.__tsUi?.reading && !ui.wake_busy && (!ui.state || ui.state === 'idle') && !ui.muse_call
       && !['saver', 'blank'].includes(ui.screen_phase) && !!panel.querySelector('[data-voice-preview]')?.offsetWidth;
   }
   async function start(ctl) {
@@ -102,6 +102,7 @@ document.currentScript.mountSettings = function ({listen, clean, api, val, row, 
     if ((pending || sound) && !e.target.closest('[data-voice-preview]')) stop();
   }, true);
   listen(window, 'ts-settings-section', stop);
+  listen(window, 'ts-reading', stop);
   listen(window, 'pagehide', stop);
   clean(stop);
   return {engines, seed, stop};

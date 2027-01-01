@@ -10,12 +10,9 @@ States shown to the page: idle, connecting, listening, thinking, speaking.
   Clearing a thread clears the hub's stored copy too.
 - device.Screen and device.Keys handle display and hardware controls.
 - The client polls for reports, then chimes and connects to read them while idle.
-- Countdowns, alarms and reminders (alarms.py) are kept and rung here; the model only sets them
-  through device tools. A ring lights the screen, switches the speaker to the alarm volume until it
-  stops (the wake word, 停止 or 再睡 on the page; given up on after 10 minutes, a reminder (its chime and words over and over) after 3) and stops whatever
-  the conversation was doing. The volume keys then change only that ring's volume.
-- Bluetooth speaker (bt.py): a phone's music is mixed under the replies, lowered from the wake to the
-  end of the reply, muted while an alarm rings (the phone is asked to pause then and is not resumed).
+- Alarms and reminders interrupt the conversation, light the screen and use
+  their own volume. Stop by wake word or touch. Timeouts are 10 and 3 min.
+- Bluetooth audio ducks during a turn. An alarm mutes it and requests pause.
 """
 from __future__ import annotations
 import asyncio
@@ -1159,8 +1156,7 @@ class Client:
 
     @staticmethod
     def _append_verify_tail(audio, my_backlog, hit_meta, max_extra_s: float = 0.18, since=None):
-        """The sound of a hit with what the microphone has brought since (since: the last block before the hit,
-        when it is not the one the backlog began with)."""
+        """Append audio since the hit, bounded to max_extra_s."""
         if audio is None or my_backlog is None:
             return audio, hit_meta
         try:
@@ -1238,9 +1234,7 @@ class Client:
         return bool(av is not None and av.ready() and av.supports(label))
 
     def _local_wake_check(self, kws_obj, audio, label, meta, later=None):
-        """r87: second look on this device -> (the wake word that was said, or ''; why). The local recogniser
-        (wake_asr) once it is loaded; before that, or if it fails, the wake word model's own check
-        (kws.Kws.verify_local_hit). later: () -> (audio, meta) with the sound that has come in since."""
+        """Check with wake_asr, falling back to Kws.verify_local_hit."""
         if label not in (wake_asr.XIAOZHI_LABEL, wake_asr.MUSE_LABEL):
             # A second hit queued while a built-in was being checked may be a custom word.
             if self.cfg.get('wake_custom_verify') is not True:
@@ -1289,11 +1283,7 @@ class Client:
         return assistant.wake_strictness(getattr(self, 'cfg', None))
 
     async def _second_look(self, kws_obj, label, audio, hit_meta, backlog):
-        """r111: check a wake word hit on this device -> (the word that was said, or ''; why; the sound).
-
-        The spotter goes on listening meanwhile (_on_block, _wake_more). What it catches is looked at next: a call
-        right behind a false alarm, or into the talk of a television, is not lost. The question then starts behind
-        the hit that counted, so the backlog before it goes."""
+        """Buffer during verification. Retain audio following the accepted hit."""
         more = getattr(self, '_wake_more', None)
         since = None
         verified_custom = None
@@ -1302,14 +1292,25 @@ class Client:
             kws_obj.clear_refractory()
         try:
             while True:
-                await asyncio.sleep(0.05)
+                guard = None
+                reader = getattr(self, '_muse_reader', None)
+                if reader and reader.owns and audio is not None and label in assistant.LOCAL_CHECK_LABELS:
+                    extra = sum(map(len, _blocks_after(backlog or (), since)))
+                    guard = await reader.wake_guard(audio, extra, .05)
+                else:
+                    await asyncio.sleep(0.05)
                 if cfg_seq != getattr(self, '_wake_cfg_seq', 0):
                     return '', 'stale', audio
                 sound, meta = self._append_verify_tail(audio, backlog, hit_meta, since=since)
                 later = functools.partial(self._with_more_sound, audio, backlog, hit_meta, since, time.monotonic() + 0.6)
                 if getattr(self, 'cfg', {}).get('wake_custom_verify') and label not in assistant.LOCAL_CHECK_LABELS:
                     later = functools.partial(later, yield_to_default=True)
-                word, why = await asyncio.to_thread(self._local_wake_check, kws_obj, sound, label, meta, later)
+                check = functools.partial(self._local_wake_check, kws_obj, sound, label, meta)
+                if guard:
+                    check = functools.partial(guard, check)
+                word, why = await asyncio.to_thread(check, later)
+                if why == 'reading_echo':
+                    self._wake_heard = kws_obj.last_local_heard = ""
                 if cfg_seq != getattr(self, '_wake_cfg_seq', 0):
                     return '', 'stale', sound
                 log.info('local wake check %s -> %s (%s, heard %s)', label,
@@ -1320,8 +1321,7 @@ class Client:
                     pending = next((item for item in tuple(more) if item[0] in assistant.LOCAL_CHECK_LABELS), None)
                     if pending is not None:
                         if word:
-                            # A second spotter hit isn't a confirmed wake. If the
-                            # default is rejected, keep this call and its command.
+                            # If the default is rejected, keep this call and its command.
                             verified_custom = (word, why, sound, since, self._wake_heard)
                         while more:
                             if more[0] is pending:
@@ -1360,9 +1360,7 @@ class Client:
                 self._wake_more = None
 
     async def voice_wake(self, label, audio, *, capture=None, hit_meta=None):
-        """The wake word model fired. Local Stage-1.5 verification and optional hub verification
-        filter false positives silently before waking the screen or playing chimes; meanwhile
-        backlog keeps preserving any question spoken right after the wake word."""
+        """Check before lighting the screen or chiming. Buffer the spoken question."""
         my_backlog = self.backlog if capture is None else capture[-1]
         cfg_seq = getattr(self, '_wake_cfg_seq', 0)
         testing = time.monotonic() < getattr(self, '_wake_test_until', 0.0)
@@ -1788,7 +1786,7 @@ class Client:
         if followup:
             mode = 'realtime'
         msg_start = {'type': 'listen', 'state': 'start', 'mode': mode, 'route': eff_route}
-        window = UploadWindow()
+        window = UploadWindow(self)
         if followup:
             window.follow_reply(self, msg_start, time.monotonic())
         press = getattr(getattr(self, 'remote_mic', None), 'session', None)
@@ -4266,7 +4264,9 @@ class Client:
                 bt.cancel()
         return 1
 
-    def _say_internal_blocked(self, *, check_playback: bool = True) -> bool:
+    def _say_internal_blocked(self, *, check_playback: bool = True, reading: bool = False) -> bool:
+        verifying = getattr(self, '_verifying_wake', 0) > 0
+        keep = reading and verifying and getattr(self, '_silent_verifying', False)
         prev = getattr(self, 'preview', None)
         aud = getattr(self, 'audio', None)
         audio_bad = bool(getattr(self, '_audio_degraded', False))
@@ -4277,12 +4277,12 @@ class Client:
                 audio_bad = True
         return (
             audio_bad
-            or self.state != 'idle'
+            or (self.state != 'idle' and not (keep and self.state == 'connecting'))
             or self.in_turn()
             or self.uploading
             or self.awaiting_text
             or bool(getattr(self, 'ptt_held', False))
-            or getattr(self, '_verifying_wake', 0) > 0
+            or (verifying and not keep)
             or (time.monotonic() < getattr(self, '_wake_test_until', 0.0))
             or bool(self.ring)
             or bool(prev is not None and not prev.done())

@@ -14,10 +14,12 @@ async def preview_voice(request, client, values, hub):
 
     def busy():
         return (client.state != 'idle' or client.ring or getattr(client, '_verifying_wake', 0)
+                or getattr(getattr(client, '_muse_reader', None), 'active', False)
+                or getattr(client, '_internal_say_playing', False)
                 or client._intercom_active() or client._muse_call_active())
 
     if busy():
-        return result(409, ok=False, error='请在通话或响铃结束后试听')
+        return result(409, ok=False, error='请在设备空闲时试听')
     status, data = await hub({'preview': values}, timeout=12.0)
     if status != 200 or not (data or {}).get('audio'):
         return result(status or 502, ok=False, error=(data or {}).get('error') or '语音网关未响应')
