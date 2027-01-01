@@ -90,3 +90,14 @@ button[aria-pressed="true"] { border-color:var(--hot); background:var(--tint) }
   main { grid-template-rows:auto }
   #edit { min-height:22rem }
 }
+#summary { overflow-wrap:anywhere; gap:0 }
+#summary article { padding:.7em .2em; border-bottom:1px solid var(--line) }
+#summary article:first-child { padding-top:0 }
+#summary label { display:block; color:var(--green); font-size:.9rem }
+#summary article:nth-child(2) label { color:var(--hot) }
+#summary p { margin-top:.15rem }
+#summary div { display:flex; gap:1rem; justify-content:space-between; margin-top:.7em }
+#summary b { color:var(--hot); text-align:right }
+.actions { display:grid; grid-template-columns:1fr 40%; gap:var(--gap) }
+#countdown { color:var(--hot); font-variant-numeric:tabular-nums }
+#reviewHint { text-align:right }

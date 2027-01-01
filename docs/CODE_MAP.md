@@ -174,8 +174,8 @@
 ### 出行插件与主题预览
 
 - 滴滴打车默认关闭，独立开关见 `device/system/bin/thinksmart_plugins.py`。网页后台「功能开关 → 出行」中的「设置」按需加载 `device/admin/web/didi_admin.js`。密钥与最多 12 个常用地点保存在设备 `/var/lib/thinksmart-home/didi.json`（0600），不写入仓库。关闭开关保留配置，可在设置中删除。
-- `device/system/bin/thinksmart_didi.py` 注册后台与主页接口。`thinksmart_didi_mcp.py` 仅查地点、估价和生成滴滴 App 行程链接。`device/home/web/didi.{html,css,js}` 只在打开时加载，复用本地 `qrcode.js`。手机扫码核对并下单，设备不直接下单、付款或取消订单。
-- `core/agent/didi_voice.py` 识别明确的叫车指令，经 `/api/navigate` 与 `home_overlay.js` 传入临时起终点。关闭时跳过本地打车处理，不上传地址。桌面、语音入口与查询接口分别检查开关。
+- `device/system/bin/thinksmart_didi.py` 注册后台与主页接口。`thinksmart_didi_mcp.py` 仅查地点、估价和生成滴滴 App 行程链接。`device/home/web/didi.{html,css,js}` 只在打开时加载，复用本地 `qrcode.js`。仅展示同一次估价的车型与价格，核对起终点、车型后凭一次性凭证生成单个滴滴 HTTPS 链接的二维码。改路线、重估、切换配置或超时会使原凭证失效。手机扫码后在滴滴 App 确认，设备不直接下单、付款或取消订单。
+- `core/agent/didi_voice.py` 识别明确的叫车指令，经 `/api/navigate` 与 `home_overlay.js` 传入临时起终点。语音只填草稿，常用地址由服务端在点选或搜索时解析。关闭时跳过本地打车处理，桌面、语音入口与查询接口分别检查开关。离线回归见 `device/tests/test_didi.py`。
 
 admin/web/theme-<主题>-<land|port>-<dark|light>.webp 是横竖屏 × 深浅色四张桌面实拍图。
 预览按用户顺序从图末尾的底栏逐格取图。改格子或样式时需重拍并更新 _TS_SHOT_VER。

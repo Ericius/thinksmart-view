@@ -45,12 +45,20 @@
     <div id="farePane" hidden>
       <div class="heading"><h2>预估车费</h2><span>车型可多选</span></div>
       <div id="fares" class="scroll"></div>
-      <button class="primary" id="generate">生成打车码</button>
+      <button class="primary" id="review" disabled>核对行程</button>
+    </div>
+    <div id="reviewPane" hidden>
+      <div class="heading"><h2>核对行程</h2><span id="reviewHint">尚未下单</span></div>
+      <div id="summary" class="scroll"></div>
+      <div class="actions">
+        <button id="generate" class="primary" disabled>生成打车码</button>
+        <button id="back">重选车型</button>
+      </div>
     </div>
     <div id="qrPane" hidden>
       <h2>用手机扫码</h2>
       <canvas id="qr" aria-label="滴滴行程二维码"></canvas>
-      <p>请在滴滴 App 中核对行程并确认叫车<br>当前尚未下单</p>
+      <p>尚未下单，请在滴滴 App 核对并确认叫车<br><span id="countdown"></span></p>
       <button id="change">返回选择车型</button>
     </div>
   </section>

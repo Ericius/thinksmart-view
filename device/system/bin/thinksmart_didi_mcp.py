@@ -6,7 +6,8 @@ import json
 import math
 import re
 import secrets
-from urllib.parse import urlsplit
+import unicodedata
+from urllib.parse import unquote, urlsplit
 
 import aiohttp
 
@@ -23,7 +24,8 @@ class RideError(Exception):
 
 
 def _result(obj, rpc_id):
-    if not isinstance(obj, dict) or obj.get('id') != rpc_id or obj.get('error'):
+    if (not isinstance(obj, dict) or type(obj.get('id')) is not int or obj['id'] != rpc_id
+            or 'error' in obj):
         raise RideError('滴滴未接受请求，请检查密钥和服务权限')
     result = obj.get('result')
     if not isinstance(result, dict) or result.get('isError'):
@@ -78,7 +80,7 @@ async def call(key: str, name: str, args: dict) -> dict:
                 if resp.status != 200:
                     raise RideError('滴滴服务暂时不可用')
                 result = await _read(resp, ident)
-                if key in json.dumps(result, ensure_ascii=False):
+                if key in unquote(json.dumps(result, ensure_ascii=False)):
                     raise RideError('滴滴返回异常，请稍后重试')
                 return result
     except (ValueError, RecursionError, aiohttp.ClientError, OSError, asyncio.TimeoutError):
@@ -102,7 +104,9 @@ def _objects(result):
 
 def _text(value, limit=90):
     if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-        return ' '.join(str(value).split())[:limit]
+        text = str(value).strip()
+        if len(text) <= limit and not any(unicodedata.category(c).startswith('C') for c in text):
+            return text
     return ''
 
 
@@ -114,6 +118,17 @@ def _coordinate(raw, bound):
     except (ValueError, TypeError, OverflowError):
         pass
     return None
+
+
+def _distinct(rows, fields):
+    # Different coordinates/products must not look identical on the confirmation screen.
+    seen, conflict = {}, set()
+    for row in rows:
+        key = tuple(''.join(row[f].split()).casefold() for f in fields)
+        if key in seen and row != seen[key]:
+            conflict.add(key)
+        seen[key] = row
+    return [row for key, row in seen.items() if key not in conflict]
 
 
 def locations(result):
@@ -140,21 +155,22 @@ def locations(result):
                 if (lng, lat, name) in seen:
                     continue
                 seen.add((lng, lat, name))
-                address = _text(p.get('address_all') or p.get('address') or parent.get('address_all'))
-                if p is not parent and not address:
-                    address = _text(parent.get('display_name'))
+                address = _text(p.get('address_all') or p.get('address') or parent.get('address_all') or parent.get('address'), 220)
+                if p is not parent:
+                    # Same-named gates are common. Show the parent without mixing its ID with this point.
+                    parent_name = _text(parent.get('display_name') or parent.get('name'))
+                    if parent_name and parent_name not in address and parent_name not in name:
+                        address = ' · '.join(filter(None, (parent_name, address)))
                 found.append(dict(name=name, address=address, city=_text(p.get('city') or parent.get('city'), 32),
                                   lat=lat, lng=lng, poi_id=_text(p.get('poi_id') or p.get('poiId'), 256),
                                   source=_text(p.get('poi_id_source') or parent.get('poi_id_source'), 50)))
-                if len(found) >= 32:
-                    return found
         if found:
             break
-    return found
+    return _distinct(found, ('city', 'name', 'address'))[:32]
 
 
 def route_args(start, end, *, estimate):
-    if (start['lng'], start['lat']) == (end['lng'], end['lat']):
+    if all(float(start[k]) == float(end[k]) for k in ('lng', 'lat')):
         raise RideError('上车点和目的地相同，请重新选择')
     args = {}
     for prefix, point in (('from', start), ('to', end)):
@@ -164,58 +180,108 @@ def route_args(start, end, *, estimate):
             args[prefix + '_name'] = point['name']
             if point.get('poi_id'):
                 args[prefix + '_poi_id'] = point['poi_id']
-    if estimate and start.get('source') and start['source'] == end.get('source'):
-        args['poi_id_source'] = start['source']
+    if estimate:
+        sources = {pt['source'] for pt in (start, end) if pt.get('poi_id') and pt.get('source')}
+        if len(sources) == 1:
+            args['poi_id_source'] = sources.pop()
+        elif len(sources) > 1:
+            # The API has a single provider field. Retain the exact coordinates and names.
+            args.pop('from_poi_id', None)
+            args.pop('to_poi_id', None)
     return args
+
+
+# priceText is denominated in yuan. Never present a wait estimate or discount as a fare.
+_AMOUNT = r'[0-9]{1,6}(?:\.[0-9]{1,2})?'
+_PRICE = re.compile(
+    rf'(?:预计|预估|大约|约|一口价|优惠后|折后|起步价)?\s*[¥￥]?\s*({_AMOUNT})'
+    rf'(?:\s*元?\s*[-–—~～至]\s*[¥￥]?\s*({_AMOUNT}))?\s*元?(?:起|左右|以内)?'
+)
 
 
 def fares(result):
     for obj in _objects(result):
         if not isinstance(obj, dict) or not isinstance(obj.get('items'), list):
             continue
-        rows, seen = [], set()
+        rows, ambiguous = {}, set()
         for item in obj['items'][:40]:
             if not isinstance(item, dict):
                 continue
             name = _text(item.get('productName'), 32)
             fare = _text(item.get('priceText'), 40)
             cat = _text(item.get('productCategory'), 80)
-            if name and fare and cat not in seen and re.fullmatch(r'[a-zA-Z0-9_.:-]+', cat):
-                seen.add(cat)
-                rows.append(dict(name=name, price=fare, category=cat))
-        if rows:
-            return rows
+            if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.:-]*', cat):
+                continue
+            price = _PRICE.fullmatch(fare)
+            if (not name or not price or float(price[1]) <= 0
+                    or price[2] and float(price[2]) < float(price[1])):
+                ambiguous.add(cat)
+                continue
+            if not any(c in fare for c in '¥￥元'):
+                at = price.end(2 if price[2] else 1)
+                fare = fare[:at] + '元' + fare[at:]
+            row = dict(name=name, price=fare, category=cat)
+            if cat in rows and row != rows[cat]:
+                ambiguous.add(cat)
+            rows[cat] = row
+        # Never combine a price from one channel with an identifier from another.
+        valid = (row for cat, row in rows.items() if cat not in ambiguous)
+        return _distinct(valid, ('name', 'price'))
     return []
 
 
+_RIDE_HOST = re.compile(r'(?:[a-z0-9-]+\.)*(?:didichuxing\.com|xiaojukeji\.com|didi\.cn|didiglobal\.com)')
+_LINK_KEYS = {'url', 'link', 'applink', 'appurl', 'rideapplink', 'rideappurl', 'rideurl', 'ridelink',
+              'deeplink', 'shorturl', 'shortlink', 'jumpurl', 'h5url', 'scheme', 'schema', 'data', 'result'}
+
+
+def _candidates(item, depth=0):
+    if depth > 4:
+        return
+    if isinstance(item, dict):
+        for k, v in item.items():
+            if k.lower().replace('_', '') in _LINK_KEYS:
+                yield from _candidates(v, depth+1)
+    elif isinstance(item, list):
+        for part in item[:6]:
+            yield from _candidates(part, depth+1)
+    elif isinstance(item, str):
+        # Match whole links in plain or Markdown messages, never a substring of another URL.
+        for url in re.findall(r"""(?:^|[\s([<："'\x60（])((?:https?|diditaxi|didi)://[^\s<>"'\x60\x00-\x1f，。、“”【】]+)""", item):
+            yield url.rstrip(').,;]）').replace('&amp;', '&')
+
+
+def _safe_url(url):
+    if not 14 <= len(url) <= 2100 or not url.isascii() or any(ord(c) < 33 or ord(c) == 127 for c in url):
+        return False
+    try:
+        u = urlsplit(url)
+        host = u.hostname or ''
+        if (u.scheme != 'https' or host != u.netloc.lower() or not _RIDE_HOST.fullmatch(host)
+                or host == 'mcp.didichuxing.com' or u.path in ('', '/') and not u.query):
+            return False
+    except ValueError:
+        return False
+    # Do not pass an embedded redirect, a raw app command or an order-management action to a scanner.
+    tail = url[len('https://')+len(u.netloc):]
+    for _ in range(4):
+        low = tail.lower()
+        if ('//' in low or '\\' in low or any(ord(c) < 32 or ord(c) == 127 for c in low)
+                or re.search(r'(?:javascript|data|intent|diditaxi|didi|https?):|(?:create|cancel|pay)[_-]?order|'
+                             r'(?:[?&#])(?:url|redirect(?:_?uri|_?url)?|callback|returnurl|scheme|target)=', low)):
+            return False
+        decoded = unquote(tail)
+        if decoded == tail:
+            return True
+        tail = decoded
+    return False
+
+
 def ride_link(result):
-    # No generic URLs from prose, embedded tracking pages or third-party QR services.
-    def candidates(item, depth=0):
-        if depth > 4:
-            return
-        if isinstance(item, dict):
-            for k, v in item.items():
-                if re.search(r'(?:url|link|scheme|data|result)', k, re.I):
-                    yield from candidates(v, depth+1)
-        elif isinstance(item, list):
-            for v in item[:6]:
-                yield from candidates(v, depth+1)
-        elif isinstance(item, str):
-            yield from re.findall(r"""(?:https|diditaxi|didi)://[^\s<>"'\x00-\x1f，。、“”【】]+""", item)
-    for obj in _objects(result):
-        for link in candidates(obj):
-            link = link.rstrip(').,;]）\x60').replace('&amp;', '&')
-            try:
-                u = urlsplit(link)
-                host = u.hostname or ''
-                if not host or u.username is not None or u.port or '\\' in link or not link.isascii():
-                    continue
-                if not 14 <= len(link) <= 2100 or any(ord(c) < 33 for c in link):
-                    continue
-                if u.scheme in ('diditaxi', 'didi') or (
-                        u.scheme == 'https' and host != 'mcp.didichuxing.com'
-                        and re.fullmatch(r'(?:[a-zA-Z0-9-]+\.)*(?:didichuxing\.com|xiaojukeji\.com|didi\.cn|didiglobal\.com)', host)):
-                    return link
-            except ValueError:
-                continue
-    raise RideError('没有收到可用的滴滴链接，请重试或在手机上叫车')
+    # Only the link tool is allowed to supply a QR destination. Reject ambiguous responses.
+    candidates = {link for obj in _objects(result) for link in _candidates(obj)}
+    if len(candidates) == 1:
+        url = candidates.pop()
+        if _safe_url(url):
+            return url
+    raise RideError('未收到唯一可核验的滴滴网页链接，请在手机上核对行程')

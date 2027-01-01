@@ -39,7 +39,7 @@
       <label>滴滴 MCP Key<input name="key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false"></label>
       <p><a href="https://mcp.didichuxing.com/" target="_blank" rel="noopener noreferrer">前往滴滴开放平台获取密钥 ↗</a>　密钥仅保存在这台设备上，读取设置时不会回传。</p>
       <div class="rowD"><h3>常用地点</h3><button class="btn sm" data-add>＋ 添加地点</button></div>
-      <p>最多 12 个，城市留空时使用常用城市。可以说「帮我从家打车去公司」。启用后，使用这台屏幕的人都能选择常用地点。</p>
+      <p>最多 12 个，简称不能重复。城市留空时，保存为当前常用城市。启用后，任何使用这台屏幕的人都能点选常用地点。语音只填草稿，点选常用地点或搜索才会向滴滴查询。</p>
       <div data-list></div>
     </fieldset>
     <p role="alert">正在读取设置…</p>
