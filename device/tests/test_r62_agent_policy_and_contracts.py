@@ -29,6 +29,23 @@ def _load_sync_mod():
 
 
 class TestAgentPolicyLinterAndSchemas(unittest.TestCase):
+    @unittest.skipUnless(IS_REPO, 'requires the repository syntax checker')
+    def test_js_module_and_classic_syntax_without_execution(self):
+        import os
+        import shutil
+        sd = _load_sync_mod()
+        if not (os.access(sd._MAC_JSC_PATH, os.X_OK) or shutil.which('node')):
+            self.skipTest('requires JavaScriptCore or Node')
+        panel = 'device/xiaozhi-client/web/v2/muse_reading.js'
+        valid = 'export function render() {}\nthrow new Error("never execute");'
+        self.assertEqual(sd._check_js_chunks([(panel, valid), ('classic.js', 'let a = 1;')]), [])
+        errors = sd._check_js_chunks([
+            (panel, 'export function render( {'),
+            ('classic.js', valid),
+            ('index.html#script1', 'const a = ;'),
+        ])
+        self.assertEqual([e.split(':', 1)[0] for e in errors], [panel, 'classic.js', 'index.html#script1'])
+
     @unittest.skipUnless(SYNC_TOOL is not None and SYNC_TOOL.is_file(), 'tools/sync_device.py only exists in repo checkout')
     def test_01_pep604_future_annotations_rule(self):
         sd = _load_sync_mod()

@@ -1053,61 +1053,51 @@ def _iter_policy_files(repo_root: Path) -> list[str]:
     return sorted(out)
 
 
+# Loaded exclusively by import() in the voice UI, never by a classic <script>.
+_JS_MODULES = {"device/xiaozhi-client/web/v2/muse_reading.js"}
+
+
 def _check_js_chunks(chunks: list[tuple[str, str]]) -> list[str]:
+    """Parse only. Never import, link or execute the device's JavaScript."""
     if not chunks:
         return []
-    jsc_bin = _MAC_JSC_PATH if os.access(_MAC_JSC_PATH, os.X_OK) else None
-    node_bin = None if jsc_bin else shutil.which("node")
-    if not jsc_bin and not node_bin:
+    jsc = os.access(_MAC_JSC_PATH, os.X_OK)
+    engine = _MAC_JSC_PATH if jsc else shutil.which("node")
+    if not engine:
         return []
-
-    errs: list[str] = []
     with tempfile.TemporaryDirectory() as td:
-        tmp_dir = Path(td)
-        manifest = []
-        for idx, (label, code) in enumerate(chunks):
-            p = tmp_dir / f"chunk_{idx}.js"
-            p.write_text(code, encoding="utf-8")
-            manifest.append({"name": label, "path": str(p)})
-        if jsc_bin:
-            driver = tmp_dir / "driver.js"
-            driver.write_text(
-                "var items = " + json.dumps(manifest) + ";\n"
-                "var failed = false;\n"
-                "for (var i = 0; i < items.length; i++) {\n"
-                "  try { new Function(readFile(items[i].path)); } catch (e) {\n"
-                "    print('JS_ERR::' + items[i].name + '::' + e);\n"
-                "    failed = true;\n"
-                "  }\n"
-                "}\n"
-                "if (failed) quit(1);\n",
-                encoding="utf-8",
-            )
-            r = subprocess.run([jsc_bin, str(driver)], capture_output=True, text=True, timeout=30)
-        else:
-            driver = tmp_dir / "driver.cjs"
-            driver.write_text(
-                "const fs = require('fs');\n"
-                "const items = " + json.dumps(manifest) + ";\n"
-                "let failed = false;\n"
-                "for (const it of items) {\n"
-                "  try { new Function(fs.readFileSync(it.path, 'utf8')); } catch (e) {\n"
-                "    console.log('JS_ERR::' + it.name + '::' + e.message);\n"
-                "    failed = true;\n"
-                "  }\n"
-                "}\n"
-                "if (failed) process.exit(1);\n",
-                encoding="utf-8",
-            )
-            r = subprocess.run([node_bin, str(driver)], capture_output=True, text=True, timeout=30)
-        if r.returncode != 0:
-            for line in (r.stdout + "\n" + r.stderr).splitlines():
-                if line.startswith("JS_ERR::"):
-                    _, name, msg = (line.split("::", 2) + ["", ""])[:3]
-                    errs.append(f"{name}: JavaScript syntax error: {msg}")
-            if not errs:
-                errs.append(f"JavaScript syntax check failed: {(r.stderr or r.stdout).strip()}")
-    return errs
+        tmp = Path(td)
+        files = []
+        for i, (name, text) in enumerate(chunks):
+            path = f"chunk_{i}.js"
+            (tmp / path).write_text(text, encoding="utf-8")
+            files.append([name, path, name in _JS_MODULES])
+        parser = (
+            "const report = print;\n"
+            "function parse(path, esm) { if (esm) checkModuleSyntax(readFile(path)); else checkSyntax(path); }\n"
+            if jsc else
+            "const vm = require('node:vm'), read = p => require('node:fs').readFileSync(p,'utf8');\n"
+            "const report = console.log;\n"
+            "function parse(path, esm) { if (esm) new vm.SourceTextModule(read(path)); else new vm.Script(read(path)); }\n"
+        )
+        driver = "check.js" if jsc else "check.cjs"
+        (tmp / driver).write_text(
+            parser + "for (const [name, file, esm] of " + json.dumps(files) + ") {\n"
+            "  try { parse(file, esm); }\n"
+            "  catch (e) { report('JS_ERR::' + name + '::' + e.message); }\n"
+            "}\n", encoding="utf-8",
+        )
+        cmd = [engine, driver] if jsc else [engine, "--experimental-vm-modules", driver]
+        r = subprocess.run(cmd, cwd=td, capture_output=True, text=True, timeout=30)
+    # macOS jsc may exit successfully even after quit(1). Always read diagnostics.
+    errors = []
+    for line in r.stdout.splitlines():
+        if line.startswith("JS_ERR::"):
+            _, name, message = line.split("::", 2)
+            errors.append(f"{name}: JavaScript syntax error: {message}")
+    if r.returncode:
+        errors.append(f"JavaScript syntax check failed: {(r.stderr or r.stdout).strip()}")
+    return errors
 
 
 def lint_repo_policies(repo_root: Path = REPO_ROOT) -> list[str]:
