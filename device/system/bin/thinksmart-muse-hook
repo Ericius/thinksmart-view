@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Reverse-control commands invoked by Meta Muse VM via musegadget (/etc/musegadget/commands.d).
 
-Runs as the unprivileged `musegadget` account (no shell, no sudo). Talks to
-`thinksmart-client` over its Muse hook socket (/var/lib/thinksmart-muse/hook.sock: only
-"speak" and "set a reminder"; that account is kept off loopback TCP by the egress guard)
-and logs notifications/reminders into `/var/lib/thinksmart-muse/inbox.json`.
+Unprivileged musegadget uses the permission-gated Unix socket.
 THINKSMART_CLIENT_HTTP (tests) switches back to loopback HTTP.
 """
 
@@ -60,6 +57,7 @@ _HOOK_ROUTES = {
     "/api/muse/hook/home/checkin": "/home/checkin",
     "/api/muse/hook/home/brief": "/home/brief",
     "/api/muse/hook/family": "/family",
+    "/api/muse/hook/read": "/read",
     "/api/muse/hook/broadcast": "/broadcast",
     "/api/muse/hook/ops/ssh": "/ops/ssh",
     "/api/muse/hook/ops/lan": "/ops/lan",
@@ -1238,6 +1236,7 @@ _SUBCMDS = {
     "storage": _cmd_storage,
     "family": _cmd_family,
     "notify": _cmd_notify,
+    "read": lambda p: _post_hook_endpoint("/api/muse/hook/read", p, timeout=6.0),
     "broadcast": _cmd_broadcast,
     "alarm": _cmd_alarm,
     "time": _cmd_time,

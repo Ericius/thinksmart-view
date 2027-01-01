@@ -1,5 +1,4 @@
-// ThinkSmart kiosk overlay (round 109, 2026-11-09). Injected by thinksmart-kiosk.py into every
-// top-level page as a WebKit UserScript.
+// ThinkSmart kiosk overlay injected into each top-level page.
 //  * 127.0.0.1:8090 (the base page; the voice client serves it):
 //    - Lays our home page (thinksmart-home, 127.0.0.1:8095) over it as a persistent frame (#tsHomeLayer, z-index 9000).
 //    - Opens sub-pages (QQ音乐 :8091, 服务器监控 :8092, AI讲题 :8096) in an upper full-screen frame (#tsSubLayer, z-index 9100),
@@ -71,7 +70,7 @@
   .app{contain:layout style paint;transition:visibility 0s linear 0s}
   html.ts-homeload .app{visibility:hidden!important;pointer-events:none!important;transition:none!important}
   html.ts-xz-covered .app{visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
-  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsSaverLayer):not(#tsMsgCard):not(#tsMuseActCard):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(.tsb):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
+  html.ts-xz-covered body>*:not(#tsHomeLayer):not(#tsSubLayer):not(#tsSaverLayer):not(#tsMsgCard):not(#tsMuseActCard):not(#tsReader):not(#tsVoicePill):not(#tsNotice):not(#sheet):not(#settings):not(#wifi):not(.tsb):not(#hud):not(#powerOff):not(#ring):not(#tsRotCover):not(#tsVoiceCard):not(#tsOrHint):not(.tskb-dock):not(style):not(script){visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
   #settings,#wifi,#sheet{z-index:9200}
   #wifi{z-index:9205}
   #sheet{z-index:9210}

@@ -219,6 +219,7 @@ class CommandsDescriptorContractTests(unittest.TestCase):
             'thinksmart.ops.ssh.json',
             'thinksmart.photo.control.json',
             'thinksmart.proxy.clash.json',
+            'thinksmart.read.json',
             'thinksmart.family.json',
             'thinksmart.storage.json',
             'thinksmart.sys.diag.json',

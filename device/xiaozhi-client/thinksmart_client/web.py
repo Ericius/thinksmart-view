@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urlsplit
 import aiohttp
 from aiohttp import web
 
-from . import __version__, alarms, muse_api, muse_hook_handlers, net_ctl, ota as _ota, plugins as _plugins, settings_api, update
+from . import __version__, alarms, muse_api, muse_hook_handlers, muse_read_api, net_ctl, ota as _ota, plugins as _plugins, settings_api, update
 from .app import ROOT, Client, local_ip
 
 for _disp_dir in ('/usr/local/bin', str(ROOT.parent / 'kiosk')):
@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 WEB = ROOT / 'web'
 # Fingerprint static files only. A backend restart must not trigger a kiosk reload loop.
 _BUILD_MEMO = {'at': 0.0, 'val': ''}
-_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'settings.js', 'settings_base.js', 'settings_voice.js', 'settings.html')
+_BUILD_ASSETS = ('index.html', 'app.css', 'app.js', 'muse_reading.js', 'settings.js', 'settings_base.js', 'settings_voice.js', 'settings.html')
 _BUILD_EXTRA_ASSETS = (
     '/usr/local/share/thinksmart-monitor/home_overlay.js',
     '/usr/local/share/thinksmart-qqmusic/kiosk_overlay.js',
@@ -159,11 +159,7 @@ async def _create_alarm_from_body(client, body: dict) -> web.Response:
     return web.json_response({'ok': True, 'item': created})
 
 
-# Muse's device commands (thinksmart-muse-hook, started by musegadget as the musegadget
-# account) reach the client only here: a Unix socket in the setgid Muse state dir, group
-# musegadget, offering exactly "speak this" and "set this reminder". That account is kept off
-# 127.0.0.1 TCP by the egress guard (thinksmart-muse-ctl _prepare), so Muse's shell can't use
-# the rest of the kiosk API (settings, plugins, Wi-Fi, mic, family messages on :8095...).
+# Only the group-restricted Unix socket accepts cloud commands.
 MUSE_HOOK_SOCK = '/var/lib/thinksmart-muse/hook.sock'
 _MUSE_HOOK_GROUP = 'musegadget'
 _muse_policy = muse_api._muse_policy()
@@ -178,6 +174,7 @@ def make_muse_hook_app(client) -> web.Application:
         get_policy=lambda: _muse_policy if _muse_policy is not None else muse_api._muse_policy(),
         create_alarm_fn=_create_alarm_from_body,
     )
+    muse_read_api.register(hook, client, _json_dict, local=False)
     client._muse_family = runtime
     hook.on_startup.append(runtime.start)
     hook.on_shutdown.append(runtime.stop)
@@ -1618,6 +1615,7 @@ def make_app(client: Client, display_ctl=None):
         return await runtime.handle(body, screen=True)
 
     app.router.add_post('/api/muse/family', family_api)
+    muse_read_api.register(app, client, _json_dict, local=True)
     app.router.add_get('/api/muse/status', muse_status)
     app.router.add_post('/api/muse/room', muse_room)
     app.router.add_post('/api/muse/send', muse_send)

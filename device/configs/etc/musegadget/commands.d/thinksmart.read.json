@@ -1,0 +1,13 @@
+{
+  "description": "Read aloud a story, report or article on this display. Send one start with the complete text. Never queue fragments or repeat it in notify. Playback waits briefly for the speaker. Night DND always applies.",
+  "exec": ["/usr/bin/python3", "-B", "/usr/local/bin/thinksmart-muse-hook", "read"],
+  "required": {
+    "action": {"type": "string", "description": "start, status, pause, resume, restart (from beginning), or stop (discard)."}
+  },
+  "optional": {
+    "text": {"type": "string", "description": "Full plain text, 1 to 10000 characters. Required only for start."},
+    "title": {"type": "string", "description": "Short display title, up to 60 characters, only for start."},
+    "job_id": {"type": "string", "description": "Required for controls. Use the exact job_id from start or status. Do not target a different job."}
+  },
+  "timeout_ms": 8000
+}

@@ -14,6 +14,7 @@ Embedded ARM64 Linux appliance (`2 GB` RAM, `3.1 GiB` rootfs eMMC) paired with M
 - **Photos, clips, recordings** are files; read the returned `path` with `file.read`.
 - **Prefer built-in `thinksmart.*` commands** (UNIX socket, permission-gated in Admin Console):
   - `thinksmart.device.status` / `display` / `navigate` / `music` / `scene` (`normal`, `goodnight`, `quiet`, `morning`)
+  - For stories, reports or long speech use `thinksmart.read` once (action=start, title, full text up to 10000 chars). Never split into notifications. Keep job_id for pause/resume/restart/stop. Wait for status=finished before follow-up. No DND override.
   - `thinksmart.notify` / `broadcast` (`listen=true`) / `converse` (voice calls) / `card` (popup, actions, attachment_url, `inbox=true` for file intake) / `alarm` / `time`
   - `thinksmart.family` tasks, files, digests. Confirm file-derived tasks. For a prior report use last_report(query=original question), even on voice.
   - `thinksmart.home.brief` / `message` / `countdown` / `checkin` / `schedule`

@@ -1,9 +1,5 @@
-"""Muse Cloud bridge for dedicated dual-wake word routing (e.g. 「你好缪斯」).
-
-Routes speech woken by the dedicated Muse wake word directly to Meta's local
-musegadget Unix socket (`/run/musegadget/musegadget.sock`), bypassing normal
-XiaoZhi LLMs/call_names/fast_time and keeping the selected Muse chat synced with
-the user's mobile/desktop Muse App.
+"""Route Muse-woken speech to the local gadget socket and synchronize the
+selected conversation. These turns bypass XiaoZhi's usual LLM and local tools.
 """
 
 from __future__ import annotations
@@ -1034,6 +1030,8 @@ def _spawn_watch_task(baseline: dict) -> None:
             await asyncio.to_thread(
                 upsert_inbox_reply, recorded, "done", "async", reply_to=reply_to
             )
+            if not (final_text or "").strip():
+                return
             spoken_src = clean_for_tts(f"Muse 任务完成了：{recorded}", max_chars=MAX_SPEAK_CHARS) or "Muse 云电脑任务已完成，请在大屏或手机 Muse 查看。"
             await asyncio.to_thread(announce_sync, spoken_src, "muse-done")
         else:
@@ -1183,15 +1181,14 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
 
             if isinstance(raw_reply, str) and not partial:
                 final_body = raw_reply.strip() or "Muse 任务已完成，但没有返回文本内容。"
-                # Keep the durable inbox write, but let speech preparation
-                # overlap the file lock and fsync on the device's eMMC.
+                # Tool-only replies stay visible in the inbox without synthesizing a placeholder.
                 saving = asyncio.create_task(asyncio.to_thread(
                     _append_voice_turn, prompt, final_body, "done", msg_id))
                 saving.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
                 try:
                     if turn_aborted or turn_gen.stale(conn, gen) or getattr(conn, "client_abort", False):
                         return
-                    if room_stale or not rooms.live():
+                    if room_stale or not rooms.live() or not raw_reply.strip():
                         await _finish_tts_fallback(conn, gen)
                         return
                     spoken = clean_for_tts(final_body) or "Muse 已返回结果，请在大屏或手机 Muse 查看。"

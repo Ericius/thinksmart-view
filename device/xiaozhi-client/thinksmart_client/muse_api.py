@@ -79,7 +79,7 @@ MUSE_TTS_TAGS: tuple[str, ...] = (
     'muse_reply',
     'muse_done',
     'muse-done',
-    'muse-notify',
+    'muse-notify', 'muse-reading',
     'muse-card',
     'muse-broadcast',
     'muse-converse',
@@ -192,7 +192,6 @@ def _friendly_muse_error(raw: object) -> str:
     if 'sdk token' in low:
         return 'Muse SDK Token 无效或已过期，请在管理后台重新保存'
     if 'token' in low or 'unauthorized' in low or '401' in low or 'auth' in low:
-        # A sleeping cloud refuses this device's sign-in as well, so that comes first.
         return CLOUD_REFUSED_TEXT
     if 'timeout' in low or 'timed out' in low:
         return 'Muse 云端响应超时，请稍后再试'
@@ -205,7 +204,6 @@ def _friendly_muse_error(raw: object) -> str:
         return CLOUD_AWAY_TEXT
     if any(k in low for k in ('connect', 'refused', 'reset', 'broken pipe', 'network', 'no such file')):
         return 'Muse 服务连接中断，请检查服务与网络配置'
-    # What is left is technical English from the SDK, unless it was written for the screen already.
     return msg[:160] if _CJK_RE.search(msg) else 'Muse 暂时没能处理，请稍后再试'
 
 
@@ -224,13 +222,8 @@ def clean_for_display(text: str) -> str:
     return 'Muse 已生成图表或交互卡片，请在手机 Muse App 查看。' if had_widget else ''
 
 
-def clean_for_tts(text: str, max_chars: int = MAX_SPEAK_CHARS) -> str:
-    """Convert Muse markdown reply into natural concise speech within hub TTS limit."""
-    limit = min(int(max_chars or MAX_SPEAK_CHARS), MAX_SPEAK_CHARS)
-    s = str(text or '').strip()
-    if not s:
-        return ''
-    s, _ = _strip_widgets_safe(s)
+def speech_text(text: str) -> str:
+    s, _ = _strip_widgets_safe(str(text or '').strip())
     s = _CODE_BLOCK_RE.sub(' 代码片段已跳过。', s)
     s = _UNCLOSED_CODE_RE.sub(' 代码片段已跳过。', s)
     s = _MD_IMG_RE.sub(lambda m: m.group(1) or '', s)
@@ -241,7 +234,12 @@ def clean_for_tts(text: str, max_chars: int = MAX_SPEAK_CHARS) -> str:
     s = re.sub(r'(?m)^\s*(?:[-*+•]|\d+[.)])\s+', '', s)
     s = re.sub(r'[`*_~>|]+', '', s)
     s = re.sub(r'(?<=[^。！？!?；;，,：:\s])\s*\n+\s*', '。', s)
-    s = re.sub(r'\s+', ' ', s).strip()
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def clean_for_tts(text: str, max_chars: int = MAX_SPEAK_CHARS) -> str:
+    limit = min(int(max_chars or MAX_SPEAK_CHARS), MAX_SPEAK_CHARS)
+    s = speech_text(text)
     if len(s) > limit:
         tail = '……完整内容已同步到大屏页面'
         keep = max(24, limit - len(tail))
@@ -987,7 +985,7 @@ def room_status():
 
 
 async def change_room(client, body):
-    """The only writer for selection. Do not hold the call lock over a cloud operation."""
+    """Only writer. Release the call lock before cloud requests."""
     if not plugins.is_plugin_enabled('muse'):
         return 409, {'ok': False, 'error': 'Muse 插件未开启'}
     if (not isinstance(body, dict) or set(body) - {'action', 'revision', 'name', 'draft_key'}
@@ -1045,6 +1043,8 @@ async def change_room(client, body):
                 err_txt = _friendly_muse_error(daemon_err) if daemon_err else '仍用主会话。专属会话待确认，请先检查，系统不会自动重发。'
                 return 409, {'ok': False, 'error': err_txt}
             r = await asyncio.to_thread(rooms.save, r, verified=True, enabled=True, name=name)
+        if getattr(client, '_muse_reader', None):
+            client._muse_reader.stop('room')
         client._muse_live_stt = ''
         client._muse_live_stt_at = 0.0
         return 200, {'ok': True, 'room': room_status()}
@@ -1448,17 +1448,12 @@ async def _watch_async_completion(client, sock_p: str, baseline: dict) -> None:
     if cur_txt or terminal_status == 'completed':
         done_txt = cur_txt or seed_reply or 'Muse 云端任务已完成。'
         failed_out = (terminal_status in _FAILED_STATUSES) or (stream_error and not done_msgs)
-        entry_ok: dict[str, object] = {
-            'role': 'muse',
-            'text': done_txt,
-            'source': 'async',
-            'status': 'error' if failed_out else 'done',
-            'reply_to': msg_ref,
-        }
+        entry_ok = dict(role='muse', text=done_txt, source='async',
+                        status='error' if failed_out else 'done', reply_to=msg_ref)
         if is_silent:
             entry_ok['silent'] = True
         await asyncio.to_thread(upsert_inbox_reply, entry_ok)
-        if not is_silent:
+        if not is_silent and (cur_txt or seed_reply or failed_out):
             prefix = 'Muse 任务异常：' if failed_out else 'Muse 已完成：'
             _speak_nonblocking(client, done_txt, 'muse_done', prefix=prefix)
         return
@@ -1706,7 +1701,8 @@ async def send_message(client, text: str) -> tuple[int, dict]:
                             'reply_to': msg_id,
                         },
                     ])
-                    _speak_nonblocking(client, done_txt, 'muse_reply')
+                    if reply:
+                        _speak_nonblocking(client, done_txt, 'muse_reply')
                     return 200, {
                         'ok': True,
                         'status': 'done',

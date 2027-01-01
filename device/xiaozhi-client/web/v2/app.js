@@ -1,8 +1,4 @@
-// The kiosk's base page (127.0.0.1:8090). It renders what the voice client streams on /events and sends the buttons back.
-// 2026-11-25 (Claude, the user's decision): 小麦 has no page of its own any more. Waking it shows the capsule and its
-// cards over whatever is on screen (home_overlay.js reads #messages and the events from here); this page keeps the settings
-// (with the conversation as one of its sections), the model sheet, Wi-Fi, the ringing alarm, toasts and the volume bar, and
-// a base screen for when the home page cannot be reached.
+// Kiosk shell at 8090. Share the event stream across all themes.
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -13,8 +9,7 @@ const ui = {
   thread: { entry: null, messages: [] },
   ptt: false,
   alarms: { synced: true, items: [], missed: [], ringing: null, volume: 70, tone: 'coffee', tones: {} },
-  bluetooth: null,
-  airplay: null,
+  bluetooth: null, airplay: null,
 };
 
 const SUGGEST = [
@@ -48,7 +43,6 @@ function modelName() {
   return cur ? cur.label : '模型';
 }
 const shownState = () => (ui.ptt ? 'listening' : ui.status.state);
-// the capsule and its notices (home_overlay.js) read the same data
 window.__tsUi = ui;
 const uiChanged = () => { try { window.dispatchEvent(new CustomEvent('ts-ui-data')); } catch (e) { /* no overlay */ } };
 
@@ -96,8 +90,7 @@ function openSheet(on) {
   syncSheetOpenClass();
 }
 
-// The page switches at once and the hub catches up; if it fails, back to what the client last said.
-// While a switch is on its way, the client's events about the old model don't flip the page back.
+// Show a switch immediately. Ignore the old model's events until success or rollback.
 const server = { models: null, thread: null };
 const seenThreads = {};   // entry -> the client's messages for that model, shown at once when switching to it
 let switching = null;
@@ -328,8 +321,7 @@ function bindSmartSlider(el, onScrub, onCommit) {
   });
 }
 
-// The conversation feeds the voice overlay even while Settings is unmounted.
-// Keep that node alive and move it into the sheet only for the duration of a visit.
+// Keep the conversation alive for the voice overlay when Settings unmounts.
 let settingsView = null, settingsLoad = null, settingsSection = true, settingsReleaseTimer = 0;
 let setSection = 'display', screenRevision = 0, dispPollTimer = 0, shellSeq = 0;
 const dispState = { loaded: false, auto: false, level: 100, lux: null, sensor_ok: false, dimmed: false };
@@ -718,7 +710,6 @@ function renderPending() {
   renderHead();
 }
 
-/* ---- overlays ---- */
 function toast(text, kind) { tsBubble(text, { kind }); }      // kind：'error'、'info'，不写就按文字认
 
 let hudTimer = null;
@@ -752,13 +743,22 @@ function restoreBotTools(msgs) {
     }
   }
 }
+let readingPanel, readingSeq = 0;
 const handlers = {
-  muse_card() {
-    window.dispatchEvent(new CustomEvent('ts-muse-card'));
+  async muse_reading(data) {
+    const seq = ++readingSeq;
+    if (!readingPanel && !data?.job_id) return;
+    try {
+      readingPanel ||= import('/static/v2/muse_reading.js');
+      const panel = await readingPanel;
+      if (seq === readingSeq) panel.render(data);
+    } catch { readingPanel = null; }
   },
+  muse_card() { window.dispatchEvent(new CustomEvent('ts-muse-card')); },
   snapshot(s) {
     if (ui.build && s.build && s.build !== ui.build) return location.reload();   // client restarted (deployed)
     ui.build = s.build;
+    handlers.muse_reading(s.muse_reading);
     showWakeLabel(s.wake_label);
     pttEnd();
     saveBotTools(ui.thread.messages);
@@ -1018,7 +1018,6 @@ function connectEvents() {
   });
 }
 
-/* ---- buttons ---- */
 function post(path, body) {
   const opts = { method: 'POST' };
   if (body) Object.assign(opts, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

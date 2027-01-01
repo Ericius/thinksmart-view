@@ -635,6 +635,14 @@ class MuseDualWakeTests(unittest.TestCase):
                     await muse_bridge.handle(conn, '你好缪斯 查下周三机票', gen=1)
                     self.assertIn('周三最低票价', spoken_texts[-1])
 
+                    # A successful tool-only turn must free the speaker for the story.
+                    count = len(spoken_texts)
+                    with mock.patch.object(muse_bridge, 'send_chat_message_async',
+                                           return_value={'ok': True, 'reply': '', 'message_id': 'u-reading'}):
+                        await muse_bridge.handle(conn, '你好缪斯 请朗读故事', gen=1)
+                    self.assertEqual(count, len(spoken_texts))
+                    self.assertEqual(tts_stops[-1], 'stop')
+
                     # 3. Long running / partial ack + background completion watcher
                     server_behavior['mode'] = 'async'
                     await muse_bridge.handle(conn, '你好缪斯 监控下周机票降价', gen=1)
@@ -921,6 +929,7 @@ class MuseDualWakeTests(unittest.TestCase):
             'thinksmart.ops.ssh.json',
             'thinksmart.photo.control.json',
             'thinksmart.proxy.clash.json',
+            'thinksmart.read.json',
             'thinksmart.storage.json',
             'thinksmart.sys.diag.json',
             'thinksmart.time.json',

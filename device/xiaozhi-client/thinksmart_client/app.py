@@ -1,26 +1,15 @@
 """The voice client: wake word → listen → hub replies → follow-up window → idle.
 
 States shown to the page: idle, connecting, listening, thinking, speaking.
-- Wake (voice or button): chime, connect if needed, stream the microphone ("realtime": the
-  hub cuts sentences with its VAD).
-- Once the hub has recognised what was said, the microphone stops uploading until the reply has
-  been played: talking during a reply (to someone else, "嗯", a cough) never interrupts it. Only
-  the wake word (still listened for meanwhile) or the button does: the reply stops, the hub is told
-  how much of it was heard (it keeps only that in the context), and what is said next is a new turn.
-  The same while the hub is still recognising what was said (the wake word is listened for again
-  once its VAD says the user stopped) or thinking: the question is dropped, whatever of that turn
-  still arrives (its text, its reply) is ignored, and the mic opens for a new one at once.
-- After a reply the microphone stays open for follow_up_seconds, then stops uploading.
-  The connection itself stays until the hub closes it (no speech for ~2 minutes, an exit
-  word, the end button), so waking again within that time keeps the conversation.
-- The hub keeps every model's conversation on disk (data/chat.db) and gives the next connection
-  its recent part, so the page's threads survive a closed connection and a restart: they are loaded
-  from the hub (/kiosk/chat/history) when not connected. Clearing them (settings, or saying
-  "清除聊天记录") clears the hub's copy too.
-- The screen stays on while not idle and blanks after the user's screen-off (device.Screen); the volume
-  keys and the mic-mute switch are handled here too (device.Keys).
-- Reports (long tasks finishing later) are polled from the hub: when idle the client chimes and
-  connects so the hub reads them.
+- A wake word or button interrupts playback and starts a new turn. Only the heard
+  portion is kept. Ordinary speech cannot cut off a reply. During recognition or
+  thinking, a wake discards the previous question and any late response.
+- The microphone stays open for follow_up_seconds. The session lasts until
+  the hub closes the connection, an exit word, or the end button.
+- Model history is restored from the hub (/kiosk/chat/history) on reconnect.
+  Clearing a thread clears the hub's stored copy too.
+- device.Screen and device.Keys handle display and hardware controls.
+- The client polls for reports, then chimes and connects to read them while idle.
 - Countdowns, alarms and reminders (alarms.py) are kept and rung here; the model only sets them
   through device tools. A ring lights the screen, switches the speaker to the alarm volume until it
   stops (the wake word, 停止 or 再睡 on the page; given up on after 10 minutes, a reminder (its chime and words over and over) after 3) and stops whatever
@@ -289,6 +278,8 @@ def _blocks_after(backlog, since):
 
 def _interrupt_internal_clip(client):
     """Release the shared player once, before another source queues its audio."""
+    if getattr(client, '_internal_say_tag', '') == 'muse-reading' and getattr(client, '_muse_reader', None):
+        client._muse_reader.pause('interrupted')
     if getattr(client, '_internal_say_playing', False):
         client._internal_say_playing = False
         client._internal_say_tag = ''
@@ -1101,7 +1092,8 @@ class Client:
     def snapshot(self, brief=False):
         out = {'status': self.status(), 'alarms': self.alarm_view(), 'bluetooth': self.bt.view()}
         if not brief:
-            # All themes share the same prompt. No polling or settings load at startup.
+            if getattr(self, '_muse_reader', None):
+                out['muse_reading'] = self._muse_reader.view()
             out['wake_label'] = assistant.primary_wake_label(getattr(self, 'cfg', None))
             out['models'] = self.models
             out['thread'] = {'entry': self.view_entry(), 'messages': self.threads.get(self.view_entry(), [])}
@@ -4266,6 +4258,8 @@ class Client:
             return 0
         self._internal_say_gen += 1
         self._internal_say_tags[t] = self._internal_say_gen
+        if t == 'muse-reading' and getattr(self, '_muse_reader', None):
+            self._muse_reader.pause('interrupted')
         if t == 'muse-broadcast':
             bt = getattr(self, '_broadcast_task', None)
             if bt is not None and not bt.done():
@@ -4306,6 +4300,8 @@ class Client:
     async def say_internal(self, text: str, tag: str = '', from_duck: bool = False):
         tag_s = str(tag or '').strip()
         start_gen = self._internal_say_gen
+        if getattr(self, '_internal_say_tag', '') == 'muse-reading':
+            _interrupt_internal_clip(self)
         say_lock = getattr(self, '_internal_say_lock', None)
         if say_lock is None:
             say_lock = self._internal_say_lock = asyncio.Lock()
@@ -4370,6 +4366,8 @@ class Client:
         say_tags = getattr(self, '_internal_say_tags', None)
         if not isinstance(say_tags, dict):
             say_tags = {}
+        if getattr(self, '_internal_say_tag', '') == 'muse-reading':
+            _interrupt_internal_clip(self)
         say_lock = getattr(self, '_internal_say_lock', None)
         if say_lock is None:
             say_lock = self._internal_say_lock = asyncio.Lock()
