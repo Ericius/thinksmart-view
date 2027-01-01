@@ -1005,8 +1005,6 @@ function applySettingsPluginVisibility(flags) {
   if (svPhotoBtn) svPhotoBtn.hidden = f.photos === false;
   const svMuseBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="muse"]');
   if (svMuseBtn) svMuseBtn.hidden = f.muse === false;
-  const svMarketBtn = $('svStyleSeg')?.querySelector('button[data-sv-style="market"]');
-  if (svMarketBtn) svMarketBtn.hidden = !f.market;
   settingsView?.refreshPlugins();
   if ($('settings')?.classList.contains('on')) {
     const curBtn = $('setNav')?.querySelector(`button[data-sec="${setSection}"]`);

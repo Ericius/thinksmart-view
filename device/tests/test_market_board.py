@@ -863,7 +863,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         js = """
         let swipe=null, scrolling=false, repaint=false, now=0, cancelled=0, blocked=0;
         const miniPending=new Set(), performance={now:()=>now}, listeners={}, window={PointerEvent:true};
-        const clearTimeout=()=>{}, rotationTimer=0, scrollTimer=0, saver=false, scheduleRotation=()=>{};
+        const clearTimeout=()=>{}, rotationTimer=0, scrollTimer=0, scheduleRotation=()=>{};
         const onScroll=()=>{scrolling=false}, matchMedia=()=>({matches:false});
         const track={style:{},animate:()=>({effect:{getComputedTiming:()=>({progress:0.5})},cancel(){cancelled++}})};
         const box={firstElementChild:track,scrollTop:0,clientHeight:500,scrollHeight:1500,
@@ -1046,7 +1046,7 @@ class Market(unittest.IsolatedAsyncioTestCase):
         """
         js += src[src.index('const rows=new Map()'):src.index('async function loadChart(')]
         js += src[src.index('let miniRun='):src.index('/* ---- the whole market ---- */')]
-        js += src[src.index('let resized;'):src.rindex('if(!saver&&parent!==window)')]
+        js += src[src.index('let resized;'):src.rindex('if(parent!==window)')]
         js += """
         const seen=()=>children.map(el=>el.dataset.code).join();
         renderList();

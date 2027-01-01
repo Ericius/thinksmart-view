@@ -109,9 +109,8 @@ article{background:var(--card);border:1px solid var(--rim);border-radius:3.5vmin
 #scale{display:flex;align-items:center;gap:.8vmin;font-size:1.95vmin;color:var(--soft);white-space:nowrap}#scale [hidden]+i{margin-left:0}#total{margin-right:1.6vmin}#scale i{width:13vmin;height:1.1vmin;border-radius:.5vmin;background:linear-gradient(90deg,var(--downheat),var(--mid),var(--upheat))}
 #note{color:var(--soft);font-size:2.05vmin;margin-top:.6vmin;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}#note b{color:var(--fg)}
 main .wait{flex:1;align-self:stretch;display:flex;flex-direction:row;align-items:center;justify-content:center;color:var(--soft);font-size:2.2vmin;text-align:center}
-.saver .bar{min-height:0;justify-content:flex-end}
 .more{padding:1.4vmin 1.3vmin;color:var(--soft);font-size:2.05vmin;line-height:1.5}
-[hidden],.saver :is(#back,.more,#rotate,#tabs,#periods,.filters,#star,#sort),html:not(.saver) #title{display:none!important}
+[hidden]{display:none!important}
 @media(orientation:portrait){
 body{padding:2.6vmin 2.8vmin}header{height:7vmin;margin-bottom:2vmin;gap:1.1vmin}#back{width:14.8vmin}#tabs button{min-width:9.4vmin}#states{display:none}#hint{margin-left:auto}main{gap:2vmin}
 .top{grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);gap:1.4vmin}#facts{column-gap:.9vmin}#facts dd{font-size:2.12vmin}
@@ -200,7 +199,6 @@ html.vista #cells button { border-radius: 1.6vmin; }
 <body>
 <header>
 <button id="back" aria-label="返回主页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>主页</button>
-<h1 id="title">行情看板</h1>
 <nav id="tabs" aria-label="页面"><button data-v="watch">自选</button><button data-v="market">大盘</button><button data-v="futures">期货</button></nav>
 <div id="states"></div><span id="hint" role="status">正在获取行情…</span>
 <button id="rotate" hidden>轮播</button><time id="clock"></time>
@@ -233,13 +231,11 @@ html.vista #cells button { border-radius: 1.6vmin; }
 <script>
 'use strict';
 const $=id=>document.getElementById(id), root=document.documentElement;
-const saver=new URLSearchParams(location.search).get('saver')==='1';
-root.classList.toggle('saver',saver);
 const api='/api/home/market', MODES={day:'分时','5m':'五日',k:'日K',w:'周K',m:'月K'};
 const OUNCE=['XAU','XAG'];   // quoted in dollars per ounce
 const START={day:'day','5d':'5m','1mo':'k'};   // the opening period chosen in the settings
 const COLUMNS=[['d5','近 5 日'],['m1','近 1 月'],['m3','近 3 月'],['ytd','今年'],['y1','近 1 年']];
-let shown=saver?true:(()=>{try{return parent===window||!parent.document.body.classList.contains('paused')}catch(_){return true}})(), generation=0, feed, over=null, view='watch', selected='', mode='day', paused=false, offline=false, disabled=false;
+let shown=(()=>{try{return parent===window||!parent.document.body.classList.contains('paused')}catch(_){return true}})(), generation=0, feed, over=null, view='watch', selected='', mode='day', paused=false, offline=false, disabled=false;
 let refreshTimer, rotationTimer, clockTimer, tipTimer, chartSerial=0, chart=null, geo=null, sector='', pendingStreak=0;
 let category='常看', region='main', rank='sectors', focusCode='', pendingSelection='', scrollTimer;
 // Each page of futures keeps its own list, selection, period and scroll position.
@@ -304,12 +300,11 @@ function big(x){
 }
 function make(tag,cls,text){const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el}
 const put=(id,...nodes)=>$(id).replaceChildren(...nodes);
-const notify=data=>{if(!saver&&parent!==window)parent.postMessage(data,location.origin)};
+const notify=data=>{if(parent!==window)parent.postMessage(data,location.origin)};
 function leave(){notify({ts:'touch',on:false});notify({ts:'closeMarket'})}
 $('back').onclick=leave;
 window.addEventListener('keydown',e=>{
  if(e.key==='Escape'||e.key==='Backspace'||e.key==='BrowserBack'){e.preventDefault();leave();return}
- if(saver)return;
  if((e.key==='ArrowDown'||e.key==='ArrowUp')&&view!=='market'&&lineup.length>1){
   e.preventDefault();
   const i=Math.max(0,lineup.indexOf(selected)), step=e.key==='ArrowDown'?1:-1;
@@ -1080,14 +1075,11 @@ function scheduleRotation(){
  const delay=view==='futures'?0:feed?.config.rotate||0;
  $('rotate').hidden=!delay||feed.items.length<2||view!=='watch';
  $('rotate').textContent=paused?'继续轮播':'暂停轮播';
- if(!active()||paused||busy()||!delay||!saver&&$('rotate').hidden)return;
+ if(!active()||paused||busy()||!delay||$('rotate').hidden)return;
  rotationTimer=setTimeout(()=>{
   if(!lineup.length)return;
   const i=lineup.indexOf(selected);
-  // The screen saver ends each round with the whole market.
-  if(saver&&view==='watch'&&i===lineup.length-1)show('market');
-  else if(view==='market')show('watch',lineup[0]);
-  else select(lineup[(i+1)%lineup.length],mode);
+  select(lineup[(i+1)%lineup.length],mode);
   scheduleRotation();
  },delay*1000);
 }
@@ -1255,7 +1247,7 @@ function renderSectors(){
  const line=r?[make('b','',r.name),`　${r.up}/${r.total} 家上涨 · 领涨 ${r.lead} ${p(r.lead_pct)} · 5 日 ${p(r.d5)} · 20 日 ${p(r.d20)}`+(innerWidth>innerHeight?' · 今年 '+p(r.ytd):'')+(r.flow?` · 主力净流${r.flow>0?'入':'出'} ${big(Math.abs(r.flow))}`:'')]:
   s.rank==='active'?[from+'成交最多 ',make('b','',first.name+' '+big(first.amount))]:
   [from+(s.rank==='movers'?'涨幅最大 ':'最强 '),make('b','',first.name+' '+p(first.pct)),s.rank==='movers'?' · 跌幅最大 ':' · 最弱 ',make('b','',last.name+' '+p(last.pct))];
- if(!r&&!saver)line.push(first.code?' · 点一格看走势':' · 点一格看领涨股和近期表现');
+ if(!r)line.push(first.code?' · 点一格看走势':' · 点一格看领涨股和近期表现');
  put('note',...line);
 }
 function renderMarket(){
@@ -1331,12 +1323,11 @@ function pause(){
  const data=view==='market'?over:feed;
  if(offline||!data)return Math.min(30,3*2**Math.min(Math.max(failures-1,0),4));
  if(data.pending){
-  if(saver)return 1.5;
   return pendingStreak<=1?.4:pendingStreak===2?.8:1.5;
  }
  // Nothing to fetch does not mean nothing to say: a list changed in the settings should not take a minute to get here.
  const next=data.next||data.config?.refresh||30;
- return saver?Math.max(15,next):Math.min(15,next);
+ return Math.min(15,next);
 }
 async function update(){
  const gen=++generation;
@@ -1416,7 +1407,7 @@ async function update(){
   else $('loading').textContent='连接中断，稍后自动重试';
  }finally{
   if(active()&&!disabled&&gen===generation){
-   const elapsed=received&&!offline&&!saver?performance.now()-received:0;
+   const elapsed=received&&!offline?performance.now()-received:0;
    refreshTimer=setTimeout(update,Math.max(250,pause()*1000-elapsed));
   }
  }
@@ -1429,7 +1420,6 @@ filters('regions',[['main','常看'],['cn','A股'],['hk','港股'],['us','美股
  update();
 });
 filters('ranks',Object.entries(RANKS).map(([k,[name]])=>[k,name]),v=>{rank=v;sector='';press('ranks',v);shownBlocks.sectors='';$('cells').classList.add('old');update()});
-if(saver)$('rankName').textContent='A 股行业冷热';
 filters('contractFilters',['常看','金融','能源','贵金属','有色','黑色','化工','农产品'].map(v=>[v,v]),v=>{
  if(view==='futures')show('futures','',v);
 });
@@ -1475,7 +1465,7 @@ function glide(s){
 function installSwipe(box){
  const track=box.firstElementChild;
  box.addEventListener('scroll',onScroll,{passive:true});
- if(!window.PointerEvent||saver)return;
+ if(!window.PointerEvent)return;
  box.classList.add('touchList');
  box.addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'||e.button>0||e.isPrimary===false)return;
@@ -1571,7 +1561,7 @@ addEventListener('resize',()=>{
   else if(feed){reveal(rows.get($('list')._anchor));listRange();sparklines()}
  });
 });
-if(!saver&&parent!==window){try{
+if(parent!==window){try{
  const sync=()=>{
   // Classic, gallery and buddy share one look for all their pages. Vista and spectrum have their own, see the marked blocks above.
   const {theme,homeTheme}=parent.document.documentElement.dataset;

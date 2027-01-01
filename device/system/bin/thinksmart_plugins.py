@@ -197,7 +197,7 @@ PLUGIN_SPECS = (
         'kind': 'feature',
         'group': 'family',
         'name': '金融行情',
-        'desc': '自选行情、走势图和行情屏保，打开时才取数',
+        'desc': '自选行情和走势图，打开时才取数',
         'scope': 'feature',
         'units': (),
         'est_mb': 0,

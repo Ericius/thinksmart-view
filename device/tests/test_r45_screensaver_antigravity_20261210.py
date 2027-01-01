@@ -1204,7 +1204,7 @@ class TestClientConfigAndWeb(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(cfg_mod.DEFAULTS['screensaver'], {'enabled': True, 'minutes': 2, 'style': 'flip'})
         defaults = dict(scheduled=False, start='06:30', end='23:00', brightness_mode='style', brightness=20)
-        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'market', 'muse', 'black'))
+        self.assertEqual(dev_mod.SCREENSAVER_STYLES, ('classic', 'flip', 'photo', 'muse', 'black'))
         s = dev_mod.normalize_screensaver(None, {'style': 'classic', 'minutes': 5, 'night_skip': False})
         self.assertEqual(s, {**defaults, 'enabled': True, 'minutes': 5, 'style': 'classic'})
         s_ph = dev_mod.normalize_screensaver(None, {'style': 'photo'})

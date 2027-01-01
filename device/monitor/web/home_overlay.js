@@ -400,9 +400,6 @@
   #tsSaverLayer[data-style="flip"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
   #tsSaverLayer[data-style="photo"]{--sv-w:1160px;--sv-dw:224px;--sv-dh:376px;--sv-dg:22px}
   #tsSaverLayer[data-style="black"] .ts-sv-stage{display:none!important}
-  #tsSaverLayer[data-style="market"] .ts-sv-stage{display:none!important}
-  #tsMarketSaver{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:#0a101c}
-  #tsSaverLayer.night[data-style="market"]::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:rgba(0,0,0,.45)}
   #tsSaverLayer[data-style="photo"].has-photos .ts-sv-stage{display:none!important}
   #tsSaverLayer:not(.on)[data-style="photo"] .ts-sv-stage{display:none!important}
   #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{display:flex;justify-content:space-between}
@@ -3611,9 +3608,9 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     const raw = window.__tsUi?.status?.screensaver;
     return raw && typeof raw === 'object' ? raw : { enabled: true, minutes: 2, style: 'flip' };
   };
-  const SV_STYLES = ['classic', 'flip', 'photo', 'market', 'muse', 'black'];
-  const svAvailStyles = () => SV_STYLES.filter(s => (s!=='market'||window.__tsPlugins?.market===true) && (s!=='photo'||pluginOn('photos')) && (s!=='muse'||(pluginOn('muse')&&(svCfg().style==='muse'||svStyleOverride==='muse'))));
-  const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', market: '行情看板', muse: 'Muse 桌面', black: '纯黑' };
+  const SV_STYLES = ['classic', 'flip', 'photo', 'muse', 'black'];
+  const svAvailStyles = () => SV_STYLES.filter(s => (s!=='photo'||pluginOn('photos')) && (s!=='muse'||(pluginOn('muse')&&(svCfg().style==='muse'||svStyleOverride==='muse'))));
+  const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', muse: 'Muse 桌面', black: '纯黑' };
   const svPhotoBox = $('tsSvPhoto'), svpA = $('tsSvpA'), svpB = $('tsSvpB'), svpHud = $('tsSvpHud');
   const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
   const svpNt = $('tsSvpNt'), svpMem = $('tsSvpMem'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
@@ -4446,25 +4443,6 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     if (alm) its.push(svItem(SV_ALARM, alm));
     svHtml(svF4, its.slice(0, 2).join(''));
   }
-  let svMarketFrame = null;
-  function svMarket(on) {
-    if (!on) {
-      if (svMarketFrame) {
-        try { svMarketFrame.src = 'about:blank'; } catch (_) {}
-        svMarketFrame.remove();
-      }
-      svMarketFrame = null;
-      return;
-    }
-    if (svMarketFrame) return;
-    const el = document.createElement('iframe');
-    el.id = 'tsMarketSaver';
-    el.title = '行情屏保';
-    el.tabIndex = -1;
-    el.src = HOME + '/market?saver=1';
-    svEl.appendChild(el);
-    svMarketFrame = el;
-  }
   function svRenderClock(snap = false) {
     const sty = svStyleNow();
     if (svEl.dataset.style !== sty) {
@@ -4472,8 +4450,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       svEl.setAttribute('aria-label', SV_LABELS[sty]+'屏保');
     }
     if (sty!=='muse' || !mdActive()) mdClear();
-    svMarket(sty === 'market' && saverShown && svPhase === 'saver' && !svEl.classList.contains('blank-dim'));
-    if (sty === 'black' || sty === 'market') {
+    if (sty === 'black') {
       svCounting = false;
       svSettleCards();
       svpStop(true);
@@ -4537,7 +4514,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   function svScheduleTick() {
     clearTimeout(svTickT); svTickT = 0;
     const sty = svStyleNow();
-    if (!saverShown || sty === 'black' || sty === 'market') return;
+    if (!saverShown || sty === 'black') return;
     const now = Date.now(), toMin = 60000 - now % 60000 + 45;
     svTickT = setTimeout(() => {
       svTickT = 0;
@@ -4633,7 +4610,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     // A full-screen frame owns its picture, not the backlight. Only old clients
     // relied on certain themes replacing the selected saver.
     const homeSoftHold = homeVisNow && (!!svHold.photo ||
-      (cfg.scheduled === undefined && !!svHold.gallery && svStyleNow() !== 'market'));
+      (cfg.scheduled === undefined && !!svHold.gallery));
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
     const subHold = subOpen && activeSub ? activeSub.saverHold : false;
@@ -4668,7 +4645,6 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       svIsPreview = false;
       svStyleOverride = '';
       mdClear();
-      svMarket(false);
       const wasBlankDim = svEl.classList.contains('blank-dim');
       const fadePhotos = wasShown && svEl.classList.contains('has-photos') && !wasBlankDim;
       svEl.classList.remove('on');
@@ -4754,7 +4730,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   // 照片库一变（后台传了、删了、藏了照片）就换清单，不用等五分钟一次的检查
   window.__tsSaverPhotoRev = rev => { if (rev && svpActive && !svpFetching && rev !== svpRev) svpCheckRevRefresh(); };
   window.__tsSaverPhotoRevWake = rev => { if (rev && !svpActive && !svpFetching && rev !== svpRev && saverShown && svStyleNow() === 'photo' && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) svpStart(true); };
-  window.__tsSaverFoot = () => { const sty = svStyleNow(); if (saverShown && sty !== 'black' && sty !== 'market') { const nowD = new Date(); svRenderFoot(nowD); if (sty==='muse') mdPaint(nowD); if (sty === 'photo') svpUpdateHud(nowD); svScheduleTick(); } };
+  window.__tsSaverFoot = () => { const sty = svStyleNow(); if (saverShown && sty !== 'black') { const nowD = new Date(); svRenderFoot(nowD); if (sty==='muse') mdPaint(nowD); if (sty === 'photo') svpUpdateHud(nowD); svScheduleTick(); } };
   window.__tsSaverMeta = m => {
     if (!m || typeof m !== 'object') return;
     svMeta = { lunar: String(m.lunar || ''), day: String(m.day || ''), wxText: String(m.wxText || ''), wxTemp: String(m.wxTemp || ''), wxKind: String(m.wxKind || ''), wxAt: Number(m.wxAt) || 0, timerAt: Number(m.timerAt) || 0 };
@@ -4768,10 +4744,6 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
   };
   addEventListener('ts-plugins-changed', () => {
     if(!pluginOn('muse')) { mdClear(); if(svStyleOverride==='muse')svStyleOverride=''; }
-    if (window.__tsPlugins?.market === false) {
-      svMarket(false);
-      if (svStyleOverride === 'market') svStyleOverride = '';
-    }
     if (!pluginOn('photos')) {
       svpStop(true);
       svEl.classList.remove('has-photos');

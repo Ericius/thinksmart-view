@@ -22,7 +22,7 @@ PREVIEW_TTL = 2.0
 
 SCREEN_OFF_MINUTES = (1, 3, 5, 10, 30)
 SCREENSAVER_MINUTES = (1, 2, 3, 5, 10)
-SCREENSAVER_STYLES = ('classic', 'flip', 'photo', 'market', 'muse', 'black')
+SCREENSAVER_STYLES = ('classic', 'flip', 'photo', 'muse', 'black')
 SCREEN_OFF_DEFAULT = dict(enabled=True, minutes=5, scheduled=False, start='23:00', end='06:30', wake_at_end=True)
 SAVER_DEFAULT = dict(enabled=True, minutes=2, style='flip', scheduled=False, start='06:30', end='23:00',
                      brightness_mode='style', brightness=20)
@@ -58,6 +58,9 @@ def normalize_screensaver(setting, changes=None):
     out = _idle_setting(SAVER_DEFAULT, SCREENSAVER_MINUTES, setting, changes)
     if changes and 'night_skip' in changes and type(changes['night_skip']) is not bool:
         raise ValueError('night_skip must be a bool')
+    # Migrate saved market layouts without treating the timer as damaged. Reject new requests.
+    if out['style'] == 'market' and (not changes or 'style' not in changes):
+        out['style'] = 'flip'
     if out['style'] not in SCREENSAVER_STYLES:
         raise ValueError('请选择有效的屏保样式')
     if out['brightness_mode'] not in ('style', 'system', 'custom') or not 0 <= out['brightness'] <= 100:

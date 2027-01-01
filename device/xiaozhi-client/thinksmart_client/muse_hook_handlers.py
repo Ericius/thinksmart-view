@@ -1940,8 +1940,8 @@ def register_hook_routes(
                 saver = body['screensaver'].strip().lower()
                 if saver == 'muse' and str(getattr(client, 'screen_phase', '')).lower() == 'blank':
                     raise ValueError('息屏期间不预览 Muse 桌面')
-                if saver not in ('flip', 'classic', 'photo', 'market', 'muse', 'black', 'wake', 'off'):
-                    raise ValueError('screensaver 必须是 flip / classic / photo / market / muse / black / wake')
+                if saver not in ('flip', 'classic', 'photo', 'muse', 'black', 'wake', 'off'):
+                    raise ValueError('screensaver 必须是 flip / classic / photo / muse / black / wake')
 
             if power is None and saver is None and theme is None and bri_level is None and bri_chg is None and auto_bri is None and vol_target is None and al_vol_target is None:
                 raise ValueError('请至少提供一项有效控制参数')
@@ -1986,12 +1986,10 @@ def register_hook_routes(
                 else:
                     if saver == 'photo' and not _plg_on('photos'):
                         return web.json_response({'ok': False, 'error': '电子相框插件未开启'}, status=409)
-                    if saver == 'market' and not _plg_on('market'):
-                        return web.json_response({'ok': False, 'error': '金融行情插件未开启'}, status=409)
                     if getattr(client, 'ring', None) is not None or str(getattr(client, 'state', 'idle') or 'idle') != 'idle':
                         return web.json_response({'ok': False, 'error': '当前正在响铃或语音对话，暂不能预览屏保'}, status=409)
                     if (
-                        saver in ('flip', 'classic', 'photo', 'market')
+                        saver in ('flip', 'classic', 'photo')
                         and str(getattr(client, 'screen_phase', 'awake') or 'awake').lower() == 'blank'
                         and callable(getattr(client, 'control_display', None))
                     ):

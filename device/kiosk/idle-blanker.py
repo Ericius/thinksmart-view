@@ -126,7 +126,7 @@ def write_screen_phase_state(phase, style=None, *, level="style", scheduled=Fals
                              idle_since=None, activity_seq=0):
     """Write lightweight tmpfs phase state so display readers know when classic/flip holds fixed 0% (MANUAL_MIN)."""
     global _LAST_PHASE_STATE
-    st_str = style if style in ("classic", "flip", "photo", "market", "muse", "black") else ""
+    st_str = style if style in ("classic", "flip", "photo", "muse", "black") else ""
     fixed_min = phase == "saver" and level == "style" and st_str in SAVER_FIXED_MIN_STYLES
     payload = {"phase": phase, "style": st_str, "fixed_min": fixed_min}
     if phase == "saver" and preview:
@@ -1234,7 +1234,7 @@ def _run_loop(fds, preview=None):
             saver_after = new_sv_after
             saver_suspended = hint.get("saver_suspended") is True
             raw_sv_style = hint.get("saver_style")
-            styles = ("classic", "flip", "photo", "market", "muse", "black")
+            styles = ("classic", "flip", "photo", "muse", "black")
             saver_style = raw_sv_style if raw_sv_style in styles else "flip"
             raw_sv_pstyle = hint.get("saver_preview_style")
             saver_preview_style = raw_sv_pstyle if raw_sv_pstyle in styles else ""

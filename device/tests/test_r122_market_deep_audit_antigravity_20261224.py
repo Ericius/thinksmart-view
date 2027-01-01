@@ -453,12 +453,15 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
     def test_admin_backend_market_and_backup_contracts(self):
         src = (ROOT / 'admin' / 'thinksmart-admin.py').read_text(encoding='utf-8')
         self.assertIn("request.query[k][:900]", src)
-        self.assertIn("body.get('action') == 'preview_saver'", src)
-        self.assertIn("CLIENT_API + '/api/screensaver/preview'", src)
+        self.assertIn("body.get('action') in ('saver', 'preview_saver')", src)
+        market_handler = src[src.index('async def market('):src.index('async def remote_mic(')]
+        self.assertNotIn('/api/screensaver', market_handler)
+        self.assertNotIn('_fetch_client_screensaver', market_handler)
+        self.assertIn("raise ApiError('行情屏保已移除，请刷新页面', 400)", market_handler)
         self.assertIn('except asyncio.TimeoutError:', src)
         self.assertIn("raise ApiError('行情服务响应超时，请稍后重试', 504)", src)
         self.assertIn('(400, 403, 404, 409, 413, 500, 502, 503, 504)', src)
-        self.assertIn("elif style in ('market', 'muse') and _ts_plugins is not None:", src)
+        self.assertIn("elif style == 'muse' and _ts_plugins is not None:", src)
         self.assertIn("'arc': 'home/market.json'", src)
         self.assertIn("if spec.get('arc') == 'home/market.json' and isinstance(clean, dict):", src)
         self.assertIn("clean.pop('key', None)", src)
@@ -486,21 +489,26 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
 
         # 4. Muse hook handler + command JSON manifests
         hook_src = (ROOT / 'xiaozhi-client' / 'thinksmart_client' / 'muse_hook_handlers.py').read_text(encoding='utf-8')
-        self.assertIn("('flip', 'classic', 'photo', 'market', 'muse', 'black', 'wake', 'off')", hook_src)
-        self.assertIn("if saver == 'market' and not _plg_on('market'):", hook_src)
-        self.assertIn("saver in ('flip', 'classic', 'photo', 'market')", hook_src)
+        self.assertIn("('flip', 'classic', 'photo', 'muse', 'black', 'wake', 'off')", hook_src)
+        self.assertNotIn("if saver == 'market'", hook_src)
+        self.assertIn("saver in ('flip', 'classic', 'photo')", hook_src)
 
         nav_cmd = json.loads((ROOT / 'configs' / 'etc' / 'musegadget' / 'commands.d' / 'thinksmart.device.navigate.json').read_text(encoding='utf-8'))
         self.assertIn('market', json.dumps(nav_cmd, ensure_ascii=False))
         disp_cmd = json.loads((ROOT / 'configs' / 'etc' / 'musegadget' / 'commands.d' / 'thinksmart.device.display.json').read_text(encoding='utf-8'))
-        self.assertIn('market', json.dumps(disp_cmd, ensure_ascii=False))
+        self.assertNotIn('market', json.dumps(disp_cmd, ensure_ascii=False))
 
-        # 6. home_overlay.js night scrim, __tsOpenHomeMarket, about:blank teardown, plugins cleanup
+        # 6. Keep market navigation, remove screensaver iframe and rendering.
         ov_src = (ROOT / 'monitor' / 'web' / 'home_overlay.js').read_text(encoding='utf-8')
-        self.assertIn('#tsSaverLayer.night[data-style="market"]::after', ov_src)
+        self.assertNotIn('[data-style="market"]', ov_src)
         self.assertIn('__tsOpenHomeMarket', ov_src)
-        self.assertIn("svMarketFrame.src = 'about:blank'", ov_src)
-        self.assertIn("sty === 'market'", ov_src)
+        self.assertNotIn('svMarket', ov_src)
+        self.assertNotIn('/market?saver', ov_src)
+        market = (ROOT / 'home' / 'web' / 'market.html').read_text(encoding='utf-8')
+        self.assertNotIn('saver', market)
+        settings = (ROOT / 'xiaozhi-client' / 'web' / 'v2' / 'settings.html').read_text(encoding='utf-8')
+        self.assertNotIn('data-sv-style="market"', settings)
+        self.assertIn('data-sv-style="muse"', settings)
 
         # 7. home/web/index.html overlay mutual exclusion, Escape, syncOverlayOpenCls, openMarket
         home_html = (ROOT / 'home' / 'web' / 'index.html').read_text(encoding='utf-8')
@@ -513,7 +521,10 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
         admin_html = (ROOT / 'admin' / 'web' / 'index.html').read_text(encoding='utf-8')
         # Comment, preview button, enterkeyhint, initial placeholders
         self.assertIn('<!-- 金融行情 -->', admin_html)
-        self.assertIn('id="mkSaverPreview"', admin_html)
+        self.assertNotIn('mkSaver', admin_html)
+        self.assertNotIn('preview_saver', admin_html)
+        self.assertNotIn('<option value="market">行情看板</option>', admin_html)
+        self.assertIn('id="mkTest"', admin_html)
         self.assertIn('enterkeyhint="search"', admin_html)
         self.assertIn('id="mkForget" hidden', admin_html)
         self.assertIn('<select class="sel" id="mkSource"><option value="">读取中…</option></select>', admin_html)

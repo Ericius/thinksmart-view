@@ -1490,10 +1490,6 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <p class="mk-hint">自动刷新跟着市场走：开盘时约 3 秒，汇率、金银和海外指数按来源放慢，休市和屏保时更慢。</p>
               </div>
               <div class="card">
-                <div class="card-hd"><h2>行情屏保</h2><div class="mk-acts"><button type="button" class="btn sm ghost" id="mkSaverPreview">预览大屏</button><button type="button" class="btn sm" id="mkSaver">设为屏保</button></div></div>
-                <div class="mk-hint" id="mkSaverInfo"></div>
-              </div>
-              <div class="card">
                 <div class="card-hd"><h2>数据来源</h2><button type="button" class="btn sm" id="mkTest">检测全部来源</button></div>
                 <label class="mk-field">优先来源<select class="sel" id="mkSource"><option value="">读取中…</option></select></label>
                 <div class="mk-hint">自动选择会按品种挑最快的来源，一个没有回应就换下一个。Yahoo 和 Coinbase 走已有的代理。Gold API 只有现价，不算涨跌。行情可能延迟，时间以来源为准。</div>
@@ -3559,7 +3555,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <p class="lead" id="devSaverSummary"></p>
                 <div class="sw-list" id="devSaverOptions">
                   <div class="sw-row"><label for="devSaverStyle">屏保样式</label>
-                    <select class="sel" id="devSaverStyle"><option value="classic">大时钟</option><option value="flip">翻页时钟</option><option value="photo">电子相框</option><option value="muse">Muse 桌面</option><option value="market">行情看板</option><option value="black">纯黑</option></select>
+                    <select class="sel" id="devSaverStyle"><option value="classic">大时钟</option><option value="flip">翻页时钟</option><option value="photo">电子相框</option><option value="muse">Muse 桌面</option><option value="black">纯黑</option></select>
                   </div>
                   <div class="sw-row"><label for="devSaverMin">空闲后显示</label>
                     <select class="sel" id="devSaverMin"><option value="1">1 分钟</option><option value="2">2 分钟</option><option value="3">3 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option></select>
@@ -4201,7 +4197,7 @@ const VIEWS = [   // s = 手机导航上的短名字
   { id: 'cfg', t: '设置', s: '设置', i: 'gear' },
 ];
 const SUBS = {
-  market: '自选行情、数据源与屏保',
+  market: '自选行情、数据源与走势',
   'remote-mic': '遥控器配对和按键',
   muse: 'Meta 的云端助手',
   call: '看家里、监听、通话', msg: '闹钟提醒和家庭留言', cd: '生日、考试、纪念日',
@@ -8726,7 +8722,7 @@ function fillIdleForm(p,s) {
   if (sv) {
     $('devSaverStyle').value = s.style || 'flip';
     for (const option of $('devSaverStyle').options) {
-      const plugin = {photo:'photos',muse:'muse',market:'market'}[option.value];
+      const plugin = {photo:'photos',muse:'muse'}[option.value];
       option.disabled = !!plugin && !adminPluginOn(plugin);
       option.hidden = option.disabled && !option.selected;
     }
@@ -11833,14 +11829,9 @@ const marketUI = (() => {
       change(c => c.source === 'ths' ? { ...c, source: 'auto' } : c, { forget: true }, () => { $('mkResult').textContent = ''; toast('已删除同花顺密钥'); });
     }
   };
-  function saver() {
-    const sv = d.screensaver || {}, on = sv.enabled && sv.style === 'market';
-    $('mkSaver').textContent = on ? '改为翻页时钟' : '设为屏保';
-    $('mkSaverInfo').textContent = (on ? '屏保正在显示行情' : '没人用的时候轮流显示自选行情') + '。等待时间' + (sv.minutes ? '（' + sv.minutes + ' 分钟）' : '') + '和夜间设置跟系统一样。';
-  }
   function around() {
     $('mkFields').disabled = !d;
-    for (const id of ['mkToggle', 'mkSaver', 'mkSaverPreview', 'mkTest']) {
+    for (const id of ['mkToggle', 'mkTest']) {
       if ($(id)) $(id).disabled = busy || !d || (id !== 'mkToggle' && !d.enabled);
     }
     if ($('mkKeySave')) $('mkKeySave').disabled = busy || saving || !d;
@@ -11854,7 +11845,6 @@ const marketUI = (() => {
       if (cfg && cfg.source) sel.value = cfg.source;
     }
     $('mkKey').placeholder = d.key_saved ? '已保存，可替换' : '未配置'; $('mkForget').hidden = !d.key_saved;
-    saver();
   }
   async function run(action) {
     if (busy || !d) return;
@@ -11864,7 +11854,7 @@ const marketUI = (() => {
     if (action === 'toggle') plgBusy = true;
     ++loadSeq; abortLoad();
     around();
-    note(action === 'test' ? '正在逐个询问来源…' : action === 'preview_saver' ? '正在通知大屏预览…' : '正在处理…');
+    note(action === 'test' ? '正在逐个询问来源…' : '正在处理…');
     try {
       if (action === 'toggle') {
         const r = await api('api/plugins', { method: 'POST', json: { plugins: { market: !d.enabled } }, timeout: 40000 });
@@ -11878,32 +11868,18 @@ const marketUI = (() => {
         const msg = d.enabled ? '插件已启用' : '插件已关闭，设置仍可修改';
         note(msg); toast(d.enabled ? '金融行情已启用' : '金融行情已关闭');
         if (open && d.enabled) { hurry = 0; schedulePoll(2000); }
-      } else if (action === 'preview_saver') {
-        await api('api/market', { method: 'POST', json: { action: 'preview_saver' }, timeout: 15000 });
-        if (auth !== _authGen || !loggedIn) return;
-        note('大屏已切换为行情屏保预览'); toast('大屏已放出行情屏保，点屏幕即退出');
       } else {
-        const body = action === 'test'
-          ? { action }
-          : { action: 'saver', style: d.screensaver?.enabled && d.screensaver.style === 'market' ? 'flip' : 'market', enabled: true };
-        const r = await api('api/market', { method: 'POST', json: body, timeout: 22000 });
+        const r = await api('api/market', { method: 'POST', json: { action: 'test' }, timeout: 22000 });
         if (auth !== _authGen || !loggedIn) return;
-        if (action === 'saver') {
-          d.screensaver = r.screensaver;
-          const isMk = d.screensaver?.enabled && d.screensaver.style === 'market';
-          note(isMk ? '已设为行情屏保' : '已改为翻页时钟屏保');
-          toast(isMk ? '已设为行情屏保' : '屏保已改为翻页时钟');
-        } else {
-          take(r); note('每个来源都问过一遍了');
-          const entries = Object.entries(d.diagnostics || {});
-          $('mkResult').textContent = entries.length ? entries.map(([k, x]) => {
-            const name = (d.sources && d.sources[k]) || k;
-            const st = (x && x.status) || '未知';
-            const ms = Number(x && x.ms);
-            const dur = Number.isFinite(ms) ? (ms < 1000 ? Math.round(ms) + ' 毫秒' : (ms / 1000).toFixed(1) + ' 秒') : '';
-            return name + ' · ' + (st === '已连接' && dur ? '正常 · ' + dur : st);
-          }).join('\n') : '暂无来源诊断结果';
-        }
+        take(r); note('每个来源都问过一遍了');
+        const entries = Object.entries(d.diagnostics || {});
+        $('mkResult').textContent = entries.length ? entries.map(([k, x]) => {
+          const name = (d.sources && d.sources[k]) || k;
+          const st = (x && x.status) || '未知';
+          const ms = Number(x && x.ms);
+          const dur = Number.isFinite(ms) ? (ms < 1000 ? Math.round(ms) + ' 毫秒' : (ms / 1000).toFixed(1) + ' 秒') : '';
+          return name + ' · ' + (st === '已连接' && dur ? '正常 · ' + dur : st);
+        }).join('\n') : '暂无来源诊断结果';
       }
     } catch (e) {
       if (auth === _authGen && loggedIn && no === gen) {
@@ -11916,7 +11892,7 @@ const marketUI = (() => {
       if (auth === _authGen && loggedIn && d) { if (!queue.length) cfg = d.config; around(); render(); }
     }
   }
-  for (const [id, act] of [['mkTest', 'test'], ['mkToggle', 'toggle'], ['mkSaver', 'saver'], ['mkSaverPreview', 'preview_saver']]) {
+  for (const [id, act] of [['mkTest', 'test'], ['mkToggle', 'toggle']]) {
     if ($(id)) $(id).onclick = () => run(act);
   }
 
@@ -12007,7 +11983,6 @@ const marketUI = (() => {
       if ($('mkWatch')) $('mkWatch').replaceChildren();
       if ($('mkResult')) $('mkResult').textContent = '';
       if ($('mkCount')) $('mkCount').textContent = '';
-      if ($('mkSaverInfo')) $('mkSaverInfo').textContent = '';
       if ($('mkNote')) { $('mkNote').textContent = '正在读取…'; $('mkNote').classList.remove('bad'); }
       if ($('mkToggle')) $('mkToggle').textContent = '读取中…';
       if ($('mkForget')) $('mkForget').hidden = true;
@@ -14989,7 +14964,7 @@ function pfRenderHeaderPills() {
   ].filter(Boolean).join(' · ');
   // 屏保：别的样式（Muse 桌面、纯黑）在大屏上设，这里只如实显示
   const pick = $('pfSaverSel'), on = sv.enabled !== false, style = sv.style || 'flip';
-  const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, { market: '行情看板', muse: 'Muse 桌面', black: '纯黑' }[style] || style];
+  const extra = !on ? ['off', '屏保关着'] : PF_SAVERS[style] ? null : [style, { muse: 'Muse 桌面', black: '纯黑' }[style] || style];
   pick.replaceChildren(...(extra ? [new Option(extra[1], extra[0])] : []), ...Object.entries(PF_SAVERS).map(([v, t]) => new Option(t, v)));
   pick.value = extra ? extra[0] : style;
   $('btnPfPreviewSaver').textContent = on ? '在大屏上看看' : '预览电子相框';

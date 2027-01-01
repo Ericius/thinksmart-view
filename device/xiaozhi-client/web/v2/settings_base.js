@@ -318,7 +318,7 @@ function svStyleGrid() {
 svStyleGrid();
 const svPhotosOn = () => window.__tsPlugins?.photos !== false, svMuseOn = () => window.__tsPlugins?.muse !== false;
 // 存着的样式要是属于关掉的插件，实际用的是翻页时钟；高亮的那一格和「预览」都按这个来
-const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() && s.style === 'muse') || (s.style === 'market' && !window.__tsPlugins?.market) ? 'flip' : s.style);
+const svStyleNow = s => ((!svPhotosOn() && s.style === 'photo') || (!svMuseOn() && s.style === 'muse') || s.style === 'market' ? 'flip' : s.style);
 function renderScreensaver() {
   const s = svSetting();
   const photosOn = svPhotosOn(), museOn = svMuseOn(), effStyle = svStyleNow(s);
@@ -340,10 +340,10 @@ function renderScreensaver() {
   }
   $('svLevelBar').hidden = s.brightness_mode !== 'custom';
   $('svLevel').disabled = !s.enabled;
-  $('svLightNote').textContent = s.brightness_mode === 'style' ? '时钟、Muse 和纯黑用最低亮度，相框和行情跟随系统' :
+  $('svLightNote').textContent = s.brightness_mode === 'style' ? '时钟、Muse 和纯黑用最低亮度，相框跟随系统' :
     s.brightness_mode === 'system' ? '与桌面保持一致' : '只在屏保期间使用，不改变桌面亮度';
   saverLevel(s.brightness);
-  const label = {classic:'大时钟',flip:'翻页时钟',black:'纯黑',muse:'Muse 桌面',market:'行情看板',photo:'电子相框'}[effStyle];
+  const label = {classic:'大时钟',flip:'翻页时钟',black:'纯黑',muse:'Muse 桌面',photo:'电子相框'}[effStyle];
   $('svNote').textContent = s.enabled ? idlePeriod(s) + ' · 空闲 '+s.minutes+' 分钟后显示'+label : '已关闭，保留样式和时间';
 }
 let svSaveQueue = null, svSaveProm = null;

@@ -44,6 +44,20 @@ class LocalRules(unittest.TestCase):
             self.assertEqual(idle_window(normalize_screen_off(off, dict(scheduled=True))), NIGHT)
             self.assertEqual(idle_window(normalize_screensaver(sv, dict(scheduled=True))), DAY)
 
+    def test_retired_market_style_preserves_saved_timer_only(self):
+        for enabled in (True, False):
+            old = dict(enabled=enabled, style='market', minutes=3, scheduled=True, start='21:10',
+                       end='06:57', brightness_mode='custom', brightness=42)
+            migrated = dict(old, style='flip')
+            self.assertEqual(stored_rule(normalize_screensaver, old), migrated)
+            self.assertEqual(normalize_screensaver(old, {'minutes': 5}), dict(migrated, minutes=5))
+            self.assertEqual(normalize_screensaver(old, {'style': 'muse'}), dict(old, style='muse'))
+            self.assertEqual(old['style'], 'market')
+            with self.assertRaises(ValueError):
+                normalize_screensaver(old, {'style': 'market'})
+        with self.assertRaises(ValueError):
+            normalize_screensaver(None, {'style': 'market'})
+
     def test_invalid_or_corrupt_window_cannot_enable_all_day(self):
         for norm in (normalize_screen_off, normalize_screensaver):
             for invalid in ({'start': '12:60'}, {'end': 123}, {'end': '00:10', 'start': '00:10'},
@@ -213,7 +227,7 @@ class DeviceLoop(unittest.TestCase):
                          ['awake','awake','awake','blank'])
 
     def test_day_dark_and_disabled_off(self):
-        for style in ('black', 'classic', 'flip', 'market', 'muse', 'photo'):
+        for style in ('black', 'classic', 'flip', 'muse', 'photo'):
             self.assertEqual(self.simulate((12, 0), [0, 120, 2000], saver_style=style), ['awake','saver','saver'])
             self.assertGreater(self.snapshots[-1][1], 10)
         self.assertEqual(self.simulate((22, 55), [0, 120, 300, 7200], idle=0), ['awake','saver','awake','awake'])

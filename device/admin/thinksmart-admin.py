@@ -3702,18 +3702,8 @@ class Admin:
         url = HOME_API + '/api/home/market/' + ('search' if seeking else 'settings')
         params = {k: request.query[k][:900] for k in ('q', 'brief') if k in request.query}
         headers = {'X-TS-Internal': '1'}
-        if body and body.get('action') == 'saver':
-            if body.get('style') not in ('market', 'flip') or type(body.get('enabled')) is not bool:
-                raise ApiError('请选择有效的屏保', 400)
-            url, params = CLIENT_API + '/api/screensaver', None
-            body = {'style': body['style'], 'enabled': body['enabled']}
-            headers = {'Host': '127.0.0.1:8090'}
-        elif body and body.get('action') == 'preview_saver':
-            if _ts_plugins is not None and not _ts_plugins.is_plugin_enabled('market'):
-                raise ApiError('请先启用金融行情', 409)
-            url, params = CLIENT_API + '/api/screensaver/preview', None
-            body = {'style': 'market'}
-            headers = {'Host': '127.0.0.1:8090'}
+        if body and body.get('action') in ('saver', 'preview_saver'):
+            raise ApiError('行情屏保已移除，请刷新页面', 400)
         try:
             async with self.sess.request(
                 'POST' if body is not None else 'GET', url, headers=headers, json=body, params=params,
@@ -3734,8 +3724,6 @@ class Admin:
                         else (502 if resp.status >= 500 else 400)
                     )
                     raise ApiError(data.get('error') or '行情操作失败', err_status)
-            if 'screensaver' not in data and not seeking and not (params or {}).get('brief'):
-                data['screensaver'] = await self._fetch_client_screensaver()
         except ApiError:
             raise
         except asyncio.TimeoutError:
@@ -4038,16 +4026,17 @@ class Admin:
         cc = read_json(CLIENT_CFG, {})
         sv_cfg = cc.get('screensaver') if isinstance(cc, dict) else None
         if isinstance(sv_cfg, dict):
-            style = str(sv_cfg.get('style') or 'flip')
+            sv_cfg = stored_rule(normalize_screensaver, sv_cfg)
+            style = sv_cfg['style']
             if style == 'photo' and not _photos_plugin_enabled():
                 style = 'flip'
-            elif style in ('market', 'muse') and _ts_plugins is not None:
+            elif style == 'muse' and _ts_plugins is not None:
                 try:
                     if not _ts_plugins.is_plugin_enabled(style):
                         style = 'flip'
                 except Exception:
                     pass
-            return {**stored_rule(normalize_screensaver, sv_cfg), 'style': style}
+            return {**sv_cfg, 'style': style}
         return {}
 
     async def get_photos(self, _request):
