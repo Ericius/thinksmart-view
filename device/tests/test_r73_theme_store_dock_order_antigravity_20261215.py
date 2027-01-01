@@ -62,7 +62,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
 
     def test_02_apply_update_preserves_cities_and_validates_inputs(self):
         orig = {'city': '杭州', 'extra_cities': ['北京', '三亚'], 'city_ids': {'北京': '101010100'}}
-        new_ord = ['settings', 'xiaozhi', 'music', 'photos', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'server', 'market', 'tutor']
+        new_ord = ['settings', 'xiaozhi', 'music', 'photos', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'didi', 'server', 'market', 'tutor']
         updated, err, msg = self.themes.apply_theme_update(orig, {'theme_id': 'classic', 'dock_order': new_ord})
         self.assertIsNone(err)
         self.assertIn('所有主题共用', msg)
@@ -179,9 +179,10 @@ class ThemeStoreCoreTests(unittest.TestCase):
         # New, opt-in slots use generated icons instead of crops from the stock theme sheet.
         self.assertIn('market', self.themes.default_dock_order('classic'))
         self.assertIn('home_assistant', self.themes.default_dock_order('classic'))
+        self.assertIn('didi', self.themes.default_dock_order('classic'))
         self.assertIn("home_assistant: 'house'", adm_html)
         self.assertIn('ts-vs-gen', adm_html)
-        self.assertEqual(shot_order, [k for k in self.themes.default_dock_order('classic') if k not in ('market', 'home_assistant')], '截图里的底栏顺序和主题默认顺序不一样了：重新拍图')
+        self.assertEqual(shot_order, [k for k in self.themes.default_dock_order('classic') if k not in ('market', 'home_assistant', 'didi')], '截图里的底栏顺序和主题默认顺序不一样了：重新拍图')
         self.assertIn("_TS_PREVIEW_RENDERERS = {\n  classic: _tsPaintClassic,", adm_html)
         web_dir = ADMIN_HTML.parent
         for o in ('land', 'port'):
@@ -204,7 +205,7 @@ class ThemeStoreCoreTests(unittest.TestCase):
         for bad in ('theme-classic-side-dark.webp', 'theme-classic-land-dark.webp.bak', 'theme-../x-land-dark.webp',
                     'theme--land-dark.webp', 'index.html', 'theme-classic-land-dark.png'):
             self.assertIsNone(rx.fullmatch(bad), bad)
-        self.assertIn(r"r.add_get(r'/admin/{name:favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)", admin_src)
+        self.assertIn(r"r.add_get(r'/admin/{name:voice_settings\.js|monitor_settings\.js|didi_admin\.js|favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)", admin_src)
         # 效果图里底栏的尺寸来自大屏的 CSS：这几条一变，截图和 _TS_SHOT_GEO 就过时了
         home_html = HOME_HTML.read_text(encoding='utf-8')
         for rule in ('.dock.dock-10 { gap: 6px; }',
@@ -247,7 +248,7 @@ class ThemeStoreAdminApiTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(j1['active_theme'], 'classic')
                     self.assertTrue(j1['themes'][0]['is_default_order'])
 
-                    custom_ord = ['music', 'photos', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'server', 'market', 'tutor', 'settings']
+                    custom_ord = ['music', 'photos', 'xiaozhi', 'muse', 'focus', 'tools', 'messages', 'home_assistant', 'didi', 'server', 'market', 'tutor', 'settings']
                     r2 = await cl.post('/admin/api/themes', json={'theme_id': 'classic', 'dock_order': custom_ord}, headers=hdr)
                     self.assertEqual(r2.status, 200)
                     j2 = await r2.json()

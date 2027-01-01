@@ -1360,6 +1360,7 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-taxi" viewBox="0 0 24 24"><path d="M3 11l2-6h14l2 6v8H3zM3 11h18M6 15h2m8 0h2M9 5V3h6v2M5 19v2m14-2v2"/></symbol>
   <symbol id="i-house" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6"/></symbol>
   <symbol id="i-market" viewBox="0 0 24 24"><path d="M3 20h18M3 16l6-7 4 4 8-9m-6 0h6v6"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
@@ -6507,7 +6508,7 @@ const FIND_SCREEN = [   // 只在大屏上能改的：说清楚去哪里
   ['Wi-Fi', '网络', '无线网 WLAN 网络 联网 连网 没网 断网 上不了网 路由器'], ['屏幕方向', '显示', '横屏 竖屏 旋转 转屏 倒了 反了 歪了'],
   ['深色和浅色', '显示', '外观 暗色 夜间模式 白天'], ['关机', '系统', '断电'],
 ];
-const FIND_PLUG = { schedule: '课表 排课', checkins: '药 服药 打卡', dict: '查单词 背单词 翻译', fx: '换钱 美元', sleep: '白噪音 雨声 睡觉', calc: '算数', alarms: '起床' };   // 功能开关里的那几行
+const FIND_PLUG = { didi: '出行 叫车 MCP 常用地址', schedule: '课表 排课', checkins: '药 服药 打卡', dict: '查单词 背单词 翻译', fx: '换钱 美元', sleep: '白噪音 雨声 睡觉', calc: '算数', alarms: '起床' };   // 功能开关里的那几行
 const FIND_NAS = { subsonic: 'Subsonic 群晖', fnmusic: 'fnOS', smb: 'NAS Samba 群晖 威联通' };
 const FIND_ASK = /^(?:我们?|你)?(?:想要?|要)|帮我|给我|不想要?|不要|能不能|可不可以|怎么样|怎么办|怎样|怎么|如何|为什么|什么|在哪里|在哪儿|在哪|哪里|哪儿|哪个|查询|查看|查找|设置|修改|更改|更换|调整|调节|打开|关闭|关掉|开启|老是|总是|连不上|打不开|放不了|用不了|不能用|不好用|不显示|不更新|不响|没声音|没画面|没反应|掉线|过期|失效|坏了|不对|不准|太[快慢吵响]/g;
 const FIND_EDGE = /^[把让给改换调弄看查找开关用个我你它]+|[把让给改换调弄看查找开关用个我你它]+$/g;
@@ -10249,7 +10250,7 @@ function teardownBg() {
   loggedIn = false;
   cur = '';
   _authGen++;
-  window.tsHaAdmin?.reset();
+  window.tsHaAdmin?.reset(); $('didiPrefs')?.close();
   plgData = null; plgBusy = false;
   _depsSeq++;
   _clashSetupSeq++;
@@ -10555,7 +10556,7 @@ function renderPlugins(data) {
   const renderRow = it => {
     const notInst = it.kind === 'service' && it.installed === false;
     const on = !notInst && !!it.enabled && effFlags[it.id] !== false;
-    const down = it.kind === 'service' && on && it.active === false && it.id !== 'tutor' && it.id !== 'muse';   // 讲题是用到才启动，Muse 要先配对
+    const down = it.kind === 'service' && on && it.active === false && it.id !== 'tutor' && it.id !== 'muse';
     const badge = notInst ? '<span class="pill warn"><i></i>没装</span>' : down ? '<span class="pill warn"><i></i>没在运行</span>' : '';
     const mem = on && it.pss_mb ? ` · 占 ${Math.round(it.pss_mb)} MB 内存` : it.on_demand && !notInst ? ` · ${esc(it.on_demand)}` : '';
     const warnHtml = (it.warn && on) ? `<div class="plg-warn">${esc(it.warn)}</div>` : '';
@@ -10567,6 +10568,7 @@ function renderPlugins(data) {
         <div class="plg-title"><span>${esc(it.name)}</span>${badge}</div>
         <div class="plg-desc">${esc(it.desc)}${mem}</div>${warnHtml}
       </div>
+      ${it.id === 'didi' ? '<button type="button" class="btn sm" id="didiSettings">设置</button>' : ''}
       ${it.id === 'market' ? '<a class="btn sm" href="#market">设置</a>' : ''}
       ${it.id === 'remote_mic' && on ? '<a class="btn sm" href="#remote-mic">设置</a>' : ''}
       ${ctlHtml}
@@ -10588,20 +10590,12 @@ function renderPlugins(data) {
     </div>`;
   }).join('');
 }
-/* ---------- 主题商店 ----------
-   admin/web/theme-<主题>-<land|port>-<dark|light>.webp 是横竖屏 × 深浅色四张桌面实拍图。
-   预览按用户顺序从图末尾的底栏逐格取图。改格子或样式时需重拍并更新 _TS_SHOT_VER。
-   经典用 rk36。画报用 kit84（相框、点按、天气画报，第三块由 gw89 + mksheet84 更新），仅点按显示底栏。
-   小伙伴用 kit85（球球黑底、点按经典桌面）。窗景用 kit117 的 store.cjs + mkstore.py，透明图标按 _TS_VISTA 摆。
-   r89 只更新画报第三块（1218），r144 只更新窗景的单色 Muse 图标（1226）。 */
-let _themeStoreData = null;
-let _themeSelectedId = '';
+/* 主题商店主题图见 docs/CODE_MAP.md。改格子需重拍并更新 _TS_SHOT_VER。 */
+let _themeStoreData = null, _themeSelectedId = '';
 let _themeDraftOrder = [];
-let _themeDraftHidden = [];     // r86：草稿里关掉的底栏按钮（按主题默认顺序排，和保存的比较是否改过）
-let _themeBusy = false;
-let _themeRequest = 0;
-let _themePrevOrient = 'land';
-let _themePrevTone = '';
+let _themeDraftHidden = [];     // 按主题原序比较隐藏项
+let _themeBusy = false, _themeRequest = 0;
+let _themePrevOrient = 'land', _themePrevTone = '';
 let _themeHighlightId = '';
 let _themeGalView = 'idle';     // idle 平时或播放桌面 / clock 桌钟 / tap 展开应用
 
@@ -10613,7 +10607,7 @@ const _TS_DOCK_ICONS = {
   market: 'market',
   focus: 'sun',
   tools: 'grid',
-  messages: 'msg', home_assistant: 'house',
+  messages: 'msg', home_assistant: 'house', didi: 'taxi',
   server: 'gauge',
   tutor: 'photo',
   settings: 'gear',
@@ -10628,8 +10622,7 @@ const _TS_SHOT_GEO = {
   land: { w: 1280, h: 800, dock: [18, 676, 1244, 112], inset: 16, ai: [35.5, 18, 48], tiers: [[10, 6, 20, 48], [9, 8, 22, 52], [8, 9, 22, 52], [1, 10, 24, 56]] },
   port: { w: 800, h: 1280, dock: [16, 1156, 768, 112], inset: 18, ai: [15.6, 24, 42], tiers: [[10, 4, 16, 42], [9, 6, 20, 46], [8, 6, 22, 50], [1, 8, 24, 58]] },
 };
-// 窗景的底栏永远一排：放得下就平分；竖屏多于 fit 个时每格 step 宽、左右滑，边上露出半个（和 vista.js 的 dockFit 一样）。
-// 图标存成 cell 大小的格子，cols 是图里一排放几格；dock 是大屏上底栏的位置和左右留边（和 vista.css 的 #dock 一样）
+// 窗景单排滑动，尺寸对应 vista.js 的 dockFit 和 vista.css 的 #dock。
 const _TS_VISTA = {
   order: ['xiaozhi', 'muse', 'music', 'photos', 'focus', 'tools', 'messages', 'server', 'market', 'tutor', 'settings'], cell: [104, 84],
   land: { w: 1280, h: 800, cols: 11, dock: [32, 676, 1216, 100, 18] },
@@ -12241,6 +12234,10 @@ async function applyPluginAction(body, msgOk) {
   }
 }
 $('cfgPage-features').addEventListener('click', e => {
+  if (e.target.closest('#didiSettings')) {
+    import('./didi_admin.js').then(() => loggedIn && window.tsDidiAdmin.open(api)).catch(() => toast('打车设置加载失败', 'error'));
+    return;
+  }
   const instBtn = e.target.closest('[data-plg-install]');
   if (instBtn) {
     const pid = instBtn.dataset.plgInstall;

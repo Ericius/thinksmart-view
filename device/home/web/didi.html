@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>滴滴打车</title>
+<link rel="stylesheet" href="/didi.css">
+<script defer src="/qrcode.js"></script>
+<script defer src="/didi.js"></script>
+</head>
+<body>
+<header>
+  <button id="exit" aria-label="返回桌面"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+  <h1>滴滴打车</h1>
+  <span class="hint">手机确认下单</span>
+</header>
+<div id="status" role="status"></div>
+<section id="guide" hidden>
+  <svg viewBox="0 0 48 48"><path d="M7 26l5-12h24l5 12v12H7zm0 0h34M19 14V9h10v5M8 38v4m32-4v4M13 32h4m14 0h4"/></svg>
+  <h2>先设置滴滴打车</h2>
+  <p>打开网页后台，在「功能开关」里找到「出行」<br>点击滴滴打车旁的「设置」，填写城市和 MCP Key。</p>
+  <button id="retry">已配置，重新读取</button>
+</section>
+<main hidden id="panels">
+  <section id="route">
+    <div class="heading"><h2>我的行程</h2><button id="swap" aria-label="交换起终点"><svg viewBox="0 0 24 24"><path d="M7 20V4L3 8m14-4v16l4-4"/></svg>交换</button></div>
+    <div id="stops">
+      <button id="start" class="stop"><span>上车点</span><strong></strong><small></small></button>
+      <button id="end" class="stop"><span>目的地</span><strong></strong><small></small></button>
+    </div>
+    <p id="note">点选具体地点后再估价，费用以滴滴 App 为准。</p>
+    <button class="primary" id="estimate" disabled>查看预估车费</button>
+  </section>
+  <section id="edit">
+    <div id="searchPane">
+      <h2 id="title">选择上车点</h2>
+      <div class="inputs">
+        <input id="city" maxlength="32" aria-label="城市" placeholder="城市" autocomplete="off">
+        <input id="query" enterkeyhint="search" maxlength="72" type="search" aria-label="地点或地址" placeholder="地点或地址" autocomplete="off">
+        <button id="search">搜索</button>
+      </div>
+      <div id="places"></div>
+      <div id="results" class="scroll"></div>
+    </div>
+    <div id="farePane" hidden>
+      <div class="heading"><h2>预估车费</h2><span>车型可多选</span></div>
+      <div id="fares" class="scroll"></div>
+      <button class="primary" id="generate">生成打车码</button>
+    </div>
+    <div id="qrPane" hidden>
+      <h2>用手机扫码</h2>
+      <canvas id="qr" aria-label="滴滴行程二维码"></canvas>
+      <p>请在滴滴 App 中核对行程并确认叫车<br>当前尚未下单</p>
+      <button id="change">返回选择车型</button>
+    </div>
+  </section>
+</main>
+<div role="alert" id="error" hidden></div>
+</body>
+</html>

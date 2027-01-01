@@ -170,3 +170,15 @@
   - 若必须在老入口文件挂接路由或引入脚本（原则上不超过 10～15 行），优先顺手将相邻旧逻辑外置抽离，保证老文件**总行数只减不增**。
 - **“动哪拆哪”**：不专门停工重拆稳定的老代码（保护 238 个回归测试）；仅在修改或扩展某个旧板块时顺手外置并同步更新对应单测。
 - **平板系列（如 Surface Go 3 / x86_64）**：所有平板专属新能力（影音中心、浏览器托管、MPV 硬解、双摄桥接、内存调度等）从第一行起即放进独立插件目录，严格执行小文件模块化，确保零构建部署且多 AI 并行开发无冲突。
+
+### 出行插件与主题预览
+
+- 滴滴打车默认关闭，独立开关见 `device/system/bin/thinksmart_plugins.py`。网页后台「功能开关 → 出行」中的「设置」按需加载 `device/admin/web/didi_admin.js`。密钥与最多 12 个常用地点保存在设备 `/var/lib/thinksmart-home/didi.json`（0600），不写入仓库。关闭开关保留配置，可在设置中删除。
+- `device/system/bin/thinksmart_didi.py` 注册后台与主页接口。`thinksmart_didi_mcp.py` 仅查地点、估价和生成滴滴 App 行程链接。`device/home/web/didi.{html,css,js}` 只在打开时加载，复用本地 `qrcode.js`。手机扫码核对并下单，设备不直接下单、付款或取消订单。
+- `core/agent/didi_voice.py` 识别明确的叫车指令，经 `/api/navigate` 与 `home_overlay.js` 传入临时起终点。关闭时跳过本地打车处理，不上传地址。桌面、语音入口与查询接口分别检查开关。
+
+admin/web/theme-<主题>-<land|port>-<dark|light>.webp 是横竖屏 × 深浅色四张桌面实拍图。
+预览按用户顺序从图末尾的底栏逐格取图。改格子或样式时需重拍并更新 _TS_SHOT_VER。
+经典用 rk36。画报用 kit84（相框、点按、天气画报，第三块由 gw89 + mksheet84 更新），仅点按显示底栏。
+小伙伴用 kit85（球球黑底、点按经典桌面）。窗景用 kit117 的 store.cjs + mkstore.py，透明图标按 _TS_VISTA 摆。
+r89 只更新画报第三块（1218），r144 只更新窗景的单色 Muse 图标（1226）。

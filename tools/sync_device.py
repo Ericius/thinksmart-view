@@ -68,11 +68,11 @@ def default_ssh_key() -> str:
 
 
 def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y") -> list[dict]:
-    """Return list of {'module', 'local_path', 'remote_path', 'owner', 'mode'} entries."""
+    """List deployable files and their targets."""
     items = []
     by_remote: dict[str, int] = {}
     _lib_files_644 = frozenset({
-        "thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py",
+        "thinksmart_didi.py", "thinksmart_didi_mcp.py", "thinksmart_http.py", "thinksmart_plugins.py", "thinksmart_themes.py", "thinksmart_photos.py",
         "thinksmart_ota.py", "thinksmart_deps.py", "thinksmart_tz.py", "thinksmart_muse_policy.py", "thinksmart_muse_ops.py", "thinksmart_muse_storage.py",
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_fn_library.py", "thinksmart_fn_queue.py", "thinksmart_smb_music.py",
         "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_rooms.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
@@ -116,17 +116,12 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         for p in sorted(ldir.rglob("*")):
             if not p.is_file() or _is_junk(p) or p.suffix in (".pyc", ".pyo"):
                 continue
-            rel_parts = p.relative_to(ldir).parts
-            if any(part in bad_parts for part in rel_parts):
+            path = p.relative_to(ldir)
+            if not bad_parts.isdisjoint(path.parts):
                 continue
-            rel = p.relative_to(ldir).as_posix()
-            if (
-                rel in skip_set
-                or any(rel.startswith(pfx) for pfx in skip_prefixes)
-                or rel.endswith(".example.yaml")
-                or rel.endswith(".example.json")
-                or rel.endswith(".example")
-            ):
+            rel = path.as_posix()
+            if (rel in skip_set or rel.startswith(tuple(skip_prefixes))
+                    or rel.endswith(('.example.yaml', '.example.json', '.example'))):
                 continue
             mode = 0o755 if p.suffix == ".sh" else 0o644
             add_file(mod, p, f"{rdir}/{rel}", owner=owner, mode=mode)
@@ -211,8 +206,8 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         ("admin", "hub", "study", "tutor"): ("chat",),
         ("admin", "hub"): ("doubao_v3",),
         ("admin",): ("voice_settings",),
-        ("home",): ("market", "ha_video"),
-        ("home", "admin"): ("ha", "ha_catalog", "ha_features", "ha_sync", "ha_web"),
+        ("home",): ("market", "ha_video", "didi_mcp"),
+        ("home", "admin"): ("didi", "ha", "ha_catalog", "ha_features", "ha_sync", "ha_web"),
         ("qqmusic", "admin"): ("netease",),
         ("qqmusic",): ("music_ui", "fn_library", "fn_queue", "fnmusic"),
         ("admin", "monitor"): ("kuma", "cfsm", "monitor_sources"),
@@ -1442,6 +1437,8 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_study_local.py': {{'study'}},
     '/usr/local/bin/thinksmart_market.py': {{'home'}},
     '/usr/local/bin/thinksmart_ha.py': {{'home', 'admin'}},
+    '/usr/local/bin/thinksmart_didi.py': {{'home', 'admin'}},
+    '/usr/local/bin/thinksmart_didi_mcp.py': {{'home'}},
     '/usr/local/bin/thinksmart_ha_catalog.py': {{'home', 'admin'}},
     '/usr/local/bin/thinksmart_ha_video.py': {{'home'}},
     '/usr/local/bin/thinksmart_ha_features.py': {{'home', 'admin'}},

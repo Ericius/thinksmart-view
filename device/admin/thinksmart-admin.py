@@ -3485,9 +3485,8 @@ class Admin:
 
     async def asset(self, request):
         name = request.match_info['name']
-        types = {'voice_settings.js': 'application/javascript', 'monitor_settings.js': 'application/javascript', 'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png', 'remote-mi-2.webp': 'image/webp'}
-        # Claude 12-16：主题商店的预览图（设备上真实拍的桌面截图，演示数据），只认这一种文件名
-        ctype = types.get(name) or ('image/webp' if THEME_SHOT_RE.fullmatch(name) else '')
+        types = {'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png', 'remote-mi-2.webp': 'image/webp'}
+        ctype = 'application/javascript' if name.endswith('.js') else types.get(name) or ('image/webp' if THEME_SHOT_RE.fullmatch(name) else '')
         if not ctype:
             raise web.HTTPNotFound()
         try:
@@ -13363,7 +13362,7 @@ def make_app(admin: Admin) -> web.Application:
     r = app.router
     r.add_get('/admin', admin.redirect_slash)
     r.add_get('/admin/', admin.page)
-    r.add_get(r'/admin/{name:voice_settings\.js|monitor_settings\.js|favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)
+    r.add_get(r'/admin/{name:voice_settings\.js|monitor_settings\.js|didi_admin\.js|favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)
     r.add_get('/admin/api/session', admin.session)
     r.add_post('/admin/api/login', admin.login)
     r.add_post('/admin/api/logout', admin.logout)
@@ -13458,7 +13457,8 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/muse/ops/lan/toggle', admin.muse_ops_lan_toggle)
     r.add_post('/admin/api/muse/ops/lan/test', admin.muse_ops_lan_test)
     r.add_post('/admin/api/muse/ops/audit/clear', admin.muse_ops_audit_clear)
-    # Compact optional module imports above; keep net file size shrink-only.
+    from thinksmart_didi import register_admin
+    register_admin(app, HOME_STATE, json_body, ApiError)
     r.add_get('/admin/api/backup/info', admin.backup_info_ep); r.add_get('/admin/api/backup/export', admin.backup_export_ep); r.add_post('/admin/api/backup/import', admin.backup_import_ep)
     r.add_get('/admin/api/chat/history', admin.get_chat_history); r.add_post('/admin/api/chat/clear', admin.clear_chat_history)
     r.add_get('/admin/api/timezones', admin.get_timezones); r.add_get('/admin/api/screen-log', admin.get_screen_log)

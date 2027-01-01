@@ -603,7 +603,7 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
     local_av = local_av_paths(root_prefix)
     dev_dir = Path(dev_dir)
     _LIB_FILES_644 = frozenset({
-        'thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_themes.py', 'thinksmart_photos.py',
+        'thinksmart_didi.py', 'thinksmart_didi_mcp.py', 'thinksmart_http.py', 'thinksmart_plugins.py', 'thinksmart_themes.py', 'thinksmart_photos.py',
         'thinksmart_ota.py', 'thinksmart_deps.py', 'thinksmart_tz.py', 'thinksmart_muse_policy.py',
         'thinksmart_muse_ops.py',
         'thinksmart_muse_storage.py', 'thinksmart_muse_family.py', 'thinksmart_muse_library.py',
@@ -644,15 +644,12 @@ def collect_device_manifest(dev_dir: Path, root_prefix: str = '', *, hardware_mo
         for p in sorted(ldir.rglob('*')):
             if not p.is_file() or _is_junk(p) or p.suffix in ('.pyc', '.pyo'):
                 continue
-            rel_parts = p.relative_to(ldir).parts
-            if any(part in bad_parts for part in rel_parts):
+            path = p.relative_to(ldir)
+            if not bad_parts.isdisjoint(path.parts):
                 continue
-            rel = p.relative_to(ldir).as_posix()
-            if (
-                rel in skip_set
-                or any(rel.startswith(pfx) for pfx in skip_prefixes)
-                or rel.endswith(('.example.yaml', '.example.json', '.example'))
-            ):
+            rel = path.as_posix()
+            if (rel in skip_set or rel.startswith(tuple(skip_prefixes))
+                    or rel.endswith(('.example.yaml', '.example.json', '.example'))):
                 continue
             mode = 0o755 if p.suffix == '.sh' else 0o644
             add_file(mod, p, f'{rdir}/{rel}', owner=owner, mode=mode)

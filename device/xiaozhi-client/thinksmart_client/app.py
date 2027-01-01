@@ -3029,8 +3029,9 @@ class Client:
             'sleep': 'sleep', '睡眠': 'sleep', '助眠': 'sleep',
             'muse': 'muse', '缪斯': 'muse', 'muse云电脑': 'muse', '缪斯云电脑': 'muse',
             'photos': 'photos', 'photo': 'photos', 'gallery': 'photos', '相框': 'photos', '电子相框': 'photos', '相册': 'photos', '家庭相册': 'photos',
-            'market': 'market', 'markets': 'market', 'stock': 'market', 'stocks': 'market', 'finance': 'market', 'quote': 'market', 'quotes': 'market',
-            '行情': 'market', '金融行情': 'market', '行情看板': 'market', '股票': 'market', '股市': 'market', '大盘': 'market', '期货': 'market', '自选股': 'market',
+            'didi': 'didi', '打车': 'didi', '滴滴打车': 'didi',
+            'market': 'market', '金融行情': 'market',
+            **dict.fromkeys('markets stock stocks finance quote quotes 行情 行情看板 股票 股市 大盘 期货 自选股'.split(), 'market'),
             'settings': 'settings', 'setting': 'settings', 'config': 'settings', '设置': 'settings', '系统设置': 'settings',
         }
         sec_shortcuts = {
@@ -3099,7 +3100,7 @@ class Client:
                     break
         clean_sec = sec if (target == 'settings' and sec in valid_secs) else ''
         clean_city = str(city or '').strip()[:24] if target == 'weather' else ''
-        clean_query = str(query or '').strip()[:48] if target in ('dictionary', 'schedule') else ''
+        clean_query = str(query or '').strip()[:80 if target == 'didi' else 48] if target in ('dictionary', 'schedule', 'didi') else ''
         if target == 'dictionary':
             if clean_query in ('生词本', '我的生词本') or (not clean_query and '生词' in raw):
                 clean_query = '__vocab__'
@@ -3118,7 +3119,7 @@ class Client:
             'calculator': '科学计算器', 'dictionary': '英语快查词典与音标', 'schedule': '双孩课程表', 'fx': '全球实时汇率换算', 'worldclock': '世界时钟', 'tide': '潮汐预报',
             'weather': '天气详情页',
             'alarms': '闹钟页面', 'messages': '家庭留言板', 'checkins': '吃药提醒', 'countdown': '倒数日页面',
-            'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'muse': 'Muse 云电脑', 'photos': '电子相框', 'market': '金融行情看板', 'settings': '系统设置页面',
+            'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'muse': 'Muse 云电脑', 'photos': '电子相框', 'market': '金融行情看板', 'didi': '滴滴打车', 'settings': '系统设置页面',
         }
         try:
             self.screen.dim(False)
@@ -3134,13 +3135,10 @@ class Client:
             self._screen_preview = False
             self.events.publish('screen', {'phase': 'awake', 'reason': 'voice'})
         payload = {'page': target, 'label': labels[target]}
-        if clean_sec:
-            payload['section'] = clean_sec
-        if clean_city:
-            payload['city'] = clean_city
-        if clean_query:
-            payload['query'] = clean_query
-        log.info('screen navigate: %s', payload)
+        for k, v in (('section', clean_sec), ('city', clean_city), ('query', clean_query)):
+            if v:
+                payload[k] = v
+        log.info('screen navigate: %s', target)
         self.events.publish('navigate', payload)
         return {
             'success': True,

@@ -84,6 +84,14 @@
       }
     },
     {
+      "id": "didi",
+      "group": "app",
+      "title": "滴滴打车",
+      "icon": "taxi",
+      "color": "#ff9150",
+      "action": {"type": "didi"}
+    },
+    {
       "id": "server",
       "group": "app",
       "title": "服务器",

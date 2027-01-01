@@ -879,7 +879,7 @@ html[data-theme="light"] .qk { background: #ddd5c8; border-color: var(--line); }
 html[data-theme="light"] .m-btn.main, html[data-theme="light"] .s-btn.y, html[data-theme="light"] .s-btn.play, html[data-theme="light"] .s-btn.playing, html[data-theme="light"] .btn.primary, html[data-theme="light"] .btn.sky, html[data-theme="light"] .btn.green, html[data-theme="light"] .mlist .msg .ack, html[data-theme="light"] .v-play-btn.playing, html[data-theme="light"] .reply-mic, html[data-theme="light"] .tp-tab.on, html[data-theme="light"] .tp-go, html[data-theme="light"] .ta-play, html[data-theme="light"] .tp-run[data-kind="done"] .tr-btn.act { color: #faf8f4; }
 html[data-theme="light"] .modal { border-color: var(--line); box-shadow: 0 0 0 1px var(--line), 0 8px 20px rgba(28,24,18,.16); }
 html[data-theme="light"] .tr-btn.act { box-shadow: 0 0 0 1px var(--line); }
-/* dock icons: soft tinted squares like the site's service cards (beat the inline apps.json colour) */
+html[data-theme="light"] .app[data-app="didi"] .ai { background: #ffdfc7 !important; color: #aa4400; }
 html[data-theme="light"] .app .ai { background: var(--ctl) !important; color: var(--t1); }
 html[data-theme="light"] .app[data-app="xiaozhi"] .ai { background: #d5dae8 !important; color: #364770; }
 html[data-theme="light"] .app[data-app="music"] .ai { background: #c7dfda !important; color: #0b6864; }
@@ -3222,6 +3222,7 @@ const ICONS = {
   repeat1: '<path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/><path d="M11 10.5l1.5-1v5"/>',
   shuffle: '<path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/>',
   reply: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/>',
+  taxi: '<path d="M3 11l2-6h14l2 6v8H3zM3 11h18M6 15h2m8 0h2M9 5V3h6v2M5 19v2m14-2v2"/>',
   house: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>',
   alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 1.5M5 4L3 6M19 4l2 2"/>',
   flag: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 9.5h18M9 14.5l2 2 4-4"/>',
@@ -4477,7 +4478,7 @@ let lastPluginSig = '';
 let homeThemeState = { active: 'classic', dock_order: [], dock_hidden: [] };
 let lastHomeThemeSig = '';
 function closeHaView(){ window.__tsHaPanel?.close(); }
-const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide', 'market', 'home_assistant']);
+const DEFAULT_OFF_PLUGINS = new Set(['muse', 'tide', 'market', 'home_assistant', 'didi']);
 const pluginOn = pid => (pid in pluginFlags) ? pluginFlags[pid] !== false : !DEFAULT_OFF_PLUGINS.has(pid);
 const enabledToolTabs = () => ['calc', 'dict', 'sched', 'fx', 'worldclock', 'tide'].filter(t => pluginOn(t === 'sched' ? 'schedule' : t));
 function scrollToolTabIntoView(btn, smooth = true) {
@@ -4525,7 +4526,7 @@ function renderDock() {
   let keep = null;
   apps.forEach((a, i) => {
     if (homeThemeState.active === 'spectrum' && a.id === 'music' && !pluginOn('qqmusic')) return;
-    if (a.id === 'market' && !pluginOn('market')) return;
+    if (['market','didi'].includes(a.id) && !pluginOn(a.id)) return;
     if (a.id === 'home_assistant' && !window.__tsHaPanel?.available()) return;
     if (a.id === 'server' && !pluginOn('monitor')) return;
     if (a.id === 'tutor' && !pluginOn('tutor')) return;
@@ -4624,8 +4625,7 @@ function homePart() { // Own the theme's listeners, nodes and timers.
       document.head.appendChild(tag);
     });
   }
-  // Download concurrently, but apply in the same turn as the new DOM. A media
-  // switch on a <link> can leave WebKit without theme styles for the first frame.
+  // Apply with the DOM to prevent an unstyled frame in WebKit.
   async function stylesheet(path) {
     const ctrl = new AbortController();
     const timeout = setTimeout(() => ctrl.abort(), 12000);
@@ -4639,8 +4639,7 @@ function homePart() { // Own the theme's listeners, nodes and timers.
   async function load(name) {
     const photos = name === 'gallery' || name === 'photo_frame';
     const css = name === 'vista' || name === 'spectrum' || name === 'photo_frame';
-    // Vista can decode its first scene in parallel with its stylesheet. Preparation
-    // owns no shared DOM or hooks, so cancelling it cannot disturb the current desk.
+    // Decode off-DOM so cancelling cannot disturb the current scene.
     const module = script('/' + name + '.js').then(factory => {
       if (disposed) throw new Error('已取消加载');
       return factory.canPrepare ? factory(part, true) : factory;
@@ -4735,7 +4734,7 @@ function applyPluginUi(p) {
   pluginFlags = { ...p };
   window.__tsPluginFlags = pluginFlags;
   window.dispatchEvent(new CustomEvent('ts:plugins', { detail: pluginFlags }));
-  if (!pluginOn('market')) closeMarket();
+  if (marketFrame && !pluginOn(marketFrame.dataset.page)) closeMarket();
   if (!pluginOn('weather') && wpOpen()) closeWeatherPage();
   if (!pluginOn('monitor')) { srvBadgeState = { text: '', amber: false, bad: false }; applySrvBadge(); }
   const tbAny = enabledToolTabs().length > 0;
@@ -4887,35 +4886,30 @@ function closeMarket() {
   if (!marketFrame) return;
   try { marketFrame.src = 'about:blank'; } catch (_) {}
   marketFrame.remove();
-  $('marketPage').hidden = true;
-  $('marketPage').classList.remove('show');
+  const page = $('marketPage');
+  page.hidden = true; page.classList.remove('show');
   marketFrame = null;
   post({ ts: 'touch', on: false });
   syncOverlayOpenCls();
   syncSaverHold();
 }
-function openMarket() {
-  if (!pluginOn('market') || marketFrame) return;
+function openMarket(page = 'market', query = '') {
+  if (!pluginOn(page) || marketFrame) return;
+  const ride = page === 'didi';
   if ($('modal').classList.contains('show')) closeModal(); closeHaView();
-  if (wpOpen()) closeWeatherPage();
-  if (cpOpen()) closeCountdownPage();
-  if (tlOpen()) closeToolPage();
-  if (tpOpen()) closeTimerPage();
-  if (mpMuseOpen()) closeMusePage();
-  if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
+  closeHomePages(); if (tpOpen()) closeTimerPage();
   const f = document.createElement('iframe');
-  f.title = '金融行情';
-  f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:var(--bg);z-index:62';   // 载入那一下和当前深浅色一致，浅色时不闪黑
+  f.title = ride ? '滴滴打车' : '金融行情'; f.dataset.page = page;
+  f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:var(--bg);z-index:62';
   f.addEventListener('load', () => {
     if (marketFrame !== f) return;
-    try { f.contentWindow?.postMessage({ ts: 'marketVisible', on: visible }, location.origin); } catch (_) {}
+    try { f.contentWindow?.postMessage({ ts: 'marketVisible', on: visible, query }, location.origin); } catch (_) {}
     try { f.focus(); f.contentWindow?.focus?.(); } catch (_) {}
   });
-  f.src = '/market';
+  f.src = ride ? '/didi' : '/market';
   marketFrame = f;
-  $('marketPage').hidden = false;
-  $('marketPage').classList.add('show');
-  $('marketPage').appendChild(f);
+  const host = $('marketPage');
+  host.hidden = false; host.classList.add('show'); host.appendChild(f);
   syncOverlayOpenCls();
   syncSaverHold();
 }
@@ -4924,13 +4918,15 @@ window.addEventListener('message', e => {
   if (e.data?.ts === 'closeMarket') closeMarket();
   if (e.data?.ts === 'touch') post({ts:'touch',on:!!e.data.on});
 });
-function runApp(a) {
-  closeMarket(); closeHaView();
+function closeHomePages() {
   if (wpOpen()) closeWeatherPage();
   if (cpOpen()) closeCountdownPage();
   if (tlOpen()) closeToolPage();
   if (mpMuseOpen()) closeMusePage();
   if (typeof pfOpen === 'function' && pfOpen()) closePhotoFrame();
+}
+function runApp(a) {
+  closeMarket(); closeHaView(); closeHomePages();
   const act = (a && a.action) || {};
   switch (act.type) {
     case 'xiaozhi': return post({ cmd: 'xiaozhi' });
@@ -4940,7 +4936,7 @@ function runApp(a) {
     case 'study-toggle': return toggleStudy();
     case 'tools': return openToolPage(lastToolTab());
     case 'muse': return openMusePage();
-    case 'market': return openMarket();
+    case 'didi': case 'market': return openMarket(act.type);
     case 'home_assistant': return window.__tsHaPanel?.open();
     case 'photos': return pluginOn('photos') ? openPhotoFrame() : toast('电子相框插件已关闭');
     case 'focus':
@@ -10246,6 +10242,7 @@ function setVisible(v, bySaver = false) {
   v = v && !document.hidden;
   if (v === visible) return;
   visible = v;
+  if (!v && marketFrame?.dataset.page === 'didi') closeMarket();
   if (marketFrame) marketFrame.contentWindow?.postMessage({ts:'marketVisible', on:v}, location.origin);
   if (!v) endRemoteEdit();
   document.body.classList.toggle('paused', !v);
@@ -10309,7 +10306,7 @@ window.addEventListener('message', e => {
   }
   if (typeof d.inboxAckFail === 'string' && scrPlayId === d.inboxAckFail) clearScrPlayUi();
   if (d.stopClip) { stopActiveScrClip(); if (abortScrRec) abortScrRec(); if (typeof window.stopStudyAudio === 'function') window.stopStudyAudio(); }
-  if (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTimer || d.openCalculator || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.openMarket || d.photoCmd) {
+  if (d.goHome || d.openAlarms || d.openMessages || d.openCheckins || d.openCountdown || d.openTimer || d.openCalculator || d.openTools || d.openSleep || d.openMuse || d.openPhotos || d.openWeather || d.openMarket || d.openDidi || d.photoCmd) {
     if (marketFrame) closeMarket();
     closeHaView();
   }
@@ -10342,7 +10339,8 @@ window.addEventListener('message', e => {
     if (typeof d.museReceipt==='string') window.openMuseReceipt?.(d.museReceipt);
   }
   if (d.openPhotos) { if (pluginOn('photos')) openPhotoFrame(); }
-  if (d.openMarket) { if (pluginOn('market')) openMarket(); }
+  if (d.openMarket) openMarket();
+  if (d.openDidi) openMarket('didi', d.query);
   if (d.photoCmd && typeof d.photoCmd === 'string' && pluginOn('photos')) pfCommand(d.photoCmd, Number(d.photoSeq) || 0, d.photoAlbum);
 });
 document.addEventListener('visibilitychange', () => setVisible(parentVisible));

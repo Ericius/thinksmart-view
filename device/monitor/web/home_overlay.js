@@ -2292,6 +2292,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
       if (subOpen) closeSub(false);
       openUnifiedSettings(nav.section || true);
     }
+    else if (p === 'didi') window.__tsOpenHomePanel({openDidi: true, query: nav.query || ''});
     else if (p === 'weather') window.__tsOpenHomeWeather(nav.city || '');
     else if (p === 'alarms') window.__tsOpenHomeAlarms();
     else if (p === 'messages') window.__tsOpenHomeMessages();
@@ -2311,8 +2312,7 @@ html[data-vista] .rc .tag.ok{color:var(--ok)}
     send();
     if (!homeOk) setTimeout(send, 120);
   };
-  // 闹钟、睡眠、专注、天气、倒数日都在主页里：设置、胶囊和小提示都从这里直达
-  window.__tsOpenHomeAlarms = () => { window.__tsOpenHomePanel({ openAlarms: true }); };
+  window.__tsOpenHomeAlarms = () => window.__tsOpenHomePanel({ openAlarms: true });
   window.__tsOpenHomeSleep = () => window.__tsOpenHomePanel({ openSleep: true });
   window.__tsOpenHomeFocus = () => window.__tsOpenHomePanel({ openTimer: true });
   window.__tsOpenHomeCalculator = () => window.__tsOpenHomePanel({ openCalculator: true });

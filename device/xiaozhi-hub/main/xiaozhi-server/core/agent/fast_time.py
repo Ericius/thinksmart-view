@@ -1,11 +1,4 @@
-"""纯查本机确定性状态的本地直答模块（时间/日期/农历 + 本机读数零思考直答）。
-
-在呼名和语音清记录之后、意图识别和大模型之前拦截明确的纯查询短句：
-直接读取系统时间或本机只读状态（音量/亮度/光感/主城实况/计时/闹钟/留言/在听音乐/网络/硬件状态）
-并直接送 TTS 播报，绕过大模型节省延时与 Token，也不写入对话历史（conn.dialogue / chat.db），
-避免污染后续多轮对话上下文。外地的时间、日期和时差由 world_time.py 直答（「纽约现在几点了」）；
-复杂句、修改控制指令、外地天气、非今日日期、否定句均放行大模型。
-"""
+"""Local time, device status and explicit screen actions before the LLM. No chat history."""
 
 from __future__ import annotations
 
@@ -957,6 +950,13 @@ async def handle(conn: "ConnectionHandler", text: str, *, gen: int | None = None
     plain = _unwrap_speaker_content(text)
     if plain.lstrip().startswith("{"):
         return text
+    if '滴滴' in plain or ('车' in plain and ('打' in plain or '叫' in plain)):
+        from core.agent import didi_voice
+        if (query := didi_voice.draft(plain)) is not None and didi_voice.enabled():
+            reply = await didi_voice.show(query)
+            if not turn_gen.stale(conn, gen):
+                await _speak(conn, '滴滴打车', reply, gen)
+            return None
     now = _now()
     kind = classify(plain, now=now)
     if kind is None:

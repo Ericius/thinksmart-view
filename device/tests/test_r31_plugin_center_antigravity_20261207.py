@@ -1,5 +1,5 @@
 #!/opt/thinksmart-addons/venv/bin/python
-"""Regression tests for ThinkSmart View Plugin Switch Center (20 plugins / 5 groups, 2026-12-07)."""
+"""Regression tests for ThinkSmart View Plugin Switch Center (22 plugins / 6 groups, 2026-12-07)."""
 from __future__ import annotations
 
 import ast
@@ -83,8 +83,8 @@ class PluginCenterTests(unittest.TestCase):
 
     def test_01_catalog_presets_and_fail_open_defaults(self):
         cfg = self._with_tmp_cfg()
-        self.assertEqual(len(self.tp.PLUGIN_SPECS), 21)
-        self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family', 'accessories'])
+        self.assertEqual(len(self.tp.PLUGIN_SPECS), 22)
+        self.assertEqual([g['id'] for g in self.tp.PLUGIN_GROUPS], ['services', 'toolbox', 'focus_sleep', 'family', 'travel', 'accessories'])
         self.assertEqual(self.tp.PLUGIN_PRESETS, ())
         self.assertEqual(self.tp.PRESET_BY_ID, {})
         self.assertGreaterEqual(len(self.tp.CORE_LOCKED), 8)
@@ -109,7 +109,8 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(flags['tide'])
         self.assertFalse(flags['market'])
         self.assertFalse(flags['home_assistant'])
-        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market', 'home_assistant')))
+        self.assertFalse(flags['didi'])
+        self.assertTrue(all(v for k, v in flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market', 'home_assistant', 'didi')))
         self.assertEqual(self.tp.disabled_mcp_tools(), {'self.home_assistant.status', 'self.home_assistant.control'})
 
         # Corrupt JSON preserves default flags cleanly
@@ -121,7 +122,8 @@ class PluginCenterTests(unittest.TestCase):
         self.assertFalse(bad_flags['tide'])
         self.assertFalse(bad_flags['market'])
         self.assertFalse(bad_flags['home_assistant'])
-        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market', 'home_assistant')))
+        self.assertFalse(bad_flags['didi'])
+        self.assertTrue(all(v for k, v in bad_flags.items() if k not in ('muse', 'tide', 'remote_mic', 'market', 'home_assistant', 'didi')))
 
     def test_02_parent_cascade_group_aliases_and_redline_guard(self):
         cfg = self._with_tmp_cfg()
@@ -200,7 +202,7 @@ class PluginCenterTests(unittest.TestCase):
         })
         self.assertTrue(res['ok'])
         self.assertTrue(cfg.is_file())
-        self.assertEqual([g['id'] for g in res['groups']], ['services', 'toolbox', 'focus_sleep', 'family', 'accessories'])
+        self.assertEqual([g['id'] for g in res['groups']], ['services', 'toolbox', 'focus_sleep', 'family', 'travel', 'accessories'])
         self.assertEqual(res['presets'], [])
         self.assertTrue(all('group' in it for it in res['plugins']))
         for on_id in ('mihomo', 'sleep', 'alarms', 'focus_sleep'):
@@ -404,7 +406,8 @@ class PluginCenterTests(unittest.TestCase):
             ast.parse(p.read_text(encoding='utf-8'), filename=str(p))
 
         apps = json.loads(_resolve('/usr/local/share/thinksmart-home/apps.json', 'home/web/apps.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(apps['apps']), 14)
+        self.assertEqual(len(apps['apps']), 15)
+        self.assertIn('didi', {a['id'] for a in apps['apps']})
         self.assertIn('home_assistant', {a['id'] for a in apps['apps']})
 
         v2_html = _resolve('/opt/thinksmart/client/current/web/v2/settings.html', 'xiaozhi-client/web/v2/settings.html').read_text(encoding='utf-8')

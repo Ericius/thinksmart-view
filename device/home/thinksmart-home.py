@@ -6921,7 +6921,7 @@ def make_app(inbox=None, countdowns=None):
     static_cache = {}
     # Keep the shared shell hot. Load optional pages only on request.
     lazy_assets = {'vista.css', 'vista.js', 'spectrum.css', 'spectrum.js', 'buddy.js',
-                   'gallery.js', 'photo_frame.js', 'photo_frame.css', 'photo_core.js', 'ha_panel.js', 'ha_panel.css'}
+                   'didi.html', 'didi.js', 'didi.css', 'gallery.js', 'photo_frame.js', 'photo_frame.css', 'photo_core.js', 'ha_panel.js', 'ha_panel.css'}
 
     def _static_etag(st):
         return f'"{st.st_ino:x}-{st.st_mtime_ns:x}-{st.st_size:x}"'
@@ -7133,7 +7133,7 @@ def make_app(inbox=None, countdowns=None):
 
     def _plg_on(pid: str) -> bool:
         if _ts_plugins is None:
-            return pid not in ('muse', 'home_assistant')
+            return pid not in ('muse', 'home_assistant', 'didi')
         return _ts_plugins.is_plugin_enabled(pid)
 
     def _plg_off_resp(msg: str):
@@ -10290,14 +10290,12 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_post('/api/home/market/settings', market_api)
     app.router.add_get('/api/home/market/search', market_api)
     app.router.add_post('/api/home/market/watch', market_api)
-    app.router.add_get('/study_tools.css', static_file('study_tools.css', 'text/css'))
-    app.router.add_get('/study_tools.js', static_file('study_tools.js', 'application/javascript'))
-    app.router.add_get('/muse-family.js', static_file('muse-family.js','application/javascript'))
-    app.router.add_get('/muse-room.js', static_file('muse-room.js', 'application/javascript'))
+    for name in ('study_tools.js', 'muse-family.js', 'muse-room.js', 'photo_frame.js', 'photo_core.js',
+                 'study_tools.css', 'photo_frame.css'):
+        app.router.add_get('/'+name, static_file(name, 'text/css' if name.endswith('.css') else 'application/javascript'))
     app.router.add_post('/api/home/muse/family', muse_family_api)
-    app.router.add_get('/photo_frame.js', static_file('photo_frame.js', 'application/javascript'))
-    app.router.add_get('/photo_frame.css', static_file('photo_frame.css', 'text/css'))
-    app.router.add_get('/photo_core.js', static_file('photo_core.js', 'application/javascript'))
+    import thinksmart_didi
+    thinksmart_didi.register_home(app, STATE, static_file, body_of)
     app.router.add_get('/gallery.js', static_file('gallery.js', 'application/javascript'))   # 2026-12-17 Claude r84: 画报主题
     app.router.add_get('/spectrum.js', static_file('spectrum.js', 'application/javascript'))
     app.router.add_get('/spectrum.css', static_file('spectrum.css', 'text/css'))

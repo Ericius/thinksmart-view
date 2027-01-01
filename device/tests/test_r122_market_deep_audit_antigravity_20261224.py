@@ -477,7 +477,7 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
 
         # 2. client plugins fail-closed fallback
         client_plg = (ROOT / 'xiaozhi-client' / 'thinksmart_client' / 'plugins.py').read_text(encoding='utf-8')
-        self.assertIn("plugin_id not in ('muse', 'remote_mic', 'market', 'tide', 'home_assistant')", client_plg)
+        self.assertIn("plugin_id not in ('muse', 'remote_mic', 'market', 'tide', 'home_assistant', 'didi')", client_plg)
 
         # 3. MCP navigate tool + client app aliases
         mcp_src = (ROOT / 'xiaozhi-client' / 'thinksmart_client' / 'mcp.py').read_text(encoding='utf-8')
@@ -514,7 +514,8 @@ class MarketBackendAndIntegrationTests(unittest.TestCase):
         # 7. home/web/index.html overlay mutual exclusion, Escape, syncOverlayOpenCls, openMarket
         home_html = (ROOT / 'home' / 'web' / 'index.html').read_text(encoding='utf-8')
         self.assertIn('!marketFrame', home_html)
-        self.assertIn("if (d.openMarket) { if (pluginOn('market')) openMarket(); }", home_html)
+        self.assertIn("if (d.openMarket) openMarket();", home_html)
+        self.assertIn("if (!pluginOn(page) || marketFrame) return;", home_html)
         self.assertIn("e.key === 'Escape' && marketFrame", home_html)
         self.assertIn("marketFrame.src = 'about:blank'", home_html)
 

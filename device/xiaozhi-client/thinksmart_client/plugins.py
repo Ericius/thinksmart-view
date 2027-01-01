@@ -1,4 +1,4 @@
-"""Fail-open wrapper around /usr/local/bin/thinksmart_plugins.py for thinksmart-client."""
+"""Client plugin flags with per-plugin fallbacks."""
 from __future__ import annotations
 
 import importlib.util
@@ -52,7 +52,7 @@ def is_plugin_enabled(plugin_id: str, path=None) -> bool:
         return bool(m is not None and m.effective_flags(path=path).get(plugin_id) is True)
     if m is not None:
         return m.is_plugin_enabled(plugin_id, path=path)
-    return plugin_id not in ('muse', 'remote_mic', 'market', 'tide', 'home_assistant')
+    return plugin_id not in ('muse', 'remote_mic', 'market', 'tide', 'home_assistant', 'didi')
 
 
 def disabled_mcp_tools(path=None) -> set[str]:

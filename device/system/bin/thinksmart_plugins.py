@@ -2,7 +2,7 @@
 
 Single source of truth imported by thinksmart-plugin-ctl (root), thinksmart-admin,
 thinksmart-home, thinksmart-intercom, and thinksmart-client. Never raises on missing
-or unreadable config — fails open (all plugins enabled) for backward compatibility.
+or unreadable config — uses per-feature defaults.
 """
 from __future__ import annotations
 
@@ -77,6 +77,9 @@ PLUGIN_GROUPS = (
         'name': '家庭生活',
         'desc': '',
         'bulk_toggle': True,
+    },
+    {
+        'id': 'travel', 'name': '出行', 'desc': '', 'bulk_toggle': False,
     },
     {
         'id': 'accessories',
@@ -442,6 +445,12 @@ PLUGIN_SPECS = (
         'admin_view': '',
         'port': 0,
     },
+    {
+        'id': 'didi', 'kind': 'feature', 'group': 'travel', 'name': '滴滴打车',
+        'desc': '查地点、估车费，手机扫码确认叫车。密钥和常用地址在网页后台设置。',
+        'scope': 'feature', 'units': (), 'est_mb': 0, 'default': False,
+        'mcp_tools': (), 'nav_pages': ('didi',), 'home_tile': 'didi', 'admin_view': '', 'port': 0,
+    },
 )
 
 PLUGIN_BY_ID = {spec['id']: spec for spec in PLUGIN_SPECS}
@@ -450,7 +459,7 @@ DEFAULT_FLAGS = {spec['id']: bool(spec.get('default', True)) for spec in PLUGIN_
 PLUGIN_PRESETS = ()
 PRESET_BY_ID: dict[str, dict] = {}
 
-_NAV_PAGE_TO_PLUGIN = {'tools': 'toolbox'}
+_NAV_PAGE_TO_PLUGIN = {'tools': 'toolbox', '打车': 'didi', '滴滴打车': 'didi'}
 for _spec in PLUGIN_SPECS:
     for _pg in _spec.get('nav_pages', ()):
         _NAV_PAGE_TO_PLUGIN[_pg] = _spec['id']
@@ -469,7 +478,7 @@ def plugin_ctl_sock_path() -> str:
 
 
 def load_plugin_flags(path: str | Path | None = None) -> dict[str, bool]:
-    """Read raw plugin switches from disk (mtime-cached), failing open on missing/corrupt files."""
+    """Read raw plugin switches from disk (mtime-cached), using per-plugin defaults on missing/corrupt files."""
     p = plugins_file_path(path)
     p_str = str(p)
     try:
