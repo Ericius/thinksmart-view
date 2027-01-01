@@ -847,13 +847,14 @@ class ServerMonitorUpgradeTests(unittest.TestCase):
             self.assertEqual(local_rules['28']['mode'], 'both')
 
         # Verify auto_discover dynamically adds new Nezha servers, drops removed ones, and tracks monthly quota
-        with tempfile.TemporaryDirectory() as td_auto:
+        # The local ledger uses the device clock, not the timestamp in a replayed frame.
+        now_nov27 = dt.datetime.fromisoformat('2026-11-27T23:50:00+08:00').timestamp()
+        with tempfile.TemporaryDirectory() as td_auto, patch.object(MOD.time, 'time', return_value=now_nov27):
             pa = Path(td_auto)
             (pa / 'servers.json').write_text(json.dumps([{'id': 19, 'name': '旧香港节点', 'country': 'hk'}]), encoding='utf-8')
             (pa / 'traffic.json').write_text(json.dumps({'server_id': 3, 'reset_day': 16, 'limit_bytes': 10**12, 'local_rules': {}}), encoding='utf-8')
             mon_auto = MOD.Monitor(pa, state_dir=pa, auto_discover=True)
             mon_auto.connected = True
-            now_nov27 = dt.datetime.fromisoformat('2026-11-27T23:50:00+08:00').timestamp()
             iso_nov27 = dt.datetime.fromtimestamp(now_nov27 - 1, tz=dt.timezone.utc).isoformat()
             mon_auto.update({
                 'now': int(now_nov27 * 1000),

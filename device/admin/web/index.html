@@ -3465,12 +3465,40 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                 <label class="field">看板数据源
                   <select class="sel" id="monSource">
                     <option value="nezha">哪吒监控</option>
+                    <option value="cf">CF-Server-Monitor</option>
                     <option value="kuma">Uptime Kuma</option>
                     <option value="both">哪吒 + Uptime Kuma</option>
+                    <option value="cf_kuma">CF-Server-Monitor + Uptime Kuma</option>
                   </select>
                 </label>
                 <div class="note" id="monNote"></div>
+                <label class="sw-row" id="cfForgetBox" hidden><span>保存时删除 CF 地址和访问口令</span><input class="sw" type="checkbox" id="cfForget"></label>
                 <label class="sw-row" id="kmForgetBox" hidden><span>保存时删除 Kuma 地址和密钥</span><input class="sw" type="checkbox" id="kmForget"></label>
+              </div>
+              <div class="card" id="cfgCfCard" hidden>
+                <div class="card-hd"><h2>CF-Server-Monitor</h2><span class="pill acc" id="cfSrvPill"><i></i>只读</span></div>
+                <div class="cfg-grid">
+                  <label class="field">面板地址
+                    <input class="inp" type="url" id="cfHost" placeholder="https://monitor.example.com" spellcheck="false" autocomplete="off">
+                  </label>
+                  <div class="field">
+                    <label for="cfPassword">App 访问口令（选填）</label>
+                    <div class="sec-wrap">
+                      <input class="inp" type="password" id="cfPassword" autocomplete="new-password" spellcheck="false">
+                      <button class="sec-eye" type="button" data-eye="cfPassword" aria-label="显示或隐藏访问口令"><svg class="i s"><use href="#i-eye"/></svg></button>
+                    </div>
+                  </div>
+                  <label class="field">HTTP 代理（留空直连）
+                    <input class="inp" type="text" id="cfProxy" placeholder="http://127.0.0.1:7890" spellcheck="false">
+                  </label>
+                </div>
+                <label class="sw-row" id="cfClearBox" hidden><span>清除已保存的口令，改用公开访问</span><input class="sw" type="checkbox" id="cfClear"></label>
+                <div class="note warn" id="cfWhy" hidden></div>
+                <div class="note">只读取面板可见节点。受保护的面板请填写 App 访问口令，请勿填写管理密码或探针密钥。</div>
+                <div class="act-bar">
+                  <button class="btn sm tint" type="button" id="btnTestCF"><svg class="i s"><use href="#i-bolt"/></svg>测试连接</button>
+                  <span class="test-msg" id="resTestCF" role="status"></span>
+                </div>
               </div>
               <div class="card" id="cfgNzCard">
                 <div class="card-hd">
@@ -6336,10 +6364,11 @@ function cfgRowValue(id) {
       const msrc = ex.monitor_source || 'nezha';
       if (ex.nezha_state === 'off') return ['监控未运行', true];
       if (msrc !== 'kuma' && ex.nezha_state === 'down') return ['连不上', true];
-      if (msrc !== 'nezha' && ex.kuma_down > 0) return [`${ex.kuma_down} 项异常`, true];
-      if (msrc !== 'nezha' && ex.kuma_configured && ex.kuma_stale) return ['Kuma 待更新', true];
+      if (msrc !== 'nezha' && msrc !== 'cf' && ex.kuma_down > 0) return [`${ex.kuma_down} 项异常`, true];
+      if (msrc !== 'nezha' && msrc !== 'cf' && ex.kuma_configured && ex.kuma_stale) return ['Kuma 待更新', true];
       return [msrc === 'kuma' ? (ex.kuma_total ? `Kuma ${ex.kuma_total} 项` : 'Uptime Kuma')
         : msrc === 'both' ? '哪吒 + Kuma'
+        : msrc === 'cf_kuma' ? 'CF + Kuma' : msrc === 'cf' ? 'CF · ' + (ex.nezha_servers || 0) + ' 台'
         : ex.nezha_servers ? `${ex.nezha_servers} 台`
         : ex.nezha_state === 'unset' ? '没设置' : ''];
     }
@@ -6394,6 +6423,7 @@ $('cfgBack').addEventListener('click', () => {
 });
 /* 打开设置里的一页；page 为空是手机上的列表 */
 function openCfgPage(page, force) {
+  if (page === 'monitor' && loggedIn) loadMonitorForm();
   const prev = cfgUi.page;
   if (prev === page && !force) return;
   cfgUi.page = page;
@@ -6459,7 +6489,7 @@ const FIND_WORDS = {
   'cfg-music': 'QQ 会员 扫码 二维码 微信 歌单 收藏 我喜欢 歌词 音质 无损 电台',
   'cfg-study': '坐姿 专注 摄像头 看图 孩子',
   'cfg-tutor': '作业 题目 拍题 摄像头 难题',
-  'cfg-monitor': '哪吒 Nezha Uptime Kuma 探针 掉线',
+  'cfg-monitor': '哪吒 Nezha CF-Server-Monitor Uptime Kuma 探针 掉线',
   'cfg-ha': 'HomeAssistant HA 家居设备 灯光 空调 访问令牌 智能开关 实体 发现设备',
   'cfg-screen': '亮度 自动亮度 音量 静音 声音 屏保 自动息屏 指定时段 熄屏 闹钟 铃声 AirPlay 投屏 蓝牙 时间 时区',
   'cfg-features': '插件 模块 关闭功能 打开功能 隐藏',
@@ -8233,46 +8263,7 @@ function renderSettings(j, keep) {
   }
 
   const ex = j.extra || {};
-  const [nzCls, nzTxt] = { ok: ['ok', ex.nezha_servers + ' 台服务器'], down: ['warn', '连不上'], empty: ['warn', '没有服务器'],
-    wait: ['acc', '正在连接'], unset: ['', '还没填地址'] }[ex.nezha_state] || ['', '监控没有运行'];
-  $('nzSrvPill').className = 'pill ' + nzCls;
-  $('nzSrvPill').innerHTML = `<i></i>${nzTxt}`;
-  $('nzWhy').textContent = ex.nezha_state === 'down' ? `现在拿不到数据。${ex.nezha_reason || '连不上面板'}。`
-    : ex.nezha_state === 'empty' ? '面板连上了，但没有看到服务器。到哪吒面板看一下，是不是都设成了「对游客隐藏」。' : '';
-  $('nzWhy').hidden = !$('nzWhy').textContent;
-  const kmPill = $('kmSrvPill'), kmWhy = $('kmWhy');
-  if (kmPill) {
-    let kCls = 'acc', kTxt = '只读', kErr = '';
-    if (ex.nezha_state === 'off') { kCls = ''; kTxt = '监控未运行'; }
-    else if (ex.kuma_configured) {
-      if (ex.kuma_stale) { kCls = 'warn'; kTxt = '待更新'; kErr = ex.kuma_error ? `Kuma 同步失败：${ex.kuma_error}` : 'Kuma 数据暂未刷新'; }
-      else if (ex.kuma_down > 0) { kCls = 'bad'; kTxt = `${ex.kuma_down} 项异常 / ${ex.kuma_total || 0}`; }
-      else if (ex.kuma_total > 0) { kCls = 'ok'; kTxt = `${ex.kuma_total} 项正常`; }
-      else { kCls = 'acc'; kTxt = '正在同步'; }
-    } else if (ex.kuma_url) { kCls = 'acc'; kTxt = '已保存'; }
-    kmPill.className = 'pill ' + kCls;
-    kmPill.innerHTML = `<i></i>${esc(kTxt)}`;
-    if (kmWhy) { kmWhy.textContent = kErr; kmWhy.hidden = !kErr; }
-  }
-  if (!keep.has('nezha')) {
-  if ($('kmUrl').value !== (ex.kuma_url || '') || $('kmKind').value !== (ex.kuma_kind || 'public')
-      || $('monSource').value !== (ex.monitor_source || 'nezha') || $('kmKey').value) clearKumaTest();
-  $('monSource').value = ex.monitor_source || 'nezha';
-  $('kmKind').value = ex.kuma_kind || 'public';
-  $('kmUrl').value = ex.kuma_url || '';
-  $('kmUrl').dataset.saved = ex.kuma_url || '';
-  delete $('kmUrl').dataset.public;
-  $('kmKey').value = '';
-  $('kmKey').type = 'password';
-  $('kmKey').dataset.saved = ex.kuma_key_saved ? '1' : '';
-  $('kmKey').placeholder = ex.kuma_key_saved ? '已保存，原地址留空沿用' : '填写指标接口的 API Key';
-  $('kmForget').checked = false;
-  $('kmForgetBox').dataset.saved = ex.kuma_url ? '1' : '';
-  syncMonitorForm();
-  $('nzHost').value = /^https?:\/\/(nezha\.)?example\.com$/.test(ex.nezha_host || '') ? '' : ex.nezha_host || '';
-  $('nzProxy').value = ex.nezha_proxy != null ? ex.nezha_proxy : 'http://127.0.0.1:7890';
-  for (const id of ['nzHost','nzProxy']) $(id).dataset.original = $(id).value;
-  }
+  if (window.paintMonitorForm) paintMonitorForm(ex, keep);
   const qq = ex.qqmusic || {};
   const qp = $('qqStatePill'), qn = $('qqStateNote');
   if (!keep.has('qqmusic')) {
@@ -8763,73 +8754,35 @@ function buildDevicePayload() {
   }
   return out;
 }
-function syncMonitorForm() {
-  const mode = $('monSource').value, priv = $('kmKind').value === 'metrics';
-  $('cfgNzCard').hidden = mode === 'kuma';
-  $('cfgKumaCard').hidden = mode === 'nezha';
-  $('kmForgetBox').hidden = mode !== 'nezha' || !$('kmForgetBox').dataset.saved;
-  $('monNote').textContent = mode === 'both' ? '默认显示哪吒。点击顶栏切换，或左右滑动查看服务。'
-    : mode === 'kuma' ? '只读取 Kuma，不连接哪吒。原有哪吒设置会保留。' : '显示每台服务器的负载、流量和到期时间。';
-  $('kmKeyBox').hidden = !priv;
-  $('kmUrlLabel').textContent = priv ? 'Kuma 站点地址' : '公开状态页地址';
-  $('kmUrl').placeholder = priv ? 'https://kuma.example.com' : 'https://kuma.example.com/status/home';
-  $('kmHelp').textContent = priv
-    ? '使用 HTTPS 直连 /metrics。请在 Kuma 设置中生成 API Key。首次生成会停用指标接口原有的账号密码认证。更换地址需重新填写。'
-    : '只显示此页面公开的服务。粘贴含 /status/ 的完整链接，无需账号或密钥。';
+let nzFormRevision = 0, monitorLoading = false;
+function loadMonitorForm() {
+  if (monitorLoading || window.bindMonitorForm) return;
+  monitorLoading = true;
+  const box = $('cfgPage-monitor'), js = document.createElement('script');
+  box.inert = true;
+  js.src = './monitor_settings.js';
+  js.onerror = () => {
+    js.remove();
+    monitorLoading = false;
+    $('monNote').textContent = '监控设置加载失败，请重新打开本页。';
+  };
+  js.onload = () => {
+    if (!window.bindMonitorForm) return js.onerror();
+    bindMonitorForm();
+    if (loggedIn && cfgState) paintMonitorForm(cfgState.extra || {}, cfgDirty);
+    box.inert = false;
+    monitorLoading = false;
+  };
+  document.head.appendChild(js);
 }
-$('monSource').addEventListener('change', syncMonitorForm);
-$('kmKind').addEventListener('change', () => {
-  const address = $('kmUrl'), old = address.value.trim();
-  if ($('kmKind').value === 'metrics') {
-    address.dataset.public = old;
-    address.value = old.replace(/\/status\/[\w-]+\/?$/, '');
-  } else {
-    $('kmKey').value = '';
-    const prior = address.dataset.public || '';
-    if (prior && old === prior.replace(/\/status\/[\w-]+\/?$/, '')) address.value = prior;
-  }
-  syncMonitorForm();
+$('btnTestNezha').addEventListener('click', e => {
+  const rev = nzFormRevision;
+  return runLiveTest(e.currentTarget, 'resTestNezha', {
+    kind: 'nezha',
+    nezha_host: $('nzHost').value.trim(),
+    nezha_proxy: $('nzProxy').value.trim(),
+  }, 25000, () => rev === nzFormRevision);
 });
-$('kmUrl').addEventListener('input', () => {
-  const savedU = ($('kmUrl').dataset.saved || '').trim().replace(/\/+$/, '');
-  const curU = $('kmUrl').value.trim().replace(/\/+$/, '');
-  const keySaved = $('kmKey').dataset.saved === '1';
-  $('kmKey').placeholder = (keySaved && savedU && curU === savedU)
-    ? '已保存，原地址留空沿用'
-    : '地址变化后请填写新地址的 API Key';
-});
-let kmFormRevision = 0, nzFormRevision = 0;
-function clearKumaTest() {
-  kmFormRevision++;
-  setTestMsg('resTestKuma', '', '');
-}
-function clearNezhaTest() {
-  nzFormRevision++;
-  setTestMsg('resTestNezha', '', '');
-}
-for (const id of ['kmUrl','kmKind','kmKey','monSource']) {
-  $(id).addEventListener('input', clearKumaTest);
-  $(id).addEventListener('change', clearKumaTest);
-}
-for (const id of ['nzHost','nzProxy','monSource']) {
-  $(id).addEventListener('input', clearNezhaTest);
-  $(id).addEventListener('change', clearNezhaTest);
-}
-function kumaPayload() {
-  return { kuma_kind: $('kmKind').value, kuma_url: $('kmUrl').value.trim(),
-    kuma_key: $('kmKind').value === 'metrics' ? $('kmKey').value.trim() : '' };
-}
-function buildNezhaPayload() {
-  const mode = $('monSource').value;
-  const payload = {monitor_source: mode,
-    ...(mode === 'nezha' ? {forget_kuma: $('kmForget').checked} : kumaPayload())};
-  if (mode !== 'kuma') {
-    for (const [id, key] of [['nzHost','nezha_host'],['nzProxy','nezha_proxy']]) {
-      if ($(id).dataset.original !== $(id).value) payload[key] = $(id).value.trim();
-    }
-  }
-  return payload;
-}
 const buildQqPayload = () => ({
   action: 'qq_quality',
   quality_level: $('qqQualitySel').value,
@@ -8863,7 +8816,7 @@ const CFG_SAVE = [
   { g: 'apis', path: 'api/settings/apis', build: buildApisPayload, page: 'weather' },
   { g: 'study', path: 'api/settings/study', build: buildStudyPayload, page: 'study' },
   { g: 'device', path: 'api/settings/device', build: buildDevicePayload, page: 'screen' },
-  { g: 'nezha', path: 'api/settings/extra', build: buildNezhaPayload, page: 'monitor' },
+  { g: 'nezha', path: 'api/settings/extra', build: () => buildNezhaPayload(), page: 'monitor' },
   { g: 'qqmusic', path: 'api/settings/extra', build: buildQqPayload, page: 'music' },
   { g: 'failover', run: () => saveFailover(true), page: 'backup-line' },
 ];
@@ -8906,8 +8859,7 @@ function discardCfg() {
   qwJwtDirty = false;
   cfgUi.llmDrafts = {};
   cfgUi.clearSecrets = {};
-  clearKumaTest();
-  clearNezhaTest();
+  if (window.bindMonitorForm) { clearKumaTest(); clearNezhaTest(); clearCFTest(); }
   setTestMsg('resTestQw', '', '');
   setTestMsg('resQwJwt', '', '');
   $('qwAddCityInp').value = '';
@@ -9850,29 +9802,6 @@ if ($('btnTestStudyCloud')) $('btnTestStudyCloud').addEventListener('click', e =
   cloud_llm_entry: $('stCloudLlmEntry') ? $('stCloudLlmEntry').value : '',
 }, 36000));
 
-$('btnTestKuma').addEventListener('click', async e => {
-  const b = e.currentTarget, gen = _authGen, rev = kmFormRevision;
-  b.disabled = true;
-  setTestMsg('resTestKuma', '正在测试…', '');
-  try {
-    const j = await api('api/settings/test', { method: 'POST', json: { kind: 'kuma', ...kumaPayload() }, timeout: 16000 });
-    if (gen === _authGen && loggedIn && rev === kmFormRevision) setTestMsg('resTestKuma', '✓ ' + j.message, 'ok');
-  } catch (err) {
-    if (gen === _authGen && loggedIn && rev === kmFormRevision) setTestMsg('resTestKuma', '✕ ' + err.message, 'bad');
-  } finally {
-    b.disabled = false;
-  }
-});
-
-$('btnTestNezha').addEventListener('click', e => {
-  const rev = nzFormRevision;
-  return runLiveTest(e.currentTarget, 'resTestNezha', {
-    kind: 'nezha',
-    nezha_host: $('nzHost').value.trim(),
-    nezha_proxy: $('nzProxy').value.trim(),
-  }, 25000, () => rev === nzFormRevision);
-});
-
 function clearPendingTtsPv() {
   if (cfgUi.pvLoading) { stopPreview(); return; }
   if (cfgUi.pvPendingPlay) { cfgUi.pvPendingPlay = false; syncTtsPvBtn(''); }
@@ -10487,11 +10416,10 @@ function forgetEdits() {
   cfgUi.llmDrafts = {};
   cfgUi.extraCities = [];
   renderExtraCities();
-  clearKumaTest();
-  clearNezhaTest();
+  if (window.bindMonitorForm) { clearKumaTest(); clearNezhaTest(); clearCFTest(); }
   setTestMsg('resTestQw', '', '');
   setTestMsg('resQwJwt', '', '');
-  for (const id of ['kmKey', 'kmUrl', 'nzHost', 'nzProxy', 'qwKey', 'qwHost', 'qwCity', 'qwAddCityInp', 'qwJwtSub', 'qwJwtKid', 'qwJwtIss', 'qwJwtPubKey']) $(id).value = '';
+  for (const id of ['kmKey', 'kmUrl', 'nzHost', 'nzProxy', 'cfHost', 'cfPassword', 'cfProxy', 'qwKey', 'qwHost', 'qwCity', 'qwAddCityInp', 'qwJwtSub', 'qwJwtKid', 'qwJwtIss', 'qwJwtPubKey']) $(id).value = '';
   $('kmForget').checked = false;
   document.querySelectorAll('[data-view="cfg"] input[type="password"], [data-view="cfg"] [data-eye]').forEach(el => {
     const target = el.matches('input') ? el : $(el.dataset.eye);

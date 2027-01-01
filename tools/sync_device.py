@@ -77,7 +77,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
         "thinksmart_subsonic.py", "thinksmart_fnmusic.py", "thinksmart_fn_library.py", "thinksmart_fn_queue.py", "thinksmart_smb_music.py",
         "thinksmart_muse_family.py", "thinksmart_muse_library.py", "thinksmart_muse_rooms.py", "thinksmart_muse_inbox.py", "thinksmart_pdf_vendor.zip",
         "thinksmart_smb_vendor.zip", "thinksmart_wakeword.py", "thinksmart_wakeword_pinyin.txt",
-        "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_market.py", "thinksmart_ha.py", "thinksmart_ha_catalog.py", "thinksmart_ha_video.py", "thinksmart_ha_features.py", "thinksmart_ha_sync.py", "thinksmart_ha_web.py", "thinksmart_netease.py", "thinksmart_music_ui.py",
+        "thinksmart_study_local.py", "thinksmart_chat.py", "thinksmart_kuma.py", "thinksmart_cfsm.py", "thinksmart_monitor_sources.py", "thinksmart_market.py", "thinksmart_ha.py", "thinksmart_ha_catalog.py", "thinksmart_ha_video.py", "thinksmart_ha_features.py", "thinksmart_ha_sync.py", "thinksmart_ha_web.py", "thinksmart_netease.py", "thinksmart_music_ui.py",
     })
 
     def _is_junk(p: Path) -> bool:
@@ -221,7 +221,7 @@ def collect_module_files(selected_modules=None, hardware_model: str = "cd-18781y
             consumers = ("qqmusic", "admin")
         if p.name in ("thinksmart_music_ui.py", "thinksmart_fn_library.py", "thinksmart_fn_queue.py", "thinksmart_fnmusic.py"):
             consumers = ("qqmusic",)
-        if p.name == "thinksmart_kuma.py":
+        if p.name in ("thinksmart_kuma.py", "thinksmart_cfsm.py", "thinksmart_monitor_sources.py"):
             consumers = ("admin", "monitor")
         if p.name == "thinksmart_muse_rooms.py":
             consumers = ("home", "client", "hub", "admin")
@@ -1453,6 +1453,8 @@ _SHARED_LIB_MODS = {{
     '/usr/local/bin/thinksmart_ha_web.py': {{'home', 'admin'}},
     '/usr/local/bin/thinksmart_netease.py': {{'qqmusic', 'admin'}},
     '/usr/local/bin/thinksmart_music_ui.py': {{'qqmusic'}},
+    '/usr/local/bin/thinksmart_cfsm.py': {{'admin', 'monitor'}},
+    '/usr/local/bin/thinksmart_monitor_sources.py': {{'admin', 'monitor'}},
     '/usr/local/bin/thinksmart_kuma.py': {{'admin', 'monitor'}},
     '/usr/local/bin/thinksmart_chat.py': {{'admin', 'hub', 'study', 'tutor'}},
     '/usr/local/bin/thinksmart_study_worker.py': {{'study'}},

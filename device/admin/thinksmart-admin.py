@@ -2356,28 +2356,8 @@ def _nezha_state(h) -> tuple[str, str]:
     return ('empty' if h.get('connected') else 'wait'), ''
 
 
-def _monitor_public_settings(cfg):
-    out = {}
-    if isinstance(cfg, dict) and cfg.get('monitor_source') in ('nezha', 'kuma', 'both'):
-        out['monitor_source'] = cfg['monitor_source']
-    kuma = cfg.get('kuma') if isinstance(cfg, dict) else None
-    if isinstance(kuma, dict):
-        out.update({
-            'monitor_source': cfg.get('monitor_source', 'nezha'),
-            'kuma_url': kuma.get('url', ''),
-            'kuma_kind': kuma.get('kind', 'public'),
-            'kuma_key_saved': bool(kuma.get('key')),
-        })
-    return out
-
-
-def _kuma_settings(data, cfg):
-    from thinksmart_kuma import configure, KumaError
-    try:
-        return configure({'kind': data.get('kuma_kind'), 'url': data.get('kuma_url'),
-                          'key': data.get('kuma_key')}, cfg.get('kuma'))
-    except KumaError as exc:
-        raise ApiError(str(exc)) from None
+import thinksmart_monitor_sources as _mon_sources
+_monitor_public_settings = _mon_sources._monitor_public_settings
 
 
 def check_safe_url(
@@ -3504,7 +3484,7 @@ class Admin:
 
     async def asset(self, request):
         name = request.match_info['name']
-        types = {'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png', 'remote-mi-2.webp': 'image/webp'}
+        types = {'monitor_settings.js': 'application/javascript', 'favicon.svg': 'image/svg+xml', 'icon.png': 'image/png', 'remote-mi-2.webp': 'image/webp'}
         # Claude 12-16：主题商店的预览图（设备上真实拍的桌面截图，演示数据），只认这一种文件名
         ctype = types.get(name) or ('image/webp' if THEME_SHOT_RE.fullmatch(name) else '')
         if not ctype:
@@ -3513,7 +3493,7 @@ class Admin:
             data, etag = self._read_ui(name)
         except OSError:
             raise web.HTTPNotFound()
-        hdrs = {'Cache-Control': 'max-age=86400', 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
+        hdrs = {'Cache-Control': 'no-cache' if name.endswith('.js') else 'max-age=86400', 'ETag': etag, 'X-Content-Type-Options': 'nosniff'}
         if etag_matches(request.headers.get('If-None-Match'), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=data, content_type=ctype, headers=hdrs)
@@ -8973,10 +8953,10 @@ class Admin:
             return jok(note='已保存，马上生效', **(await self._full_settings()))
 
         source = d.get('monitor_source')
-        if source is not None and source not in ('nezha', 'kuma', 'both'):
+        if source is not None and source not in _mon_sources.MODES:
             raise ApiError('请选择监控数据源')
-        edit_host = source != 'kuma' and 'nezha_host' in d
-        edit_proxy = source != 'kuma' and 'nezha_proxy' in d
+        edit_host = source in (None, 'nezha', 'both') and 'nezha_host' in d
+        edit_proxy = source in (None, 'nezha', 'both') and 'nezha_proxy' in d
         if source is None and not (edit_host or edit_proxy):
             raise ApiError('请指定要修改的监控设置')
         nz_host = _nezha_origin(d.get('nezha_host')) if edit_host else ''
@@ -8998,12 +8978,7 @@ class Admin:
         def _write():
             with self.cfg_lock:
                 mcfg = _monitor_config_for_write()
-                if source is not None:
-                    if source in ('kuma', 'both'):
-                        mcfg['kuma'] = _kuma_settings(d, mcfg)
-                    elif d.get('forget_kuma') is True:
-                        mcfg.pop('kuma', None)
-                    mcfg['monitor_source'] = source
+                _mon_sources.update(mcfg, d, source, ApiError)
                 if edit_host and nz_host:
                     mcfg['nezha_host'] = nz_host
                 elif edit_host:
@@ -9815,17 +9790,13 @@ class Admin:
         d = await json_body(request, 32768)
         kind = str(d.get('kind') or '').strip()
         t0 = time.monotonic()
-        if kind == 'kuma':
-            from thinksmart_kuma import fetch, KumaError
+        async def test_panel():
             mcfg = await asyncio.get_running_loop().run_in_executor(None, read_json, MONITOR_STATE / 'config.json', {})
-            cfg = _kuma_settings(d, mcfg if isinstance(mcfg, dict) else {})
-            try:
-                rows = await fetch(cfg)
-            except KumaError as exc:
-                raise ApiError(str(exc), 502) from None
-            ms = round((time.monotonic() - t0) * 1000)
-            up = sum(r['status'] == 1 for r in rows)
-            return jok(ms=ms, message=f'连接成功，{len(rows)} 个服务中 {up} 个正常 · {ms} ms')
+            return await _mon_sources.test_source(kind, d, mcfg if isinstance(mcfg, dict) else {}, t0, ApiError, jok)
+        if kind == 'kuma':
+            return await test_panel()
+        if kind == 'cf':
+            return await test_panel()
         if kind == 'nezha':
             return await self._test_nezha(d, t0)
         merged, _ = await asyncio.get_running_loop().run_in_executor(None, load_hub_configs)
@@ -10882,7 +10853,7 @@ _SANITIZE_KEYS = frozenset({
     'cookie', 'cookies', 'cookies_str', 'uin', 'user_profile', 'userid', 'user_id', 'nickname', 'avatarurl', 'avatar', 'vip_type',
     'musickey', 'pskey', 'p_skey', 'qm_keyst',
     'psrf_qqrefresh_token', 'psrf_qqopenid', 'x-api-key',
-    'mobile_entry_url', 'vps_url', 'wan_url', 'nezha_host', 'kuma', 'monitor_source',
+    'mobile_entry_url', 'vps_url', 'wan_url', 'nezha_host', 'kuma', 'monitor_source', 'cf_monitor',
 })
 _BACKUP_MUSE_HOST_KEY_ARC_RE = re.compile(r'^client/muse_ops_keys/host_([a-zA-Z0-9][a-zA-Z0-9._-]{0,31})\.key$')
 _BACKUP_URL_CREDS_RE = re.compile(r'((?:https?|wss?)://)[^/\s@]+@([^\s/\'"<>)\]]+)', re.I)
@@ -11605,7 +11576,7 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
             if arc == 'monitor/config.json' and isinstance(parsed, dict):
                 if len(json.dumps(parsed, ensure_ascii=False).encode('utf-8')) > 16384:
                     raise ApiError('备份中的监控配置过大（超过 16 KB）', 400)
-                if 'monitor_source' in parsed and parsed['monitor_source'] not in ('nezha', 'kuma', 'both'):
+                if 'monitor_source' in parsed and parsed['monitor_source'] not in _mon_sources.MODES:
                     raise ApiError('备份中的 monitor_source 无效', 400)
                 if 'nezha_host' in parsed and parsed['nezha_host'] is not None:
                     nz_h = _nezha_origin(parsed['nezha_host'])
@@ -11641,8 +11612,14 @@ def restore_backup_archive(raw_bytes: bytes, preserve_secrets: bool = True, lock
                     except _KumaErr as exc:
                         raise ApiError(f'备份中的 Uptime Kuma 配置无效：{exc}', 400) from None
                     json_dirty = True
-                elif parsed.get('monitor_source') in ('kuma', 'both'):
-                    parsed['monitor_source'] = 'nezha'
+                elif parsed.get('monitor_source') in ('kuma', 'both', 'cf_kuma'):
+                    parsed['monitor_source'] = 'cf' if parsed['monitor_source'] == 'cf_kuma' else 'nezha'
+                if 'cf_monitor' in parsed or parsed.get('monitor_source') in _mon_sources.CF_MODES:
+                    from thinksmart_cfsm import configure as _cf_configure, CFError
+                    try:
+                        parsed['cf_monitor'] = _cf_configure(parsed.get('cf_monitor'))
+                    except CFError as exc:
+                        raise ApiError(str(exc), 400) from None
                     json_dirty = True
             if arc == 'admin/wan_access.json' and isinstance(parsed, dict) and parsed.get('enabled'):
                 if not eff_auth_active:
@@ -13399,7 +13376,7 @@ def make_app(admin: Admin) -> web.Application:
     r = app.router
     r.add_get('/admin', admin.redirect_slash)
     r.add_get('/admin/', admin.page)
-    r.add_get(r'/admin/{name:favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)
+    r.add_get(r'/admin/{name:monitor_settings\.js|favicon\.svg|icon\.png|remote-mi-2\.webp|theme-[a-z0-9_-]+\.webp}', admin.asset)
     r.add_get('/admin/api/session', admin.session)
     r.add_post('/admin/api/login', admin.login)
     r.add_post('/admin/api/logout', admin.logout)
